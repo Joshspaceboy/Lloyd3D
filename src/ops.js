@@ -88,6 +88,7 @@ export function duplicatePart(id) {
 }
 export function dropToBed(id) { const p = partById(id); if (!p) return; const d = -bbox(p).min[1]; commit(() => { p.p[1] = r3(p.p[1] + d); kids(p.id).forEach(k => { k.p[1] = r3(k.p[1] + d); }); }); }
 export function setPaletteColor(i, hex) { commit(() => { doc.palette[i] = hex.toLowerCase(); }); emit('loaded'); }
+export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => { doc.bed = [w, d, h]; }); }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }
 

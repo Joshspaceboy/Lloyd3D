@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { st } from '../state.js';
 import { snapPt } from '../grid.js';
-import { fmt, toPrinter } from '../units.js';
+import { fmtLen, fmtLenU, toPrinter } from '../units.js';
 import { setGhost, setMeasLine, measLine } from '../view.js';
 import { cast } from '../aim.js';
 
@@ -19,7 +19,7 @@ export default {
     if (pts.length === 2) {
       const a = new V3(...pts[0]), b = new V3(...pts[1]), d = toPrinter(b.clone().sub(a).toArray());
       setMeasLine(a, b);
-      return [`${fmt(a.distanceTo(b))} mm`, `ΔX ${fmt(d[0])} ΔY ${fmt(d[1])} ΔZ ${fmt(d[2])}`];
+      return [fmtLenU(a.distanceTo(b)), `ΔX ${fmtLen(d[0])} ΔY ${fmtLen(d[1])} ΔZ ${fmtLen(d[2])}`];
     }
     measLine.visible = false;
     return hit ? [pts.length ? 'Click the second point' : 'Click the first point'] : [];

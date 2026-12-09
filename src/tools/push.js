@@ -2,7 +2,7 @@
 import { bbox, AX } from '../model.js';
 import { st } from '../state.js';
 import { axisIdx, curGrid } from '../grid.js';
-import { fmt } from '../units.js';
+import { fmtLenU } from '../units.js';
 import { setGhost, ghostBox } from '../view.js';
 import { pushPull } from '../ops.js';
 import { partName, ACCENT } from './shared.js';
@@ -21,7 +21,7 @@ export default {
     if (target.type === 'cyl' && target.axis !== AX[k]) for (let i = 0; i < 3; i++) if (i !== k && AX[i] !== target.axis) { min[i] -= step; max[i] += step; }
     st.aim = { pid: target.id, k, sg };
     setGhost(['push', target.id, k, sg, step, ...bb.min, ...bb.max].join(), g => ghostBox(g, { min, max }, ACCENT));
-    return [`${partName(target)}: pull +${fmt(step)} mm`, 'right click pushes in'];
+    return [`${partName(target)}: pull +${fmtLenU(step)}`, 'right click pushes in'];
   },
   primary() { if (st.aim) pushPull(st.aim, 1); },
   secondary() { if (st.aim) pushPull(st.aim, -1); }

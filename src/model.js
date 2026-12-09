@@ -2,13 +2,15 @@
 // Only ops.js changes it (through commit). Other modules read it.
 export const AX = 'xyz';
 export const SAVE_VERSION = 1;
+export const DEFAULT_BED = [256, 256, 256]; // printer width X, depth Y, height Z in mm
 export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '#2fa35a', '#f5c518', '#8c9096'];
 export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
-export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice() };
+export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice() };
 
 export function replaceDoc(d) {
-  doc = { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length === 8 ? d.palette : DEF_PAL.slice() };
+  doc = { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length === 8 ? d.palette : DEF_PAL.slice(),
+    bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice() };
 }
 export const snapshot = () => JSON.stringify(doc);
 
@@ -16,6 +18,8 @@ export function validDoc(d) {
   return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && (p.type === 'box' ? Array.isArray(p.s) : p.type === 'cyl'));
 }
 
+// bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
+export const bedWorld = () => ({ w: doc.bed[0], d: doc.bed[1], h: doc.bed[2] });
 export const partById = id => doc.parts.find(p => p.id === id);
 export const kids = id => doc.parts.filter(p => p.parent === id);
 

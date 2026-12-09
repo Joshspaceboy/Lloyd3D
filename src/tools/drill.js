@@ -2,7 +2,7 @@
 import { bbox, partById, AX } from '../model.js';
 import { st } from '../state.js';
 import { axisIdx, snapPt } from '../grid.js';
-import { r3, fmt } from '../units.js';
+import { r3, fmtLen, fmtLenU } from '../units.js';
 import { geoOf } from '../geom.js';
 import { setGhost, ghostSolid } from '../view.js';
 import { addPart, delPart } from '../ops.js';
@@ -25,7 +25,7 @@ export default {
     const spec = { type: 'cyl', kind: 'hole', d: st.drill.d, h: r3(len), axis: AX[k], p: q, color: 0, parent: target.id };
     st.aim = spec;
     setGhost(JSON.stringify(spec), g => ghostSolid(g, geoOf(spec), HOLE_RED, 0.45));
-    return [`Ø${fmt(st.drill.d)} ${st.drill.depth > 0 ? fmt(len) + ' mm deep' : 'through ' + fmt(len) + ' mm'}`];
+    return [`Ø${fmtLen(st.drill.d)} ${st.drill.depth > 0 ? fmtLenU(len) + ' deep' : 'through ' + fmtLenU(len)}`];
   },
   primary() { if (st.aim) addPart(st.aim); else emit('toast', 'Aim at a solid part'); },
   secondary() { const h = cast({ holes: true }); const p = h && h.pid && partById(h.pid); if (p && p.kind === 'hole') delPart(p.id); }

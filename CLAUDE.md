@@ -18,7 +18,7 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 | File | Job | Must never |
 | --- | --- | --- |
 | `model.js` | The document: plain JSON parts, palette, version; part helpers (`ext`, `bbox`) | Hold three.js objects or UI state |
-| `state.js` | Editor state: active tool, snapping, camera positions, held part | Hold document data |
+| `state.js` | Editor state (active tool and shape, snapping, selection, camera, held part, gizmo drag) and per-browser `prefs` (hotbar layout, units, view colours) | Hold document data |
 | `ops.js` | The only code that changes the model; each change is one `commit()` (one undo step) | Touch the scene or the DOM |
 | `geom.js` | Pure geometry: part → mesh, hole cutting, overhang faces | Read the model directly |
 | `view.js` | three.js scene from the model: plate, parts, ghosts, cursor, grid patch | Change the model |
@@ -28,16 +28,16 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 | `input.js` | Keys, mouse, pointer lock; routes clicks to the active tool | Contain tool logic |
 | `ui.js` | HUD, hotbar, inspector, palette, tooltip, toasts | Change the model except through `ops` |
 | `io.js` | Autosave, load, export (zip with 3MF + STL) | Depend on the scene |
-| `grid.js`, `units.js`, `events.js` | Snapping; rounding and printer coordinates; publish/subscribe | — |
+| `grid.js`, `units.js`, `events.js` | Grid and part-feature snapping; rounding, printer coordinates and mm/inch display; publish/subscribe | — |
 | `main.js` | Wires events, runs the frame loop, boots | Hold feature logic |
 
 ## Terms
 
-Part, type (`box`, `cyl`, …), kind (`solid` or `hole`), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
+Part, type (`box`, `cyl`, …), kind (`solid` or `hole`), hidden and locked (optional part flags), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
 
 ## Units and coordinates
 
-All lengths are mm. The world is Y-up (three.js); users see printer coordinates (Z-up), converted only with `toPrinter()` / `sizePrinter()` in `units.js`.
+All lengths are mm in the model. The world is Y-up (three.js); users see printer coordinates (Z-up), converted only with `toPrinter()` / `sizePrinter()` in `units.js`. Lengths shown or typed in the UI go through `fmtLen()` / `fromUnit()` so the inch option works everywhere.
 
 ## Commands
 

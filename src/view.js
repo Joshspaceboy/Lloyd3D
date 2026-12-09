@@ -2,7 +2,7 @@
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
 import { doc, bbox } from './model.js';
-import { st, oc, PLATE } from './state.js';
+import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
 import { curGrid, snapPt, lastSnap } from './grid.js';
 
@@ -19,27 +19,44 @@ scene.add(new THREE.HemisphereLight(0xf4efe6, 0x2a2e35, 1.15));
 const sun = new THREE.DirectionalLight(0xffffff, 1.7); sun.position.set(0.5, 1, 0.75); scene.add(sun);
 const fill = new THREE.DirectionalLight(0xcfe0ff, 0.55); fill.position.set(-0.7, 0.35, -0.5); scene.add(fill);
 
-/* build plate: textured PEI look */
-function plateTexture() {
-  const N = 2048, c = document.createElement('canvas'); c.width = c.height = N;
-  const g = c.getContext('2d'), px = N / PLATE;
-  const grd = g.createLinearGradient(0, 0, N, N); grd.addColorStop(0, '#7a5c30'); grd.addColorStop(1, '#5e4524');
-  g.fillStyle = grd; g.fillRect(0, 0, N, N);
+/* build plate: textured PEI look, sized from the model's bed (doc.bed) and coloured from prefs */
+const bedGroup = new THREE.Group(); scene.add(bedGroup);
+let bedKey = '';
+function plateTexture(w, d, color) {
+  const ppm = Math.max(1, Math.min(8, 4096 / Math.max(w, d))), W = Math.round(w * ppm), H = Math.round(d * ppm);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), base = new THREE.Color(color), dark = base.clone().multiplyScalar(0.77);
+  const grd = g.createLinearGradient(0, 0, W, H); grd.addColorStop(0, '#' + base.getHexString()); grd.addColorStop(1, '#' + dark.getHexString());
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
   let s = 12345; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
-  for (let i = 0; i < 60000; i++) { g.fillStyle = rnd() > 0.5 ? 'rgba(255,220,160,.10)' : 'rgba(0,0,0,.12)'; g.fillRect(rnd() * N, rnd() * N, 2, 2); }
-  for (let i = 0; i <= PLATE; i++) {
-    const major = i % 10 === 0; g.fillStyle = major ? 'rgba(20,12,4,.42)' : 'rgba(20,12,4,.13)';
-    const w = major ? 2 : 1; g.fillRect(i * px - w / 2, 0, w, N); g.fillRect(0, i * px - w / 2, N, w);
-  }
-  g.fillStyle = 'rgba(255,240,210,.35)'; g.fillRect(N / 2 - 1.5, 0, 3, N); g.fillRect(0, N / 2 - 1.5, N, 3);
-  g.strokeStyle = 'rgba(15,9,3,.8)'; g.lineWidth = 10; g.strokeRect(5, 5, N - 10, N - 10);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+  for (let i = 0; i < W * H / 70; i++) { g.fillStyle = rnd() > 0.5 ? 'rgba(255,220,160,.10)' : 'rgba(0,0,0,.12)'; g.fillRect(rnd() * W, rnd() * H, 2, 2); }
+  // grid lines every mm (when there is room) and every 10 mm, measured from the bed centre
+  const lines = (len, other, horiz) => {
+    for (let mm = -Math.floor(len / 2); mm <= len / 2; mm++) {
+      const major = mm % 10 === 0; if (!major && ppm < 3) continue;
+      const pos = (len / 2 + mm) * ppm, wd = major ? 2 : 1; g.fillStyle = mm === 0 ? 'rgba(255,240,210,.35)' : major ? 'rgba(20,12,4,.42)' : 'rgba(20,12,4,.13)';
+      if (horiz) g.fillRect(0, pos - wd / 2, other, wd); else g.fillRect(pos - wd / 2, 0, wd, other);
+    }
+  };
+  lines(w, H, false); lines(d, W, true);
+  g.strokeStyle = 'rgba(15,9,3,.8)'; g.lineWidth = 10; g.strokeRect(5, 5, W - 10, H - 10);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); return tex;
 }
-const plate = new THREE.Mesh(new THREE.PlaneGeometry(PLATE, PLATE), new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.92, metalness: 0.15 }));
-plate.rotation.x = -Math.PI / 2; plate.position.y = -0.02; scene.add(plate);
-const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(PLATE, PLATE, PLATE)), new THREE.LineBasicMaterial({ color: 0x8a95a5, transparent: true, opacity: 0.18 }));
-vol.position.y = PLATE / 2; scene.add(vol);
-[[1, 0, 0, 0xe5533d], [0, 0, -1, 0x4fbf6a], [0, 1, 0, 0x4a8cff]].forEach(([x, y, z, c]) => scene.add(new THREE.ArrowHelper(new V3(x, y, z), new V3(-PLATE / 2, 0.1, PLATE / 2), 24, c, 5, 3)));
+// rebuilds the plate, build volume and axis arrows when the bed size or view prefs change
+function buildBed() {
+  const [w, d, h] = doc.bed, key = JSON.stringify([w, d, h, prefs.plateColor]);
+  scene.background = prefs.bg ? new THREE.Color(prefs.bg) : null;
+  if (key !== bedKey) {
+    bedKey = key;
+    for (const o of [...bedGroup.children]) { bedGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); } }); }
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: plateTexture(w, d, prefs.plateColor), roughness: 0.92, metalness: 0.15 }));
+    plate.rotation.x = -Math.PI / 2; plate.position.y = -0.02; plate.userData.plate = true; bedGroup.add(plate);
+    const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), new THREE.LineBasicMaterial({ color: 0x8a95a5, transparent: true, opacity: 0.18 }));
+    vol.position.y = h / 2; bedGroup.add(vol);
+    [[1, 0, 0, 0xe5533d], [0, 0, -1, 0x4fbf6a], [0, 1, 0, 0x4a8cff]].forEach(([x, y, z, c]) => bedGroup.add(new THREE.ArrowHelper(new V3(x, y, z), new V3(-w / 2, 0.1, d / 2), 24, c, 5, 3)));
+  }
+  bedGroup.children.forEach(o => { if (o.userData.plate) o.visible = prefs.showPlate; });
+}
 
 /* materials */
 const solidMats = [];
@@ -73,6 +90,7 @@ export function rebuild() {
       const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), holeEdge); e.userData.own = true; e.raycast = () => {}; model.add(e);
     }
   }
+  buildBed();
   invalidateGhost();
 }
 

@@ -2,7 +2,7 @@
 import { doc, ext, AX } from '../model.js';
 import { st } from '../state.js';
 import { axisIdx, placeCenter } from '../grid.js';
-import { fmt, sizePrinter, axisName } from '../units.js';
+import { fmtLen, unitLabel, sizePrinter, axisName } from '../units.js';
 import { geoOf } from '../geom.js';
 import { setGhost, ghostSolid } from '../view.js';
 import { addPart, delPart } from '../ops.js';
@@ -23,7 +23,7 @@ export function makePlaceTool({ id, name, hint, icon, type }) {
       st.aim = spec;
       setGhost(JSON.stringify(spec), g => ghostSolid(g, geoOf(spec), st.hole ? HOLE_RED : doc.palette[st.active]));
       const sz = sizePrinter(ext(spec));
-      return [t === 'box' ? `${fmt(sz[0])} × ${fmt(sz[1])} × ${fmt(sz[2])} mm` : `Ø${fmt(spec.d)} × ${fmt(spec.h)} mm, axis ${axisName(spec.axis)}`, st.hole ? 'hole' : ''];
+      return [t === 'box' ? `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${unitLabel()}` : `Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${unitLabel()}, axis ${axisName(spec.axis)}`, st.hole ? 'hole' : ''];
     },
     primary() { if (st.aim) addPart(st.aim); },
     secondary() { const h = cast({ holes: st.showHoles }); if (h && h.pid) delPart(h.pid); }

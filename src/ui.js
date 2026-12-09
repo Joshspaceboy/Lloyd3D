@@ -1,9 +1,9 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk } from './model.js';
-import { st, oc, PLATE, prefs, selIds, selectOnly } from './state.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld } from './model.js';
+import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR } from './state.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
-import { fmt, toPrinter, sizePrinter } from './units.js';
+import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel } from './units.js';
 import { canvas, overhangCount, invalidateGrid, matFor } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
@@ -22,7 +22,7 @@ const PRESETS = [['#f4f1ea', 'White'], ['#1d1d20', 'Black'], ['#8c9096', 'Grey']
 const VIEWS = ['fly', 'top', 'front', 'right'];
 
 export function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 1800); }
-export function showPos(sp) { const P = toPrinter(sp); $('hPos').textContent = `X ${fmt(P[0])} · Y ${fmt(P[1])} · Z ${fmt(P[2])} mm`; }
+export function showPos(sp) { const P = toPrinter(sp); $('hPos').textContent = `X ${fmtLen(P[0])} · Y ${fmtLen(P[1])} · Z ${fmtLen(P[2])} ${unitLabel()}`; }
 export function showTip(lines) {
   const tipEl = $('tip'), tip = lines.filter(Boolean), m = pointer.mouse;
   if (tip.length && (pointer.locked || m)) {
@@ -37,7 +37,7 @@ export function syncHud() {
   $('hLock').textContent = st.view !== 'fly' ? 'Wheel zoom · right-drag or WASD pan' : pointer.locked ? 'Q frees the cursor' : st.cursorMode ? (pointer.lockOk ? 'Cursor · Q for mouse-look · right-drag to look' : 'Cursor mode: right-drag to look') : 'Click the view or press Q for mouse-look';
   $('hYou').textContent = st.view === 'fly' ? 'You' : 'Zoom';
   $('hScale').textContent = st.view === 'fly' ? (st.scale < 1 ? st.scale.toFixed(2) : st.scale.toFixed(st.scale < 10 ? 2 : 1)) + '×' : fmt(1 / oc.mpp) + ' px/mm';
-  $('hGrid').textContent = fmt(curGrid()) + ' mm' + (st.autoGrid ? ' auto' : '');
+  $('hGrid').textContent = fmtLenU(curGrid()) + (st.autoGrid ? ' auto' : '');
   $('hSnap').classList.toggle('on', st.snap); $('hSnap').textContent = st.snap ? 'Snap on' : 'Snap off';
   $('hHole').hidden = !(st.hole && st.tool === 'shape'); $('hHole').classList.add('hole');
 }
@@ -105,6 +105,8 @@ export function buildPalette() {
 }
 
 function setVal(id, v) { const el = $(id); if (el && document.activeElement !== el) el.value = v; }
+// lengths are stored in mm and shown in the chosen unit
+const setLen = (id, mm) => setVal(id, fmtLen(mm));
 export function syncPanel() {
   const T = toolById(st.tool), title = T.sub ? `${T.name} · ${T.sub}` : T.name, slot = slotOf(st.tool);
   $('toolTitle').textContent = title; $('toolKey').textContent = slot >= 0 ? 'key ' + (slot + 1) : 'not on hotbar'; $('toolHint').textContent = T.hint; $('toolName').textContent = title;
@@ -113,10 +115,13 @@ export function syncPanel() {
   $('shapePick').innerHTML = SHAPES.map(s => `<button class="shp${s.id === st.shape ? ' on' : ''}" data-s="${s.id}" title="${s.name}" aria-label="${s.name}"><svg viewBox="0 0 24 24">${s.icon}</svg>${s.name}</button>`).join('');
   $('shapePick').querySelectorAll('.shp').forEach(b => b.onclick = () => setShape(b.dataset.s));
   const ss = $('bar').querySelector('.slot[data-t="shape"] svg'); if (ss) ss.innerHTML = toolById('shape').icon;
-  const bs = sizePrinter(st.box); setVal('bw', bs[0]); setVal('bd', bs[1]); setVal('bh', bs[2]);
-  setVal('cd', st.cyl.d); setVal('ch', st.cyl.h); setVal('cax', st.cyl.axis);
+  document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
+  const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
+  setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
   $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
-  setVal('dp', String(st.drill.i)); setVal('dd', st.drill.d); setVal('ddep', st.drill.depth);
+  setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
+  setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
+  setVal('units', prefs.units); setVal('bgCol', prefs.bg || '#15171b'); setVal('plateCol', prefs.plateColor); $('showPlate').checked = prefs.showPlate;
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
@@ -127,10 +132,10 @@ export function syncPanel() {
     $('pLock').textContent = allLocked ? 'Unlock' : 'Lock';
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
-    setVal('px', fmt(mn[0])); setVal('py', fmt(mn[1])); setVal('pz', fmt(mn[2]));
+    setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
     $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || p.type !== 'cyl';
-    if (p.type === 'box') { const s = sizePrinter(p.s); setVal('pw', s[0]); setVal('pd', s[1]); setVal('ph', s[2]); }
-    else { setVal('pdia', p.d); setVal('phh', p.h); setVal('pax', p.axis); }
+    if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
+    else { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
@@ -138,7 +143,8 @@ export function syncPanel() {
   syncHud();
 }
 export function syncWarn() {
-  const out = doc.parts.filter(p => p.kind === 'solid' && (() => { const b = bbox(p); return b.min[0] < -PLATE / 2 || b.max[0] > PLATE / 2 || b.min[2] < -PLATE / 2 || b.max[2] > PLATE / 2 || b.max[1] > PLATE || b.min[1] < -0.01; })());
+  const bw = bedWorld(), e = 1e-6;
+  const out = doc.parts.filter(p => p.kind === 'solid' && (() => { const b = bbox(p); return b.min[0] < -bw.w / 2 - e || b.max[0] > bw.w / 2 + e || b.min[2] < -bw.d / 2 - e || b.max[2] > bw.d / 2 + e || b.max[1] > bw.h + e || b.min[1] < -0.01; })());
   const solids = doc.parts.filter(p => p.kind === 'solid').length, holes = doc.parts.length - solids;
   const msg = [`${solids} part${solids === 1 ? '' : 's'}, ${holes} hole${holes === 1 ? '' : 's'}.`];
   const bad = [];
@@ -158,14 +164,16 @@ export function showCoordBox(bb, scr) {
   // below and right of the gizmo centre, where no arrow points
   box.style.left = Math.max(8, Math.min(scr[0] + 30, window.innerWidth - box.offsetWidth - 8)) + 'px';
   box.style.top = Math.max(8, Math.min(scr[1] + 56, window.innerHeight - box.offsetHeight - 160)) + 'px';
-  const mn = [bb.min[0], -bb.max[2], bb.min[1]]; setVal('cx', fmt(mn[0])); setVal('cy', fmt(mn[1])); setVal('cz', fmt(mn[2]));
+  const mn = [bb.min[0], -bb.max[2], bb.min[1]]; setLen('cx', mn[0]); setLen('cy', mn[1]); setLen('cz', mn[2]);
 }
 
 function num(id) { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }
+// a typed length, converted to mm
+function numLen(id) { const v = num(id); return v === null ? null : fromUnit(v); }
 export function bindPanel() {
-  const boxIn = () => { const w = num('bw'), d = num('bd'), h = num('bh'); if (w > 0 && d > 0 && h > 0) st.box = [w, h, d]; syncPanel(); };
+  const boxIn = () => { const w = numLen('bw'), d = numLen('bd'), h = numLen('bh'); if (w > 0 && d > 0 && h > 0) st.box = [w, h, d]; syncPanel(); };
   ['bw', 'bd', 'bh'].forEach(id => $(id).onchange = boxIn);
-  const cylIn = () => { const d = num('cd'), h = num('ch'); if (d > 0 && h > 0) st.cyl = { d, h, axis: $('cax').value }; syncPanel(); };
+  const cylIn = () => { const d = numLen('cd'), h = numLen('ch'); if (d > 0 && h > 0) st.cyl = { d, h, axis: $('cax').value }; syncPanel(); };
   ['cd', 'ch', 'cax'].forEach(id => $(id).onchange = cylIn);
   $('holeMode').onchange = e => { st.hole = e.target.checked; syncPanel(); };
   $('snapCk').onchange = e => { st.snap = e.target.checked; invalidateGrid(); syncPanel(); };
@@ -173,8 +181,8 @@ export function bindPanel() {
   $('gridSel').onchange = e => { if (e.target.value === 'auto') st.autoGrid = true; else { st.autoGrid = false; st.grid = +e.target.value; } invalidateGrid(); syncPanel(); };
   $('dp').innerHTML = DRILLS.map((d, i) => `<option value="${i}">${d.n}${d.d ? ' · Ø' + d.d : ''}</option>`).join('');
   $('dp').onchange = e => { const i = +e.target.value, D = DRILLS[i]; st.drill.i = i; if (D.d) { st.drill.d = D.d; st.drill.depth = D.depth || 0; } syncPanel(); };
-  $('dd').onchange = () => { const v = num('dd'); if (v > 0) { st.drill.d = v; st.drill.i = DRILLS.length - 1; } syncPanel(); };
-  $('ddep').onchange = () => { const v = num('ddep'); if (v >= 0) st.drill.depth = v; syncPanel(); };
+  $('dd').onchange = () => { const v = numLen('dd'); if (v > 0) { st.drill.d = v; st.drill.i = DRILLS.length - 1; } syncPanel(); };
+  $('ddep').onchange = () => { const v = numLen('ddep'); if (v >= 0) st.drill.depth = v; syncPanel(); };
   $('pkSolid').onclick = () => { if (st.sel) ops.setKind(st.sel, 'solid'); };
   $('pkHole').onclick = () => { if (st.sel) ops.setKind(st.sel, 'hole'); };
   // move the selection so its minimum corner (printer coordinates) lands on x, y, z
@@ -183,12 +191,12 @@ export function bindPanel() {
     if (ids.length === 1) return ops.movePartMin(ids[0], x, y, z);
     const bb = groupBox(ids); ops.moveParts(ids, [x - bb.min[0], z - bb.min[1], -(y + bb.max[2])]);
   };
-  ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => moveSelTo(num('px'), num('py'), num('pz')));
-  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => moveSelTo(num('cx'), num('cy'), num('cz')));
+  ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => moveSelTo(numLen('px'), numLen('py'), numLen('pz')));
+  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => moveSelTo(numLen('cx'), numLen('cy'), numLen('cz')));
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
-    if (p.type === 'box') { const w = num('pw'), d = num('pd'), h = num('ph'); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
-    else { const dia = num('pdia'), h = num('phh'); if (!(dia > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value }); }
+    if (p.type === 'box') { const w = numLen('pw'), d = numLen('pd'), h = numLen('ph'); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
+    else { const dia = numLen('pdia'), h = numLen('phh'); if (!(dia > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value }); }
   };
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax'].forEach(id => $(id).onchange = sizeIn);
   $('pDup').onclick = () => { if (st.sel) ops.duplicatePart(st.sel); };
@@ -198,6 +206,15 @@ export function bindPanel() {
   $('pHide').onclick = () => { const ids = selIds(); selectOnly(null); ops.setHidden(ids, true); };
   $('pLock').onclick = () => { const ids = selIds(); ops.setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); };
   $('showHidden').onclick = () => ops.showAll();
+  // bed size (stored with the model) and view settings (stored per browser)
+  ['bedW', 'bedD', 'bedH'].forEach(id => $(id).onchange = () => { const w = numLen('bedW'), d = numLen('bedD'), h = numLen('bedH'); if (w > 0 && d > 0 && h > 0) ops.setBed(w, d, h); else syncPanel(); });
+  const viewChanged = () => { emit('prefs'); emit('redraw'); };
+  $('units').onchange = e => { prefs.units = e.target.value === 'in' ? 'in' : 'mm'; viewChanged(); };
+  $('bgCol').oninput = e => { prefs.bg = e.target.value; viewChanged(); };
+  $('bgReset').onclick = () => { prefs.bg = null; viewChanged(); };
+  $('plateCol').onchange = e => { prefs.plateColor = e.target.value; viewChanged(); };
+  $('plateReset').onclick = () => { prefs.plateColor = DEFAULT_PLATE_COLOR; viewChanged(); };
+  $('showPlate').onchange = e => { prefs.showPlate = e.target.checked; viewChanged(); };
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };
   $('sample').onclick = () => ops.loadSample();

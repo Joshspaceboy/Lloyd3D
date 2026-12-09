@@ -85,7 +85,7 @@ button,input,select{font:inherit;color:inherit}
 <div id="cross"></div>
 <div id="wheel" hidden aria-label="Shape wheel"></div>
 <div id="coord" class="glass" hidden aria-label="Selection position">
-  <div class="ct">Position (min corner, mm)</div>
+  <div class="ct">Position (min corner, <span class="u">mm</span>)</div>
   <div class="f3"><label class="fl">X<input class="inp" id="cx" type="number" step="any"></label><label class="fl">Y<input class="inp" id="cy" type="number" step="any"></label><label class="fl">Z<input class="inp" id="cz" type="number" step="any"></label></div>
 </div>
 <div id="tip"></div>
@@ -120,6 +120,9 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .palrow .n{font-size:12px;color:var(--mute)}
 #warn{font-size:13px;margin:0 0 8px}
 #warn .bad{color:#ffb4ad}
+.colrow{display:flex;gap:6px;align-items:center}
+.colrow input[type=color]{width:44px;height:40px;padding:2px;border-radius:8px;border:1px solid #363c45;background:var(--field);cursor:pointer}
+.colrow .btn{flex:1;height:40px;padding:0 6px}
 .shapes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .shp{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:9px;border:1px solid #363c45;background:var(--field);cursor:pointer;font-size:14px}
 .shp.on{border-color:var(--acc);background:#2a1d12}
@@ -137,12 +140,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl">Width X<input class="inp" id="bw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="bd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="bh" type="number" step="any" min="0.1"></label></div>
     </div>
     <div data-for="shape-cyl">
-      <div class="f3"><label class="fl">Ø mm<input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+      <div class="f3"><label class="fl">Ø <span class="u">mm</span><input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     </div>
     <div data-for="shape"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
     <div data-for="drill">
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
-      <div class="f2"><label class="fl">Ø mm<input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
+      <div class="f2"><label class="fl">Ø <span class="u">mm</span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
     </div>
     <p class="hint" id="toolHint"></p>
     <div class="f2"><label class="ck"><input type="checkbox" id="snapCk"> Snap <span class="m">G</span></label><label class="ck"><input type="checkbox" id="snapPartsCk"> Snap to parts</label></div>
@@ -154,7 +157,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="seg" id="pkRow"><button id="pkSolid">Solid</button><button id="pkHole" class="h">Hole</button></div>
     <div class="f3"><label class="fl">X min<input class="inp" id="px" type="number" step="any"></label><label class="fl">Y min<input class="inp" id="py" type="number" step="any"></label><label class="fl">Z min<input class="inp" id="pz" type="number" step="any"></label></div>
     <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
-    <div class="f3" id="pCylF"><label class="fl">Ø mm<input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    <div class="f3" id="pCylF"><label class="fl">Ø <span class="u">mm</span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
     <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button></div>
     <p class="hint">Shift+click adds parts to the selection. Drag the coloured arrows to move along one axis. Delete removes, J hides, L locks.</p>
@@ -173,13 +176,22 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   </section>
 
   <section>
+    <h2>View</h2>
+    <div class="f2"><label class="fl">Units<select class="inp" id="units"><option value="mm">Millimetres</option><option value="in">Inches</option></select></label><label class="ck"><input type="checkbox" id="showPlate"> Show plate</label></div>
+    <div class="f2"><label class="fl">Background<span class="colrow"><input type="color" id="bgCol" aria-label="Background colour"><button class="btn" id="bgReset">Default</button></span></label><label class="fl">Plate<span class="colrow"><input type="color" id="plateCol" aria-label="Plate colour"><button class="btn" id="plateReset">Default</button></span></label></div>
+  </section>
+
+  <section>
     <h2>Print</h2>
     <label class="ck"><input type="checkbox" id="ovh"> Show overhangs over 45°</label>
     <label class="ck"><input type="checkbox" id="shH" checked> Show hole ghosts</label>
     <p id="warn"></p>
     <div class="btns"><button class="btn" id="showHidden" hidden>Show hidden parts</button></div>
     <div class="btns"><button class="btn pri" id="exp">Download print files (.zip)</button><button class="btn" id="sample">Load sample</button><button class="btn warn" id="clear">Clear all</button></div>
-    <p class="hint">The zip holds a 3MF with colours per slot and a plain STL. Plate shown is 256 mm.</p>
+    <p class="hint">The zip holds a 3MF with colours per slot and a plain STL.</p>
+    <h2>Bed size <small><span class="u">mm</span></small></h2>
+    <div class="f3"><label class="fl">Width X<input class="inp" id="bedW" type="number" step="any" min="1"></label><label class="fl">Depth Y<input class="inp" id="bedD" type="number" step="any" min="1"></label><label class="fl">Height Z<input class="inp" id="bedH" type="number" step="any" min="1"></label></div>
+    <p class="hint">A boundary for this model only. It can be smaller than your printer, and it never changes any printer settings.</p>
   </section>
 </aside>
 

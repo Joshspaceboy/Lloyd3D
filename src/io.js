@@ -15,6 +15,10 @@ export function loadPrefs(knownTools) {
   if (!p) return;
   if (Array.isArray(p.hotbar) && p.hotbar.length === 9) prefs.hotbar = p.hotbar.map(id => knownTools.includes(id) ? id : null);
   if (!prefs.hotbar.some(Boolean)) prefs.hotbar = DEFAULT_HOTBAR.slice();
+  if (p.units === 'in' || p.units === 'mm') prefs.units = p.units;
+  if (p.bg === null || /^#[0-9a-f]{6}$/i.test(p.bg || '')) prefs.bg = p.bg ?? null;
+  if (/^#[0-9a-f]{6}$/i.test(p.plateColor || '')) prefs.plateColor = p.plateColor;
+  if (typeof p.showPlate === 'boolean') prefs.showPlate = p.showPlate;
 }
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} }

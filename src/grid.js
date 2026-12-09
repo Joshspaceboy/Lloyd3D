@@ -1,8 +1,8 @@
 // grid: grid step, snapping and placement helpers.
 import * as THREE from 'three';
-import { st, oc, fly, PLATE } from './state.js';
+import { st, oc, fly } from './state.js';
 import { r3 } from './units.js';
-import { doc, bbox, kids } from './model.js';
+import { doc, bbox, kids, bedWorld } from './model.js';
 
 export function curGrid() {
   if (!st.autoGrid) return st.grid;
@@ -41,7 +41,7 @@ function featureNear(p, k) {
       consider(pt, holeMouth ? 'hole centre' : FEATURE[mids]);
     }
   }
-  if (k === 1) { const h = PLATE / 2; consider([0, 0, 0], 'bed centre'); [[-h, -h], [h, -h], [-h, h], [h, h]].forEach(([x, z]) => consider([x, 0, z], 'bed corner')); }
+  if (k === 1) { const b = bedWorld(), x = b.w / 2, z = b.d / 2; consider([0, 0, 0], 'bed centre'); [[-x, -z], [x, -z], [-x, z], [x, z]].forEach(([a, c]) => consider([a, 0, c], 'bed corner')); }
   return best;
 }
 // centre for a part of extent e placed against the hit face (sink = push it into the face, for holes)

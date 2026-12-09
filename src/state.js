@@ -1,8 +1,6 @@
 // state: editor state that is not part of the document (active tool, snapping, camera, held part).
 import * as THREE from 'three';
 
-export const PLATE = 256; // bed size in mm (becomes editable in Phase 1)
-
 export const st = {
   tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
   box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, drill: { i: 1, d: 3.4, depth: 0 },
@@ -28,7 +26,8 @@ export function pruneSelection(keep) {
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
 export const DEFAULT_HOTBAR = ['select', 'shape', null, null, 'push', 'drill', null, 'paint', 'measure'];
-export const prefs = { hotbar: DEFAULT_HOTBAR.slice() };
+export const DEFAULT_PLATE_COLOR = '#7a5c30';
+export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true };
 
 // fly camera (perspective) and ortho camera (top/front/right) positions
 export const fly = { pos: new THREE.Vector3(95, 75, 120), yaw: 0, pitch: 0 };

@@ -1,7 +1,7 @@
 // select/move tool: left click picks a part up and drops it; right click selects or cancels.
 import { partById, ext, bbox } from '../model.js';
 import { st, selectOnly, toggleSelect } from '../state.js';
-import { fmt, toPrinter } from '../units.js';
+import { fmtLen, unitLabel, toPrinter } from '../units.js';
 import { placeCenter } from '../grid.js';
 import { setGhost, ghostBox, highlightGizmo } from '../view.js';
 import { pickUp, drop, cancelHold, moveHeld } from '../ops.js';
@@ -15,7 +15,7 @@ export default {
   icon: '<path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
   castOpts: () => ({ holes: st.showHoles }),
   aim(hit, target) {
-    if (st.drag) { const P = toPrinter(st.drag.delta); setGhost('', null); return [`Moving ΔX ${fmt(P[0])} ΔY ${fmt(P[1])} ΔZ ${fmt(P[2])} mm`]; }
+    if (st.drag) { const P = toPrinter(st.drag.delta); setGhost('', null); return [`Moving ΔX ${fmtLen(P[0])} ΔY ${fmtLen(P[1])} ΔZ ${fmtLen(P[2])} ${unitLabel()}`]; }
     const g = !st.held && st.selSet.size ? castGizmo() : null; highlightGizmo(g && g.key);
     if (g) { setGhost('', null); return [`Drag to move along ${g.key.toUpperCase()}`]; }
     if (st.held) {

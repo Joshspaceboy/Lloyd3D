@@ -141,6 +141,21 @@ await L('__lloyd.st.snapParts = false; __lloyd.st.measure = []'); await click([2
 check('with part snapping off it uses the grid', JSON.stringify(await L('__lloyd.st.measure[0]')) === JSON.stringify([29, 5, 14]), JSON.stringify(await L('__lloyd.st.measure[0]')));
 await L('__lloyd.st.snapParts = true; __lloyd.st.measure = []');
 
+await page.fill('#bedW', '100'); await page.press('#bedW', 'Enter'); await wait(250);
+check('bed size can be changed', (await L('__lloyd.doc().bed[0]')) === 100);
+check('parts outside a smaller bed are flagged', /off the bed/.test(await L("document.getElementById('warn').textContent")));
+await page.keyboard.press('z'); await wait(200);
+check('bed size change is undoable', (await L('__lloyd.doc().bed[0]')) === 256);
+await page.selectOption('#units', 'in'); await wait(200);
+check('inch option changes displayed units', /in/.test(await L("document.getElementById('hGrid').textContent")) && Math.abs(parseFloat(await L("document.getElementById('bedW').value")) - 256 / 25.4) < 0.01);
+await L("__lloyd.st.shape = 'box'; __lloyd.setTool('shape')"); await wait(100);
+await page.fill('#bw', '1'); await page.press('#bw', 'Enter'); await wait(150);
+check('typed inches are stored as mm', Math.abs((await L('__lloyd.st.box[0]')) - 25.4) < 1e-9);
+await page.selectOption('#units', 'mm'); await wait(150);
+await page.click('#showPlate'); await wait(150);
+check('plate can be hidden', (await L('__lloyd.prefs.showPlate')) === false);
+await page.click('#showPlate'); await wait(150);
+
 const zipOk = await L(`(() => { const b = __lloyd.makeBundle(); const s = new TextDecoder().decode(b); return b[0] === 0x50 && b[1] === 0x4b && s.includes('part.3mf') && s.includes('part.stl'); })()`);
 check('export builds a zip with 3MF and STL', zipOk);
 
