@@ -5,6 +5,7 @@ import { st, prefs, oc, selIds, pruneSelection } from './state.js';
 import * as view from './view.js';
 import * as camera from './camera.js';
 import { cast } from './aim.js';
+import { lastSnap } from './grid.js';
 import { TOOLS, toolById, setTool } from './tools/index.js';
 import { bindInput, keys, castOptsNow, act } from './input.js';
 import * as ui from './ui.js';
@@ -35,6 +36,7 @@ function tick() {
   const target = hit && hit.pid ? partById(hit.pid) : null;
   showSelectionAndGizmo();
   const tip = tool.aim(hit, target) || [];
+  if (hit && lastSnap && !st.drag) tip.push('snap: ' + lastSnap);
   if (st.tool !== 'measure') view.measLine.visible = false;
   ui.showTip(tip);
 }

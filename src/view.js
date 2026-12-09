@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { doc, bbox } from './model.js';
 import { st, oc, PLATE } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
-import { curGrid, snapPt } from './grid.js';
+import { curGrid, snapPt, lastSnap } from './grid.js';
 
 const V3 = THREE.Vector3;
 
@@ -115,7 +115,8 @@ export function showAimMarker(hit) {
   const unitPx = st.view === 'fly' ? st.scale : oc.mpp * 6;
   const sp = snapPt(hit.point, hit.n);
   cursor.visible = true; cursor.position.set(...sp).addScaledVector(hit.n, 0.02 * unitPx);
-  cursor.quaternion.setFromUnitVectors(qz, hit.n); cursor.scale.setScalar(st.view === 'fly' ? 1.4 * st.scale : oc.mpp * 7);
+  cursor.quaternion.setFromUnitVectors(qz, hit.n); cursor.scale.setScalar((st.view === 'fly' ? 1.4 * st.scale : oc.mpp * 7) * (lastSnap ? 1.6 : 1));
+  cursor.material.color.set(lastSnap ? 0xff7a1a : 0xffffff); // orange ring = snapped to a part feature
   const step = curGrid(), gk = step + '|' + st.snap;
   if (gk !== gridKey) { gridKey = gk; buildPatch(step); }
   gpatch.visible = st.snap; gpatch.position.copy(cursor.position); gpatch.quaternion.copy(cursor.quaternion);

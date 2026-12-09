@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export const PLATE = 256; // bed size in mm (becomes editable in Phase 1)
 
 export const st = {
-  tool: 'shape', snap: true, autoGrid: true, grid: 1, hole: false,
+  tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
   box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, drill: { i: 1, d: 3.4, depth: 0 },
   scale: 1, view: 'fly', sel: null, showHoles: true, overhang: false, active: 0,
   held: null, measure: [], cursorMode: false, aim: null,

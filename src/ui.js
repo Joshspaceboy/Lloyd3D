@@ -115,7 +115,7 @@ export function syncPanel() {
   const ss = $('bar').querySelector('.slot[data-t="shape"] svg'); if (ss) ss.innerHTML = toolById('shape').icon;
   const bs = sizePrinter(st.box); setVal('bw', bs[0]); setVal('bd', bs[1]); setVal('bh', bs[2]);
   setVal('cd', st.cyl.d); setVal('ch', st.cyl.h); setVal('cax', st.cyl.axis);
-  $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
+  $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setVal('dd', st.drill.d); setVal('ddep', st.drill.depth);
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
@@ -169,6 +169,7 @@ export function bindPanel() {
   ['cd', 'ch', 'cax'].forEach(id => $(id).onchange = cylIn);
   $('holeMode').onchange = e => { st.hole = e.target.checked; syncPanel(); };
   $('snapCk').onchange = e => { st.snap = e.target.checked; invalidateGrid(); syncPanel(); };
+  $('snapPartsCk').onchange = e => { st.snapParts = e.target.checked; syncPanel(); };
   $('gridSel').onchange = e => { if (e.target.value === 'auto') st.autoGrid = true; else { st.autoGrid = false; st.grid = +e.target.value; } invalidateGrid(); syncPanel(); };
   $('dp').innerHTML = DRILLS.map((d, i) => `<option value="${i}">${d.n}${d.d ? ' · Ø' + d.d : ''}</option>`).join('');
   $('dp').onchange = e => { const i = +e.target.value, D = DRILLS[i]; st.drill.i = i; if (D.d) { st.drill.d = D.d; st.drill.depth = D.depth || 0; } syncPanel(); };

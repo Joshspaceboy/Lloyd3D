@@ -129,6 +129,18 @@ await page.keyboard.press('Delete'); await wait(150);
 check('Delete removes the selection', !(await part(6)));
 await page.keyboard.press('z'); await wait(150);
 
+await L("__lloyd.setView('top'); __lloyd.setTool('measure'); __lloyd.st.measure = []"); await wait(200);
+await click([28.9, 5, 13.9]);
+check('snaps to a part corner', JSON.stringify(await L('__lloyd.st.measure[0]')) === JSON.stringify([30, 5, 15]), JSON.stringify(await L('__lloyd.st.measure[0]')));
+await L('__lloyd.st.measure = []'); await click([-19.3, 5, 3.6]);
+const hm = await L('__lloyd.st.measure[0]');
+check('aiming into a hole snaps to its centre', hm[0] === -20 && hm[2] === 3, JSON.stringify(hm));
+await at([-19.3, 5, 3.6]); await wait(150);
+check('tooltip names the snap', /hole centre/.test(await L("document.getElementById('tip').textContent")));
+await L('__lloyd.st.snapParts = false; __lloyd.st.measure = []'); await click([28.9, 5, 13.9]);
+check('with part snapping off it uses the grid', JSON.stringify(await L('__lloyd.st.measure[0]')) === JSON.stringify([29, 5, 14]), JSON.stringify(await L('__lloyd.st.measure[0]')));
+await L('__lloyd.st.snapParts = true; __lloyd.st.measure = []');
+
 const zipOk = await L(`(() => { const b = __lloyd.makeBundle(); const s = new TextDecoder().decode(b); return b[0] === 0x50 && b[1] === 0x4b && s.includes('part.3mf') && s.includes('part.stl'); })()`);
 check('export builds a zip with 3MF and STL', zipOk);
 
