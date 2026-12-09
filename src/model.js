@@ -22,6 +22,11 @@ export const kids = id => doc.parts.filter(p => p.parent === id);
 // extent of a part along x, y, z (world), in mm
 export function ext(p) { if (p.type === 'box') return p.s.slice(); const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e; }
 export function bbox(p) { const e = ext(p); return { min: p.p.map((v, i) => v - e[i] / 2), max: p.p.map((v, i) => v + e[i] / 2) }; }
+// bounding box around several parts (ids), or null
+export function groupBox(ids) {
+  const bs = ids.map(partById).filter(Boolean).map(bbox); if (!bs.length) return null;
+  return { min: [0, 1, 2].map(i => Math.min(...bs.map(b => b.min[i]))), max: [0, 1, 2].map(i => Math.max(...bs.map(b => b.max[i]))) };
+}
 export function overlap(a, b) { for (let i = 0; i < 3; i++) if (a.max[i] < b.min[i] || a.min[i] > b.max[i]) return false; return true; }
 
 export function sample() {

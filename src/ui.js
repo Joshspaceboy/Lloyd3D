@@ -1,6 +1,6 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, hexOk } from './model.js';
-import { st, oc, PLATE, prefs } from './state.js';
+import { doc, partById, bbox, groupBox, hexOk } from './model.js';
+import { st, oc, PLATE, prefs, selIds, selectOnly } from './state.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter } from './units.js';
@@ -121,16 +121,19 @@ export function syncPanel() {
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
-    $('partTitle').textContent = (p.kind === 'hole' ? 'Hole ' : p.type === 'box' ? 'Box ' : 'Cylinder ') + p.id;
+    const ids = selIds(), multi = ids.length > 1, allLocked = ids.every(id => (partById(id) || {}).locked);
+    $('partTitle').textContent = multi ? `${ids.length} parts selected` : (p.kind === 'hole' ? 'Hole ' : p.type === 'box' ? 'Box ' : 'Cylinder ') + p.id + (p.locked ? ' (locked)' : '');
+    $('pkRow').hidden = multi; $('pDup').hidden = multi; $('pRot').hidden = multi;
+    $('pLock').textContent = allLocked ? 'Unlock' : 'Lock';
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
-    const bb = bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
+    const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setVal('px', fmt(mn[0])); setVal('py', fmt(mn[1])); setVal('pz', fmt(mn[2]));
-    $('pBoxF').hidden = p.type !== 'box'; $('pCylF').hidden = p.type !== 'cyl';
+    $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || p.type !== 'cyl';
     if (p.type === 'box') { const s = sizePrinter(p.s); setVal('pw', s[0]); setVal('pd', s[1]); setVal('ph', s[2]); }
     else { setVal('pdia', p.d); setVal('phh', p.h); setVal('pax', p.axis); }
-    $('pcol').hidden = p.kind === 'hole';
+    $('pcol').hidden = !multi && p.kind === 'hole';
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
-    $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColor(p.id, +b.dataset.i));
+    $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
   }
   syncHud();
 }
@@ -144,6 +147,18 @@ export function syncWarn() {
   $('warn').innerHTML = ''; $('warn').append(msg.join(' '));
   if (bad.length) { const s = document.createElement('span'); s.className = 'bad'; s.textContent = ' ' + bad.join('; ') + '.'; $('warn').append(s); }
   $('hWarn').hidden = !bad.length; $('hWarn').textContent = bad.join('; ');
+  const nh = doc.parts.filter(p => p.hidden).length;
+  $('showHidden').hidden = !nh; $('showHidden').textContent = `Show ${nh} hidden part${nh === 1 ? '' : 's'}`;
+}
+
+/* floating coordinate box beside the move gizmo: minimum corner of the selection, in printer coordinates */
+export function showCoordBox(bb, scr) {
+  const box = $('coord'); if (!bb) { box.hidden = true; return; }
+  box.hidden = false;
+  // below and right of the gizmo centre, where no arrow points
+  box.style.left = Math.max(8, Math.min(scr[0] + 30, window.innerWidth - box.offsetWidth - 8)) + 'px';
+  box.style.top = Math.max(8, Math.min(scr[1] + 56, window.innerHeight - box.offsetHeight - 160)) + 'px';
+  const mn = [bb.min[0], -bb.max[2], bb.min[1]]; setVal('cx', fmt(mn[0])); setVal('cy', fmt(mn[1])); setVal('cz', fmt(mn[2]));
 }
 
 function num(id) { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }
@@ -161,8 +176,14 @@ export function bindPanel() {
   $('ddep').onchange = () => { const v = num('ddep'); if (v >= 0) st.drill.depth = v; syncPanel(); };
   $('pkSolid').onclick = () => { if (st.sel) ops.setKind(st.sel, 'solid'); };
   $('pkHole').onclick = () => { if (st.sel) ops.setKind(st.sel, 'hole'); };
-  const posIn = () => { const x = num('px'), y = num('py'), z = num('pz'); if (!st.sel || x === null || y === null || z === null) return syncPanel(); ops.movePartMin(st.sel, x, y, z); };
-  ['px', 'py', 'pz'].forEach(id => $(id).onchange = posIn);
+  // move the selection so its minimum corner (printer coordinates) lands on x, y, z
+  const moveSelTo = (x, y, z) => {
+    const ids = selIds(); if (!ids.length || x === null || y === null || z === null) return syncPanel();
+    if (ids.length === 1) return ops.movePartMin(ids[0], x, y, z);
+    const bb = groupBox(ids); ops.moveParts(ids, [x - bb.min[0], z - bb.min[1], -(y + bb.max[2])]);
+  };
+  ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => moveSelTo(num('px'), num('py'), num('pz')));
+  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => moveSelTo(num('cx'), num('cy'), num('cz')));
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
     if (p.type === 'box') { const w = num('pw'), d = num('pd'), h = num('ph'); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
@@ -171,8 +192,11 @@ export function bindPanel() {
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax'].forEach(id => $(id).onchange = sizeIn);
   $('pDup').onclick = () => { if (st.sel) ops.duplicatePart(st.sel); };
   $('pRot').onclick = () => ops.rotateSelected();
-  $('pBed').onclick = () => { if (st.sel) ops.dropToBed(st.sel); };
-  $('pDel').onclick = () => { if (st.sel) ops.delPart(st.sel); };
+  $('pBed').onclick = () => { const ids = selIds(); if (ids.length === 1) ops.dropToBed(ids[0]); else if (ids.length) ops.moveParts(ids, [0, -groupBox(ids).min[1], 0]); };
+  $('pDel').onclick = () => ops.deleteParts(selIds());
+  $('pHide').onclick = () => { const ids = selIds(); selectOnly(null); ops.setHidden(ids, true); };
+  $('pLock').onclick = () => { const ids = selIds(); ops.setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); };
+  $('showHidden').onclick = () => ops.showAll();
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };
   $('sample').onclick = () => ops.loadSample();

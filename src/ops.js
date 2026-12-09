@@ -1,7 +1,7 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
 import { doc, replaceDoc, snapshot, partById, kids, ext, bbox, sample, AX } from './model.js';
-import { st } from './state.js';
+import { st, selectOnly } from './state.js';
 import { curGrid } from './grid.js';
 import { r3 } from './units.js';
 import { emit } from './events.js';
@@ -14,8 +14,15 @@ export function loadDoc(json) { const d = typeof json === 'string' ? JSON.parse(
 export function undo() { if (st.held) return; if (!undoS.length) return emit('toast', 'Nothing to undo'); redoS.push(snapshot()); loadDoc(undoS.pop()); }
 export function redo() { if (st.held) return; if (!redoS.length) return emit('toast', 'Nothing to redo'); undoS.push(snapshot()); loadDoc(redoS.pop()); }
 
-export function addPart(spec) { commit(() => { const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; doc.parts.push(p); st.sel = p.id; }); }
-export function delPart(id) { const p = partById(id); if (!p) return; commit(() => { doc.parts = doc.parts.filter(q => q.id !== id && q.parent !== id); }); }
+export function addPart(spec) { commit(() => { const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; doc.parts.push(p); selectOnly(p.id); }); }
+export function delPart(id) { deleteParts([id]); }
+// deletes parts and the holes attached to them; locked parts are skipped
+export function deleteParts(ids) {
+  const del = new Set(ids.filter(id => { const p = partById(id); return p && !p.locked; }));
+  if (ids.length && !del.size) return emit('toast', 'That part is locked');
+  if (!del.size) return;
+  commit(() => { doc.parts = doc.parts.filter(q => !del.has(q.id) && !del.has(q.parent)); });
+}
 
 function rotatePart(p, about) {
   if (p.type === 'box') p.s = [p.s[2], p.s[1], p.s[0]]; else if (p.axis !== 'y') p.axis = p.axis === 'x' ? 'z' : 'x';
@@ -26,7 +33,8 @@ export function rotateSelected() { const p = partById(st.sel); if (p) commit(() 
 export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p); changed(); }
 
 export function pushPull(aim, dir) {
-  const p = partById(aim.pid); if (!p) return; const step = st.snap ? curGrid() : 1, { k, sg } = aim;
+  const p = partById(aim.pid); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
+  const step = st.snap ? curGrid() : 1, { k, sg } = aim;
   commit(() => {
     if (p.type === 'box' || p.axis === AX[k]) {
       const cur = p.type === 'box' ? p.s[k] : p.h, nv = r3(cur + dir * step); if (nv < 0.1) return;
@@ -36,7 +44,7 @@ export function pushPull(aim, dir) {
 }
 
 // holding: pick a part up, move it with the aim, drop it (one undo step) or cancel
-export function pickUp(id) { st.held = { id, before: snapshot() }; st.sel = id; }
+export function pickUp(id) { st.held = { id, before: snapshot() }; selectOnly(id); }
 export function moveHeld(c, over) {
   const hp = partById(st.held.id); st.held.over = over;
   if (c.some((v, i) => v !== hp.p[i])) { const d = c.map((v, i) => v - hp.p[i]); hp.p = c; kids(hp.id).forEach(ch => { ch.p = ch.p.map((v, i) => r3(v + d[i])); }); changed(); }
@@ -49,7 +57,11 @@ export function drop() {
 export function cancelHold() { const b = st.held.before; st.held = null; loadDoc(b); }
 
 // inspector edits
-export function setColor(id, slot) { const p = partById(id); if (p && p.color !== slot) commit(() => { p.color = slot; }); }
+export function setColors(ids, slot) {
+  const ps = ids.map(partById).filter(p => p && p.kind === 'solid' && !p.locked && p.color !== slot);
+  if (ps.length) commit(() => ps.forEach(p => { p.color = slot; }));
+}
+export function setColor(id, slot) { const p = partById(id); if (p && p.locked) return emit('toast', 'That part is locked'); if (p && p.color !== slot) commit(() => { p.color = slot; }); }
 export function setKind(id, kind) {
   const p = partById(id); if (!p || p.kind === kind) return;
   commit(() => { p.kind = kind; if (kind === 'hole') kids(p.id).forEach(k => { k.parent = null; }); });
@@ -71,10 +83,38 @@ export function duplicatePart(id) {
   commit(() => {
     const off = Math.max(5, Math.round(ext(p)[0] + 5)); const np = JSON.parse(JSON.stringify(p)); np.id = doc.nextId++; np.p[0] = r3(np.p[0] + off); np.parent = p.kind === 'hole' ? p.parent : null; doc.parts.push(np);
     if (p.kind === 'solid') kids(p.id).forEach(k => { const nk = JSON.parse(JSON.stringify(k)); nk.id = doc.nextId++; nk.parent = np.id; nk.p[0] = r3(nk.p[0] + off); doc.parts.push(nk); });
-    st.sel = np.id;
+    selectOnly(np.id);
   });
 }
 export function dropToBed(id) { const p = partById(id); if (!p) return; const d = -bbox(p).min[1]; commit(() => { p.p[1] = r3(p.p[1] + d); kids(p.id).forEach(k => { k.p[1] = r3(k.p[1] + d); }); }); }
 export function setPaletteColor(i, hex) { commit(() => { doc.palette[i] = hex.toLowerCase(); }); emit('loaded'); }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }
+
+// hide and lock (additive part fields: hidden, locked)
+export function setHidden(ids, v) { commit(() => ids.forEach(id => { const p = partById(id); if (!p) return; if (v) p.hidden = true; else delete p.hidden; })); }
+export function showAll() { if (doc.parts.some(p => p.hidden)) commit(() => doc.parts.forEach(p => { delete p.hidden; })); }
+export function setLocked(ids, v) { commit(() => ids.forEach(id => { const p = partById(id); if (!p) return; if (v) p.locked = true; else delete p.locked; })); }
+
+// group moves: the parts and the holes attached to them, skipping locked parts
+function moveSet(ids) {
+  const s = new Set(); ids.forEach(id => { const p = partById(id); if (p && !p.locked) { s.add(id); kids(id).forEach(k => s.add(k.id)); } });
+  return [...s];
+}
+// delta = world-space [dx, dy, dz] in mm
+export function moveParts(ids, delta) {
+  const m = moveSet(ids); if (!m.length) return;
+  commit(() => m.forEach(id => { const p = partById(id); p.p = p.p.map((v, i) => r3(v + delta[i])); }));
+}
+// gizmo drag: beginDrag, any number of dragTo calls, then endDrag (one undo step) or cancelDrag
+export function beginDrag(ids) {
+  const m = moveSet(ids); if (!m.length) return false;
+  st.drag = { ids: m, before: snapshot(), orig: Object.fromEntries(m.map(id => [id, partById(id).p.slice()])), delta: [0, 0, 0] };
+  return true;
+}
+export function dragTo(delta) {
+  if (!st.drag || delta.every((v, i) => v === st.drag.delta[i])) return;
+  st.drag.delta = delta; st.drag.ids.forEach(id => { const p = partById(id); if (p) p.p = st.drag.orig[id].map((v, i) => r3(v + delta[i])); }); changed();
+}
+export function endDrag() { const d = st.drag; st.drag = null; if (d && d.delta.some(v => v)) { undoS.push(d.before); redoS.length = 0; } changed(); }
+export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc(d.before); }

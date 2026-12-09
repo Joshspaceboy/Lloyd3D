@@ -1,7 +1,7 @@
 // main: wires the modules together, runs the frame loop and boots the app.
 import * as THREE from 'three';
-import { doc, replaceDoc, validDoc, sample, partById, snapshot } from './model.js';
-import { st, prefs } from './state.js';
+import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox } from './model.js';
+import { st, prefs, oc, selIds, pruneSelection } from './state.js';
 import * as view from './view.js';
 import * as camera from './camera.js';
 import { cast } from './aim.js';
@@ -13,7 +13,7 @@ import { cancelHold } from './ops.js';
 import { on } from './events.js';
 
 /* event wiring */
-function refresh() { view.rebuild(); if (st.sel && !partById(st.sel)) st.sel = null; ui.syncPanel(); ui.syncWarn(); io.save(); }
+function refresh() { view.rebuild(); pruneSelection(id => { const p = partById(id); return p && !p.hidden; }); ui.syncPanel(); ui.syncWarn(); io.save(); }
 on('changed', refresh);
 on('redraw', refresh);
 on('loaded', () => { ui.buildPalette(); ui.syncPanel(); });
@@ -33,10 +33,26 @@ function tick() {
   st.aim = null;
   const sp = view.showAimMarker(hit); if (sp) ui.showPos(sp);
   const target = hit && hit.pid ? partById(hit.pid) : null;
+  showSelectionAndGizmo();
   const tip = tool.aim(hit, target) || [];
   if (st.tool !== 'measure') view.measLine.visible = false;
   ui.showTip(tip);
 }
+// screen position (page pixels) of a world point
+function screenOf(p) { const c = camera.cam(); c.updateMatrixWorld(); const v = new THREE.Vector3(...p).project(c), r = view.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
+
+// selection outlines, the move gizmo (Move tool) and the floating coordinate box
+const V3 = THREE.Vector3;
+function showSelectionAndGizmo() {
+  const ids = selIds(), bb = ids.length ? groupBox(ids) : null;
+  view.showSelection(ids.map(id => bbox(partById(id))), JSON.stringify([ids, bb]));
+  const on = bb && st.tool === 'select' && !st.held;
+  const center = bb ? bb.min.map((v, i) => (v + bb.max[i]) / 2) : null;
+  const size = !on ? 0 : st.view === 'fly' ? Math.max(1e-3, camera.cam().position.distanceTo(new V3(...center)) * 0.22) : oc.mpp * 110;
+  view.placeGizmo(on ? center : null, size);
+  ui.showCoordBox(on ? bb : null, on ? screenOf(center) : null);
+}
+
 let last = performance.now();
 function loop(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
@@ -61,5 +77,5 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
   st, prefs, doc: () => doc, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
-  screenOf(p) { const c = camera.cam(); c.updateMatrixWorld(); const v = new THREE.Vector3(...p).project(c), r = view.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
+  screenOf
 };

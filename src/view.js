@@ -62,6 +62,7 @@ export function rebuild() {
   const holes = doc.parts.filter(p => p.kind === 'hole'), solidBoxes = doc.parts.filter(p => p.kind === 'solid').map(bbox);
   pruneCache(new Set(doc.parts.filter(p => p.kind === 'solid').map(p => p.id)));
   for (const p of doc.parts) {
+    if (p.hidden) continue; // hidden parts are not drawn or aimable (hidden holes still cut)
     if (p.kind === 'solid') {
       const c = solidGeo(p, holes);
       const m = new THREE.Mesh(c.geo, matFor(p.color)); m.userData.pid = p.id; model.add(m); pickables.push(m);
@@ -120,6 +121,32 @@ export function showAimMarker(hit) {
   gpatch.visible = st.snap; gpatch.position.copy(cursor.position); gpatch.quaternion.copy(cursor.quaternion);
   return sp;
 }
+
+/* selection outlines: accent boxes around selected parts (keyed so they rebuild only on change) */
+const selGroup = new THREE.Group(); scene.add(selGroup);
+let selKey = '';
+export function showSelection(boxes, key) {
+  if (key === selKey) return; selKey = key;
+  for (const o of [...selGroup.children]) { selGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  boxes.forEach(bb => ghostBox(selGroup, bb, 0xffb070));
+}
+
+/* gizmo: three arrows along printer X (red), Y (green) and Z (blue). handle.userData.dir = world direction. */
+export const gizmo = new THREE.Group(); gizmo.visible = false; scene.add(gizmo);
+const gizmoPick = [];
+[['x', [1, 0, 0], 0xe5533d], ['y', [0, 0, -1], 0x4fbf6a], ['z', [0, 1, 0], 0x4a8cff]].forEach(([key, d, color]) => {
+  const dir = new V3(...d), q = new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), dir), h = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.8, 12).translate(0, 0.4, 0), mat);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 20).translate(0, 0.91, 0), mat);
+  const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.05, 8).translate(0, 0.52, 0), new THREE.MeshBasicMaterial({ visible: false }));
+  [shaft, tip, pick].forEach(m => { m.renderOrder = 20; h.add(m); });
+  h.quaternion.copy(q); h.userData = { key, dir, mat, color }; pick.userData = { gizmo: h };
+  gizmo.add(h); gizmoPick.push(pick);
+});
+export const gizmoPickables = () => gizmo.visible ? gizmoPick : [];
+export function placeGizmo(center, size) { if (!center) { gizmo.visible = false; return; } gizmo.visible = true; gizmo.position.set(...center); gizmo.scale.setScalar(size); gizmo.updateMatrixWorld(true); }
+export function highlightGizmo(key) { gizmo.children.forEach(h => h.userData.mat.color.set(h.userData.key === key ? 0xffffff : h.userData.color)); }
 
 /* measure line */
 export const measLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fe3ff, depthTest: false }));

@@ -8,7 +8,7 @@ import { setGhost, ghostSolid } from '../view.js';
 import { addPart, delPart } from '../ops.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
-import { HOLE_RED } from './shared.js';
+import { HOLE_RED, partName } from './shared.js';
 
 export default {
   id: 'drill', name: 'Drill',
@@ -17,6 +17,7 @@ export default {
   castOpts: () => ({ holes: false }),
   aim(hit, target) {
     if (!(target && target.kind === 'solid')) { setGhost('', null); return hit ? ['Aim at a part to drill'] : []; }
+    if (target.locked) { setGhost('', null); return [partName(target)]; }
     const k = axisIdx(hit.n), sg = Math.sign(hit.n.getComponent(k)), bb = bbox(target);
     const face = sg > 0 ? bb.max[k] : bb.min[k], through = Math.abs(face - (sg > 0 ? bb.min[k] : bb.max[k]));
     const len = st.drill.depth > 0 ? st.drill.depth : through;

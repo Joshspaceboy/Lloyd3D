@@ -14,6 +14,7 @@ export default {
   castOpts: () => ({ holes: false }),
   aim(hit, target) {
     if (!(target && target.kind === 'solid')) { setGhost('', null); return []; }
+    if (target.locked) { setGhost('', null); return [partName(target)]; }
     st.aim = { pid: target.id };
     setGhost('paint' + target.id + st.active + doc.palette[st.active], g => { const c = cachedGeo(target.id); if (c) ghostEdges(g, c.edges, doc.palette[st.active]); });
     return [`Paint ${partName(target)} slot ${st.active + 1}`];

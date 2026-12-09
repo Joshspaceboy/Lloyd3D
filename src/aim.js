@@ -1,7 +1,7 @@
 // aim: pointer state and the aim ray. cast() returns the hit the active tool works on.
 import * as THREE from 'three';
 import { st } from './state.js';
-import { canvas, pickables } from './view.js';
+import { canvas, pickables, gizmoPickables } from './view.js';
 import { cam, reach } from './camera.js';
 import { axisN } from './grid.js';
 
@@ -28,4 +28,20 @@ export function cast(opts = {}) {
   const p = new V3();
   if (ray.ray.intersectPlane(new THREE.Plane(nrm, 0), p) && p.distanceTo(ray.ray.origin) <= ray.far) return { point: p, n: nrm, pid: null, floor: true };
   return null;
+}
+
+// the gizmo handle under the aim: { key: 'x'|'y'|'z' (printer axis), dir: world direction } or null
+export function castGizmo() {
+  const list = gizmoPickables(); if (!list.length || !aimNDC()) return null;
+  ray.setFromCamera(ndc, cam());
+  const hits = ray.intersectObjects(list, false); if (!hits.length) return null;
+  const h = hits[0].object.userData.gizmo; return { key: h.userData.key, dir: h.userData.dir.clone() };
+}
+// position along a line (origin, unit dir) closest to the aim ray; null when they are parallel
+export function aimAlong(origin, dir) {
+  if (!aimNDC()) return null;
+  ray.setFromCamera(ndc, cam());
+  const R = ray.ray, w0 = origin.clone().sub(R.origin), b = dir.dot(R.direction), d = dir.dot(w0), e = R.direction.dot(w0), den = 1 - b * b;
+  if (Math.abs(den) < 1e-6) return null;
+  return (b * e - d) / den;
 }

@@ -8,8 +8,23 @@ export const st = {
   box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, drill: { i: 1, d: 3.4, depth: 0 },
   scale: 1, view: 'fly', sel: null, showHoles: true, overhang: false, active: 0,
   held: null, measure: [], cursorMode: false, aim: null,
-  shape: 'box' // active shape inside the Shape tool
+  shape: 'box', // active shape inside the Shape tool
+  selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
+  drag: null         // gizmo drag in progress: { ids, before, orig, axis }
 };
+
+/* selection */
+export function selectOnly(id) { st.selSet = new Set(id != null ? [id] : []); st.sel = id != null ? id : null; }
+export function toggleSelect(id) {
+  if (st.selSet.has(id)) { st.selSet.delete(id); if (st.sel === id) st.sel = [...st.selSet].at(-1) ?? null; }
+  else { st.selSet.add(id); st.sel = id; }
+}
+export const selIds = () => [...st.selSet];
+// drop ids that no longer pass keep(id) (deleted or hidden parts)
+export function pruneSelection(keep) {
+  for (const id of [...st.selSet]) if (!keep(id)) st.selSet.delete(id);
+  if (st.sel != null && !st.selSet.has(st.sel)) st.sel = [...st.selSet].at(-1) ?? null;
+}
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
 export const DEFAULT_HOTBAR = ['select', 'shape', null, null, 'push', 'drill', null, 'paint', 'measure'];

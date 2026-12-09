@@ -14,6 +14,7 @@ export default {
   castOpts: () => ({ holes: st.showHoles }),
   aim(hit, target) {
     if (!target) { setGhost('', null); return []; }
+    if (target.locked) { setGhost('', null); return [partName(target)]; }
     const k = axisIdx(hit.n), sg = Math.sign(hit.n.getComponent(k)), bb = bbox(target), step = st.snap ? curGrid() : 1;
     const min = bb.min.slice(), max = bb.max.slice();
     if (sg > 0) { min[k] = bb.max[k]; max[k] = bb.max[k] + step; } else { max[k] = bb.min[k]; min[k] = bb.min[k] - step; }

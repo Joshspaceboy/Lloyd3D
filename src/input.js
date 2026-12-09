@@ -1,13 +1,15 @@
 // input: keyboard, mouse and pointer lock. Routes clicks to the active tool; holds no tool logic.
-import { st, prefs } from './state.js';
-import { kids } from './model.js';
+import * as THREE from 'three';
+import { st, prefs, selIds, selectOnly } from './state.js';
+import { kids, groupBox } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
-import { pointer, cast } from './aim.js';
+import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, rotateHeld, rotateSelected } from './ops.js';
-import { curGrid } from './grid.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag } from './ops.js';
+import { curGrid, sn } from './grid.js';
+import { partById } from './model.js';
 import { on, emit } from './events.js';
 
 export const keys = new Set(); // held KeyboardEvent.code values
@@ -21,6 +23,22 @@ export function act(btn, e) {
   const tool = toolById(st.tool);
   if (btn === 0) tool.primary(e || {}); else tool.secondary(e || {});
 }
+
+// gizmo drag: grab an arrow with the Move tool, drag along its axis in grid steps (one undo step)
+let gdrag = null; // { dir, origin, t0 }
+function startGizmoDrag() {
+  if (st.tool !== 'select' || st.held || !st.selSet.size) return false;
+  const g = castGizmo(); if (!g) return false;
+  const bb = groupBox(selIds()); if (!bb) return false;
+  const origin = new THREE.Vector3(...bb.min.map((v, i) => (v + bb.max[i]) / 2)), t0 = aimAlong(origin, g.dir);
+  if (t0 === null || !beginDrag(selIds())) return false;
+  gdrag = { dir: g.dir, origin, t0 }; return true;
+}
+function moveGizmoDrag() {
+  const t = aimAlong(gdrag.origin, gdrag.dir); if (t === null) return;
+  const s = sn(t - gdrag.t0); dragTo(gdrag.dir.toArray().map(v => (Math.abs(v) < 1e-9 ? 0 : v * s)));
+}
+function endGizmoDrag() { gdrag = null; endDrag(); }
 
 // Q: switch between mouse-look and a free cursor (fly view only)
 export function toggleCursor() {
@@ -69,6 +87,7 @@ export function bindInput() {
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('pointerdown', e => {
     canvas.focus();
+    if (e.button === 0 && startGizmoDrag()) { e.preventDefault(); if (!pointer.locked) try { canvas.setPointerCapture(e.pointerId); } catch (_) {} return; }
     if (pointer.locked) { e.preventDefault(); act(e.button, e); return; }
     down = { b: e.button, x: e.clientX, y: e.clientY, drag: false, touch: e.pointerType === 'touch' };
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -77,7 +96,8 @@ export function bindInput() {
   canvas.addEventListener('pointermove', e => {
     const r = canvas.getBoundingClientRect(); pointer.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
     if (wheel && wheel.open) { emit('wheel:move', e.movementX || 0, e.movementY || 0); return; }
-    if (pointer.locked) { look(e.movementX, e.movementY, 0.0022); return; }
+    if (pointer.locked) { look(e.movementX, e.movementY, 0.0022); if (gdrag) moveGizmoDrag(); return; }
+    if (gdrag) { moveGizmoDrag(); return; }
     if (!down) return;
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
     if (!down.drag && Math.hypot(dx, dy) > 4 && (down.b === 2 || down.touch)) down.drag = true;
@@ -87,6 +107,7 @@ export function bindInput() {
     }
   });
   canvas.addEventListener('pointerup', e => {
+    if (gdrag) { endGizmoDrag(); return; }
     if (pointer.locked || !down) return; const d = down; down = null;
     if (d.drag) return;
     if (st.view === 'fly' && !st.cursorMode && pointer.lockOk && d.b === 0 && !d.touch) { requestLock(); return; }
@@ -103,7 +124,8 @@ export function bindInput() {
   }, { passive: false });
 
   window.addEventListener('keydown', e => {
-    if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+    // Enter commits a typed value and hands the keyboard back to flying; Esc just leaves the box
+    if (typing()) { if (e.key === 'Escape' || e.key === 'Enter') document.activeElement.blur(); return; }
     if (e.key === 'Alt') e.preventDefault(); // stops the browser menu taking focus (Alt+scroll swaps shapes)
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -128,7 +150,10 @@ export function bindInput() {
     else if (k === 'z') undo();
     else if (k === 'y') redo();
     else if (k === 'f') frame();
-    else if (k === 'escape' && st.held) cancelHold();
+    else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); }
+    else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
+    else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }
+    else if (k === 'escape') { if (gdrag) { gdrag = null; cancelDrag(); } else if (st.held) cancelHold(); else if (st.selSet.size) { selectOnly(null); emit('ui'); } }
   });
   window.addEventListener('keyup', e => { keys.delete(e.code); hotbarUp(e); });
   window.addEventListener('blur', () => keys.clear());

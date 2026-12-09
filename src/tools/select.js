@@ -1,19 +1,23 @@
 // select/move tool: left click picks a part up and drops it; right click selects or cancels.
 import { partById, ext, bbox } from '../model.js';
-import { st } from '../state.js';
+import { st, selectOnly, toggleSelect } from '../state.js';
+import { fmt, toPrinter } from '../units.js';
 import { placeCenter } from '../grid.js';
-import { setGhost, ghostBox } from '../view.js';
+import { setGhost, ghostBox, highlightGizmo } from '../view.js';
 import { pickUp, drop, cancelHold, moveHeld } from '../ops.js';
-import { cast } from '../aim.js';
+import { cast, castGizmo } from '../aim.js';
 import { emit } from '../events.js';
 import { partName, ACCENT } from './shared.js';
 
 export default {
   id: 'select', name: 'Move',
-  hint: 'Left click a part to pick it up, left click again to drop it. Right click selects without moving, or cancels a move.',
+  hint: 'Left click a part to pick it up, left click again to drop it. Right click selects. Shift+click adds to the selection. Drag the coloured arrows to move the selection along one axis.',
   icon: '<path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
   castOpts: () => ({ holes: st.showHoles }),
   aim(hit, target) {
+    if (st.drag) { const P = toPrinter(st.drag.delta); setGhost('', null); return [`Moving ΔX ${fmt(P[0])} ΔY ${fmt(P[1])} ΔZ ${fmt(P[2])} mm`]; }
+    const g = !st.held && st.selSet.size ? castGizmo() : null; highlightGizmo(g && g.key);
+    if (g) { setGhost('', null); return [`Drag to move along ${g.key.toUpperCase()}`]; }
     if (st.held) {
       const hp = partById(st.held.id);
       if (hit && hp) moveHeld(placeCenter(hit, ext(hp), hp.kind === 'hole' && !hit.floor), hit.pid);
@@ -23,14 +27,17 @@ export default {
     if (target) { setGhost('sel' + target.id + JSON.stringify(target.p), g => ghostBox(g, bbox(target), ACCENT)); return [partName(target), 'click to pick up']; }
     setGhost('', null); return [];
   },
-  primary() {
+  primary(e) {
     if (st.held) return drop();
     const h = cast({ holes: st.showHoles }); const p = h && h.pid ? partById(h.pid) : null;
-    if (p) pickUp(p.id); else { st.sel = null; emit('ui'); }
+    if (e.shiftKey) { if (p) { toggleSelect(p.id); emit('ui'); } return; }
+    if (p && p.locked) { selectOnly(p.id); emit('ui'); return emit('toast', 'That part is locked'); }
+    if (p) pickUp(p.id); else { selectOnly(null); emit('ui'); }
   },
-  secondary() {
+  secondary(e) {
     if (st.held) return cancelHold();
     const h = cast({ holes: st.showHoles }); const p = h && h.pid ? partById(h.pid) : null;
-    st.sel = p ? p.id : null; emit('ui');
+    if (e.shiftKey) { if (p) toggleSelect(p.id); } else selectOnly(p ? p.id : null);
+    emit('ui');
   }
 };

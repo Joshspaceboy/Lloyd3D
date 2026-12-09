@@ -20,7 +20,7 @@ const wait = ms => page.waitForTimeout(ms);
 async function at(p) { const [x, y] = await page.evaluate(q => window.__lloyd.screenOf(q), p); await page.mouse.move(x, y); await wait(120); return [x, y]; }
 async function click(p, button = 'left') { await at(p); await page.mouse.down({ button }); await page.mouse.up({ button }); await wait(150); }
 const parts = () => L('__lloyd.doc().parts.length');
-const part = id => L(`JSON.stringify(__lloyd.doc().parts.find(p => p.id === ${id}))`).then(JSON.parse);
+const part = id => L(`JSON.stringify(__lloyd.doc().parts.find(p => p.id === ${id}) || null)`).then(JSON.parse);
 
 await page.goto(page_url);
 await wait(1500);
@@ -89,6 +89,45 @@ await page.keyboard.press('z'); await wait(200);
 check('undo restores it', (await parts()) === before);
 await page.keyboard.press('y'); await wait(200);
 check('redo removes it again', (await parts()) === before - 1);
+
+await L("__lloyd.setTool('select')");
+await click([10, 5, 8], 'right');
+check('right click selects a part', (await L('__lloyd.st.sel')) === 1);
+await at([55, 8, 25]); await page.keyboard.down('Shift'); await page.mouse.down({ button: 'right' }); await page.mouse.up({ button: 'right' }); await page.keyboard.up('Shift'); await wait(150);
+check('Shift+click adds to the selection', (await L('__lloyd.st.selSet.size')) === 2);
+check('coordinate box shows for the selection', await L("!document.getElementById('coord').hidden"));
+const p1 = await part(1), p6 = await part(6), h3 = await part(3);
+// gizmo centre = centre of the selection's bounding box; the X arrow starts just right of it
+const centre = await L(`(() => { const ids = [...__lloyd.st.selSet], ps = __lloyd.doc().parts.filter(p => ids.includes(p.id));
+  const box = p => { const e = p.type === 'box' ? p.s : [p.d, p.h, p.d]; return [p.p.map((v, i) => v - e[i] / 2), p.p.map((v, i) => v + e[i] / 2)]; };
+  const bs = ps.map(box), mn = [0, 1, 2].map(i => Math.min(...bs.map(b => b[0][i]))), mx = [0, 1, 2].map(i => Math.max(...bs.map(b => b[1][i])));
+  return mn.map((v, i) => (v + mx[i]) / 2); })()`);
+const [cx0, cy0] = await L(`__lloyd.screenOf(${JSON.stringify(centre)})`);
+await page.mouse.move(cx0 + 28, cy0); await wait(120);
+check('hovering the X arrow highlights it', /along X/.test(await L("document.getElementById('tip').textContent")), await L("document.getElementById('tip').textContent"));
+await page.mouse.down(); await page.mouse.move(cx0 + 60, cy0, { steps: 4 }); await page.mouse.move(cx0 + 90, cy0, { steps: 4 }); await page.mouse.up(); await wait(200);
+const p1b = await part(1), p6b = await part(6), h3b = await part(3), dx = p1b.p[0] - p1.p[0];
+check('dragging the X arrow moves the whole selection along X', dx > 0 && Number.isInteger(dx) && p6b.p[0] - p6.p[0] === dx && h3b.p[0] - h3.p[0] === dx && p1b.p[1] === p1.p[1] && p1b.p[2] === p1.p[2], JSON.stringify([p1.p, p1b.p, p6b.p]));
+await page.keyboard.press('z'); await wait(200);
+check('one undo reverts the whole drag', (await part(1)).p[0] === p1.p[0] && (await part(6)).p[0] === p6.p[0]);
+await page.fill('#cx', '100'); await page.press('#cx', 'Enter'); await wait(200);
+check('typing in the coordinate box moves the selection', Math.abs(Math.min((await part(1)).p[0] - 30, (await part(6)).p[0] - 10) - 100) < 1e-6, JSON.stringify([(await part(1)).p, (await part(6)).p]));
+await page.keyboard.press('z'); await wait(200);
+await page.mouse.move(640, 700);
+await page.keyboard.press('j'); await wait(200);
+check('J hides the selection', (await L('__lloyd.doc().parts.filter(p => p.hidden).length')) === 2 && (await L('__lloyd.st.selSet.size')) === 0);
+await page.keyboard.press('Shift+J'); await wait(200);
+check('Shift+J shows everything again', (await L('__lloyd.doc().parts.filter(p => p.hidden).length')) === 0);
+await click([55, 8, 25], 'right'); await page.keyboard.press('l'); await wait(150);
+check('L locks the selected part', (await part(6)).locked === true);
+await L("__lloyd.setTool('paint'); __lloyd.st.active = 5"); await click([55, 8, 25]);
+await L("__lloyd.setTool('erase')"); await click([55, 8, 25]);
+check('a locked part cannot be painted or deleted', (await part(6)) && (await part(6)).color === 3);
+await L("__lloyd.setTool('select')"); await click([55, 8, 25], 'right'); await page.keyboard.press('l'); await wait(150);
+check('L again unlocks it', !(await part(6)).locked);
+await page.keyboard.press('Delete'); await wait(150);
+check('Delete removes the selection', !(await part(6)));
+await page.keyboard.press('z'); await wait(150);
 
 const zipOk = await L(`(() => { const b = __lloyd.makeBundle(); const s = new TextDecoder().decode(b); return b[0] === 0x50 && b[1] === 0x4b && s.includes('part.3mf') && s.includes('part.stl'); })()`);
 check('export builds a zip with 3MF and STL', zipOk);
