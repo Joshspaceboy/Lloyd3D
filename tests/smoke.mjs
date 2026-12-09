@@ -31,11 +31,27 @@ check('boots with the sample bracket', (await parts()) === 6);
 await L("__lloyd.setView('top')"); await wait(300);
 check('top view', (await L('__lloyd.st.view')) === 'top');
 
-await L("__lloyd.setTool('box')");
+check('hotbar has 9 slots with Shape in slot 2', (await L('__lloyd.prefs.hotbar.length')) === 9 && (await L('__lloyd.prefs.hotbar[1]')) === 'shape');
+await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'box'");
 await click([-45, 0, 20]);
 const nb = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
 check('box tool places a box on the plate', (await parts()) === 7 && nb.type === 'box' && nb.p[1] === 5, JSON.stringify(nb));
 
+await at([-60, 0, -30]);
+await page.keyboard.press('Digit2'); await wait(150);
+check('pressing the Shape key again swaps to cylinder', (await L('__lloyd.st.shape')) === 'cyl');
+await page.mouse.move(400, 300); await page.keyboard.down('Alt'); await page.mouse.wheel(0, 100); await page.keyboard.up('Alt'); await wait(150);
+check('Alt+scroll swaps the shape back', (await L('__lloyd.st.shape')) === 'box');
+await page.keyboard.down('Digit2'); await wait(400);
+check('holding the Shape key opens the wheel', (await L("!document.getElementById('wheel').hidden")));
+await page.mouse.move(400, 300); await page.mouse.move(470, 300); await wait(100);
+await page.keyboard.up('Digit2'); await wait(150);
+check('the wheel picks the shape you point at', (await L('__lloyd.st.shape')) === 'cyl' && (await L("document.getElementById('wheel').hidden")));
+const n0 = await parts();
+await click([-60, 0, -30]);
+const cyl = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+check('shape tool places a cylinder', (await parts()) === n0 + 1 && cyl.type === 'cyl' && cyl.p[1] === 5, JSON.stringify(cyl));
+await page.keyboard.press('z'); await wait(150);
 await L("__lloyd.setTool('drill')");
 await click([-10, 5, 8]);
 const hole = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
@@ -80,7 +96,16 @@ check('export builds a zip with 3MF and STL', zipOk);
 await page.click('#ovh'); await wait(300);
 check('overhang check runs', /triangle|No overhangs/.test(await L("document.getElementById('warn').textContent")));
 
+await page.dragAndDrop('#toolChips .chip-tool[data-t="erase"]', '#bar .slot[data-i="2"]'); await wait(150);
+check('dragging a tool onto an empty slot places it', (await L('__lloyd.prefs.hotbar[2]')) === 'erase');
+await page.dragAndDrop('#bar .slot[data-i="2"]', '#toolChips'); await wait(150);
+check('dragging a slot back to the list empties it', (await L('__lloyd.prefs.hotbar[2]')) === null);
+
 await L("__lloyd.setView('fly')"); await wait(300);
+const cm = await L('__lloyd.st.cursorMode');
+await page.keyboard.press('q'); await wait(300);
+check('Q switches between cursor and mouse-look', (await L('__lloyd.st.cursorMode')) !== cm || (await L('!!document.pointerLockElement')));
+await L('document.pointerLockElement && document.exitPointerLock(); __lloyd.st.cursorMode = true'); await wait(200);
 check('fly view renders', (await L('__lloyd.st.view')) === 'fly');
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 

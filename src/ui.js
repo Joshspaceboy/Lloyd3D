@@ -1,12 +1,13 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
 import { doc, partById, bbox, hexOk } from './model.js';
-import { st, oc, PLATE } from './state.js';
+import { st, oc, PLATE, prefs } from './state.js';
+import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter } from './units.js';
 import { canvas, overhangCount, invalidateGrid, matFor } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
-import { TOOLS, toolById, setTool } from './tools/index.js';
+import { TOOLS, toolById, setTool, slotOf } from './tools/index.js';
 import * as ops from './ops.js';
 import { exportFiles } from './io.js';
 import { emit } from './events.js';
@@ -33,19 +34,62 @@ export function showTip(lines) {
 
 export function syncHud() {
   $('hMode').textContent = { fly: 'Fly', top: 'Top view', front: 'Front view', right: 'Right view' }[st.view];
-  $('hLock').textContent = st.view !== 'fly' ? 'Wheel zoom · right-drag or WASD pan' : pointer.locked ? 'Esc frees the cursor' : st.cursorMode ? 'Cursor mode: right-drag to look' : 'Click the view for mouse-look';
+  $('hLock').textContent = st.view !== 'fly' ? 'Wheel zoom · right-drag or WASD pan' : pointer.locked ? 'Q frees the cursor' : st.cursorMode ? (pointer.lockOk ? 'Cursor · Q for mouse-look · right-drag to look' : 'Cursor mode: right-drag to look') : 'Click the view or press Q for mouse-look';
   $('hYou').textContent = st.view === 'fly' ? 'You' : 'Zoom';
   $('hScale').textContent = st.view === 'fly' ? (st.scale < 1 ? st.scale.toFixed(2) : st.scale.toFixed(st.scale < 10 ? 2 : 1)) + '×' : fmt(1 / oc.mpp) + ' px/mm';
   $('hGrid').textContent = fmt(curGrid()) + ' mm' + (st.autoGrid ? ' auto' : '');
   $('hSnap').classList.toggle('on', st.snap); $('hSnap').textContent = st.snap ? 'Snap on' : 'Snap off';
-  $('hHole').hidden = !(st.hole && (st.tool === 'box' || st.tool === 'cyl')); $('hHole').classList.add('hole');
+  $('hHole').hidden = !(st.hole && st.tool === 'shape'); $('hHole').classList.add('hole');
 }
 export function syncView() { VIEWS.forEach(k => $('v' + k).classList.toggle('on', k === st.view)); }
 
+/* hotbar: 9 slots from prefs.hotbar. Drag a slot onto another to swap, a tool chip onto a slot to place it,
+   or a slot onto the tool list to empty it. */
 export function buildBar() {
-  $('bar').innerHTML = TOOLS.map((t, i) => `<button class="slot" data-t="${t.id}" title="${t.name} (${i + 1})" aria-label="${t.name}"><i>${i + 1}</i><svg viewBox="0 0 24 24">${t.icon}</svg></button>`).join('');
-  $('bar').querySelectorAll('.slot').forEach(b => b.onclick = () => setTool(b.dataset.t));
+  $('bar').innerHTML = prefs.hotbar.map((id, i) => {
+    const t = id && toolById(id);
+    return t ? `<button class="slot" draggable="true" data-i="${i}" data-t="${t.id}" title="${t.name} (${i + 1})" aria-label="${t.name}"><i>${i + 1}</i><svg viewBox="0 0 24 24">${t.icon}</svg></button>`
+      : `<button class="slot empty" data-i="${i}" title="Empty slot ${i + 1}: drag a tool here from the Hotbar list" aria-label="Empty slot ${i + 1}"><i>${i + 1}</i></button>`;
+  }).join('');
+  $('bar').querySelectorAll('.slot').forEach(b => {
+    b.onclick = () => { if (b.dataset.t) setTool(b.dataset.t); };
+    b.ondragstart = e => e.dataTransfer.setData('text/plain', JSON.stringify({ from: +b.dataset.i }));
+    b.ondragover = e => e.preventDefault();
+    b.ondrop = e => { e.preventDefault(); dropOnSlot(+b.dataset.i, e.dataTransfer.getData('text/plain')); };
+  });
+  $('toolChips').innerHTML = TOOLS.map(t => `<button class="chip-tool" draggable="true" data-t="${t.id}" title="Drag onto a hotbar slot"><svg viewBox="0 0 24 24">${t.icon}</svg>${t.name}</button>`).join('');
+  $('toolChips').querySelectorAll('.chip-tool').forEach(c => {
+    c.ondragstart = e => e.dataTransfer.setData('text/plain', JSON.stringify({ tool: c.dataset.t }));
+    c.onclick = () => setTool(c.dataset.t);
+  });
+  $('toolChips').ondragover = e => e.preventDefault();
+  $('toolChips').ondrop = e => { e.preventDefault(); const d = parseDrag(e.dataTransfer.getData('text/plain')); if (d && d.from !== undefined) { prefs.hotbar[d.from] = null; hotbarChanged(); } };
 }
+const parseDrag = s => { try { return JSON.parse(s); } catch (e) { return null; } };
+function dropOnSlot(i, data) {
+  const d = parseDrag(data); if (!d) return;
+  if (d.from !== undefined) { const a = prefs.hotbar[d.from]; prefs.hotbar[d.from] = prefs.hotbar[i]; prefs.hotbar[i] = a; }
+  else if (d.tool) { const old = prefs.hotbar.indexOf(d.tool); if (old >= 0) prefs.hotbar[old] = prefs.hotbar[i]; prefs.hotbar[i] = d.tool; }
+  hotbarChanged();
+}
+function hotbarChanged() { buildBar(); syncPanel(); emit('prefs'); }
+
+/* shape wheel: opened by holding the Shape tool's key; the mouse direction picks a shape */
+let wheelVec = null;
+export function openWheel() {
+  wheelVec = { x: 0, y: 0 };
+  const n = SHAPES.length;
+  $('wheel').innerHTML = SHAPES.map((s, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return `<div class="wi" data-s="${s.id}" style="left:${50 + 38 * Math.cos(a)}%;top:${50 + 38 * Math.sin(a)}%"><svg viewBox="0 0 24 24">${s.icon}</svg><span>${s.name}</span></div>`; }).join('');
+  $('wheel').hidden = false; wheelHighlight();
+}
+function wheelPick() {
+  if (!wheelVec || Math.hypot(wheelVec.x, wheelVec.y) < 18) return null;
+  const n = SHAPES.length, a = Math.atan2(wheelVec.y, wheelVec.x) + Math.PI / 2;
+  return SHAPES[((Math.round(a / (2 * Math.PI / n)) % n) + n) % n].id;
+}
+function wheelHighlight() { const p = wheelPick() || st.shape; $('wheel').querySelectorAll('.wi').forEach(w => w.classList.toggle('on', w.dataset.s === p)); }
+export function moveWheel(dx, dy) { if (!wheelVec) return; wheelVec.x += dx; wheelVec.y += dy; const m = Math.hypot(wheelVec.x, wheelVec.y); if (m > 80) { wheelVec.x *= 80 / m; wheelVec.y *= 80 / m; } wheelHighlight(); }
+export function closeWheel() { const p = wheelPick(); $('wheel').hidden = true; wheelVec = null; if (p) setShape(p); if (st.tool !== 'shape') setTool('shape'); }
 export function buildPalette() {
   $('pal').innerHTML = doc.palette.map((c, i) => `<button class="sw" data-i="${i}" title="Slot ${i + 1}" aria-label="Filament slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
   $('pal').querySelectorAll('.sw').forEach(b => b.onclick = () => { st.active = +b.dataset.i; syncPanel(); });
@@ -62,9 +106,13 @@ export function buildPalette() {
 
 function setVal(id, v) { const el = $(id); if (el && document.activeElement !== el) el.value = v; }
 export function syncPanel() {
-  const T = toolById(st.tool);
-  $('toolTitle').textContent = T.name; $('toolKey').textContent = 'key ' + (TOOLS.indexOf(T) + 1); $('toolHint').textContent = T.hint; $('toolName').textContent = T.name;
-  document.querySelectorAll('#secTool [data-for]').forEach(d => d.hidden = !d.dataset.for.split(' ').includes(st.tool));
+  const T = toolById(st.tool), title = T.sub ? `${T.name} · ${T.sub}` : T.name, slot = slotOf(st.tool);
+  $('toolTitle').textContent = title; $('toolKey').textContent = slot >= 0 ? 'key ' + (slot + 1) : 'not on hotbar'; $('toolHint').textContent = T.hint; $('toolName').textContent = title;
+  const showFor = [st.tool, st.tool + '-' + st.shape];
+  document.querySelectorAll('#secTool [data-for]').forEach(d => d.hidden = !d.dataset.for.split(' ').some(x => showFor.includes(x)));
+  $('shapePick').innerHTML = SHAPES.map(s => `<button class="shp${s.id === st.shape ? ' on' : ''}" data-s="${s.id}" title="${s.name}" aria-label="${s.name}"><svg viewBox="0 0 24 24">${s.icon}</svg>${s.name}</button>`).join('');
+  $('shapePick').querySelectorAll('.shp').forEach(b => b.onclick = () => setShape(b.dataset.s));
+  const ss = $('bar').querySelector('.slot[data-t="shape"] svg'); if (ss) ss.innerHTML = toolById('shape').icon;
   const bs = sizePrinter(st.box); setVal('bw', bs[0]); setVal('bd', bs[1]); setVal('bh', bs[2]);
   setVal('cd', st.cyl.d); setVal('ch', st.cyl.h); setVal('cax', st.cyl.axis);
   $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));

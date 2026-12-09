@@ -70,11 +70,16 @@ button,input,select{font:inherit;color:inherit}
 #cross::before{left:10px;top:0;width:2px;height:22px}
 #cross::after{top:10px;left:0;height:2px;width:22px}
 .locked #cross{display:block}
+#wheel{position:absolute;left:50%;top:50%;width:240px;height:240px;margin:-120px 0 0 -120px;border-radius:50%;background:rgba(14,16,19,.82);border:1px solid var(--edge);pointer-events:none}
+#wheel .wi{position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:2px;padding:8px 10px;border-radius:12px;font-size:13px;color:#cfd4da}
+#wheel .wi svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#wheel .wi.on{background:var(--acc);color:#1a0d02}
 #tip{position:absolute;pointer-events:none;padding:5px 9px;border-radius:8px;background:rgba(10,11,13,.86);border:1px solid var(--edge);font-size:13px;white-space:nowrap;display:none;transform:translate(16px,14px)}
 #toast{position:absolute;left:50%;top:70px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#f4f1ea;color:#15171a;font-weight:500;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px);text-align:center}
 #toast.show{opacity:1}
 </style>
 <div id="cross"></div>
+<div id="wheel" hidden aria-label="Shape wheel"></div>
 <div id="tip"></div>
 <div id="toast" role="status"></div>
 
@@ -107,19 +112,26 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .palrow .n{font-size:12px;color:var(--mute)}
 #warn{font-size:13px;margin:0 0 8px}
 #warn .bad{color:#ffb4ad}
+.shapes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.shp{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:9px;border:1px solid #363c45;background:var(--field);cursor:pointer;font-size:14px}
+.shp.on{border-color:var(--acc);background:#2a1d12}
+.shp svg,.chip-tool svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;min-height:40px;padding:4px;border:1px dashed #2f343c;border-radius:10px}
+.chip-tool{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 9px;border-radius:8px;border:1px solid #363c45;background:#20242a;cursor:grab;font-size:13px}
 @media (max-width:760px){#panel{display:none;left:12px;right:12px;width:auto;top:112px;bottom:150px}#panel.open{display:grid}}
 @media (min-width:761px){#panelBtn{display:none}}
 </style>
 <aside id="panel" class="glass" aria-label="Inspector">
   <section id="secTool">
     <h2><span id="toolTitle">Box</span><small id="toolKey">key 2</small></h2>
-    <div data-for="box">
+    <div data-for="shape" class="shapes" id="shapePick" aria-label="Shape"></div>
+    <div data-for="shape-box">
       <div class="f3"><label class="fl">Width X<input class="inp" id="bw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="bd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="bh" type="number" step="any" min="0.1"></label></div>
     </div>
-    <div data-for="cyl">
+    <div data-for="shape-cyl">
       <div class="f3"><label class="fl">Ø mm<input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     </div>
-    <div data-for="box cyl"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
+    <div data-for="shape"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
     <div data-for="drill">
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
       <div class="f2"><label class="fl">Ø mm<input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
@@ -136,6 +148,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3" id="pCylF"><label class="fl">Ø mm<input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
     <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button></div>
+  </section>
+
+  <section>
+    <h2>Hotbar <small>drag to arrange</small></h2>
+    <div id="toolChips" class="chips"></div>
+    <p class="hint">Drag a tool onto a hotbar slot. Drag one slot onto another to swap, or a slot back here to empty it.</p>
   </section>
 
   <section>
@@ -164,6 +182,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .slot svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .slot i{position:absolute;left:5px;top:2px;font-style:normal;font-size:12px;color:var(--mute)}
 .slot.on{border-color:var(--acc);background:#2a1d12;color:#fff;box-shadow:0 0 0 2px rgba(255,122,26,.25)}
+.slot.empty{background:#15171b;border-style:dashed;border-color:#2a2e35;cursor:default}
 @media (max-width:600px){#top{left:12px;justify-content:flex-start}.tb{height:36px;padding:0 10px}#hud{top:104px}#panel.open{top:104px}.slot{width:44px;height:44px}.slot svg{width:22px;height:22px}#hud{font-size:13px}#hPos{display:none}}
 </style>
 <div id="bottom">
@@ -191,12 +210,13 @@ kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;b
     <p id="coarse" hidden>This needs a keyboard and mouse to really work. On a phone you can look with the Top, Front and Right views.</p>
     <div class="keys">
       <div><kbd>W A S D</kbd> fly</div><div><kbd>Space</kbd> / <kbd>Shift</kbd> up / down</div>
-      <div><kbd>Scroll</kbd> shrink or grow yourself</div><div><kbd>1</kbd>–<kbd>8</kbd> tools</div>
+      <div><kbd>Scroll</kbd> shrink or grow yourself</div><div><kbd>1</kbd>–<kbd>9</kbd> hotbar tools</div>
+      <div><kbd>Q</kbd> mouse-look or cursor</div><div>Hold <kbd>2</kbd> or <kbd>Alt</kbd>+<kbd>Scroll</kbd> change shape</div>
       <div><kbd>Left click</kbd> use tool</div><div><kbd>Right click</kbd> remove / push in / cancel</div>
       <div><kbd>Middle click</kbd> pick colour + size</div><div><kbd>R</kbd> rotate 90°</div>
       <div><kbd>G</kbd> snap · <kbd>[</kbd> <kbd>]</kbd> grid</div><div><kbd>H</kbd> hole mode · <kbd>C</kbd> next colour</div>
       <div><kbd>Tab</kbd> fly / top / front / right</div><div><kbd>Z</kbd> undo · <kbd>Y</kbd> redo</div>
-      <div><kbd>F</kbd> frame the model</div><div><kbd>Esc</kbd> free the cursor for the inspector</div>
+      <div><kbd>F</kbd> frame the model</div><div><kbd>X</kbd> delete what you aim at</div>
     </div>
     <div class="btns" style="margin:0"><button class="btn pri" id="go">Start building</button></div>
   </div>

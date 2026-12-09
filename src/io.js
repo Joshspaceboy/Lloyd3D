@@ -4,7 +4,18 @@ import { doc, snapshot, validDoc, hexOk } from './model.js';
 import { solidGeo } from './geom.js';
 import { emit } from './events.js';
 
-const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'];
+import { prefs, DEFAULT_HOTBAR } from './state.js';
+
+const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'], PREFS_KEY = 'lloyd3d.prefs';
+
+// preferences (hotbar layout and, later, view settings) are per browser, not per model
+export function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {} }
+export function loadPrefs(knownTools) {
+  let p = null; try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null'); } catch (e) {}
+  if (!p) return;
+  if (Array.isArray(p.hotbar) && p.hotbar.length === 9) prefs.hotbar = p.hotbar.map(id => knownTools.includes(id) ? id : null);
+  if (!prefs.hotbar.some(Boolean)) prefs.hotbar = DEFAULT_HOTBAR.slice();
+}
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} }
 export function loadSaved() {

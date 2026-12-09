@@ -1,11 +1,11 @@
 // main: wires the modules together, runs the frame loop and boots the app.
 import * as THREE from 'three';
 import { doc, replaceDoc, validDoc, sample, partById, snapshot } from './model.js';
-import { st } from './state.js';
+import { st, prefs } from './state.js';
 import * as view from './view.js';
 import * as camera from './camera.js';
 import { cast } from './aim.js';
-import { toolById, setTool } from './tools/index.js';
+import { TOOLS, toolById, setTool } from './tools/index.js';
 import { bindInput, keys, castOptsNow, act } from './input.js';
 import * as ui from './ui.js';
 import * as io from './io.js';
@@ -21,6 +21,10 @@ on('ui', ui.syncPanel);
 on('toast', ui.toast);
 on('beforeview', () => { if (st.held) cancelHold(); });
 on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
+on('prefs', io.savePrefs);
+on('wheel:open', ui.openWheel);
+on('wheel:move', ui.moveWheel);
+on('wheel:close', ui.closeWheel);
 
 /* one frame: move the camera, aim the active tool, draw */
 function tick() {
@@ -45,6 +49,7 @@ const ro = new ResizeObserver(camera.resize); ro.observe(view.canvas);
 function start(hot) {
   const d = validDoc(hot) ? hot : io.loadSaved() || sample();
   replaceDoc(d);
+  io.loadPrefs(TOOLS.map(t => t.id));
   if (matchMedia('(pointer:coarse)').matches) { st.cursorMode = true; document.getElementById('coarse').hidden = false; }
   ui.buildBar(); ui.buildPalette(); ui.bindPanel(); bindInput(); camera.resize(); refresh(); camera.applyFlyCam(); ui.syncPanel();
   requestAnimationFrame(loop);
@@ -55,6 +60,6 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, doc: () => doc, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, doc: () => doc, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf(p) { const c = camera.cam(); c.updateMatrixWorld(); const v = new THREE.Vector3(...p).project(c), r = view.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
 };
