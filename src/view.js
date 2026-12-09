@@ -1,0 +1,129 @@
+// view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
+// Reads the model and state; never changes the model.
+import * as THREE from 'three';
+import { doc, bbox } from './model.js';
+import { st, oc, PLATE } from './state.js';
+import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
+import { curGrid, snapPt } from './grid.js';
+
+const V3 = THREE.Vector3;
+
+export const canvas = document.getElementById('view');
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+export const scene = new THREE.Scene();
+export const persp = new THREE.PerspectiveCamera(70, 1, 0.05, 50000);
+persp.rotation.order = 'YXZ';
+export const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 20000);
+scene.add(new THREE.HemisphereLight(0xf4efe6, 0x2a2e35, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.7); sun.position.set(0.5, 1, 0.75); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xcfe0ff, 0.55); fill.position.set(-0.7, 0.35, -0.5); scene.add(fill);
+
+/* build plate: textured PEI look */
+function plateTexture() {
+  const N = 2048, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), px = N / PLATE;
+  const grd = g.createLinearGradient(0, 0, N, N); grd.addColorStop(0, '#7a5c30'); grd.addColorStop(1, '#5e4524');
+  g.fillStyle = grd; g.fillRect(0, 0, N, N);
+  let s = 12345; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 60000; i++) { g.fillStyle = rnd() > 0.5 ? 'rgba(255,220,160,.10)' : 'rgba(0,0,0,.12)'; g.fillRect(rnd() * N, rnd() * N, 2, 2); }
+  for (let i = 0; i <= PLATE; i++) {
+    const major = i % 10 === 0; g.fillStyle = major ? 'rgba(20,12,4,.42)' : 'rgba(20,12,4,.13)';
+    const w = major ? 2 : 1; g.fillRect(i * px - w / 2, 0, w, N); g.fillRect(0, i * px - w / 2, N, w);
+  }
+  g.fillStyle = 'rgba(255,240,210,.35)'; g.fillRect(N / 2 - 1.5, 0, 3, N); g.fillRect(0, N / 2 - 1.5, N, 3);
+  g.strokeStyle = 'rgba(15,9,3,.8)'; g.lineWidth = 10; g.strokeRect(5, 5, N - 10, N - 10);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+}
+const plate = new THREE.Mesh(new THREE.PlaneGeometry(PLATE, PLATE), new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.92, metalness: 0.15 }));
+plate.rotation.x = -Math.PI / 2; plate.position.y = -0.02; scene.add(plate);
+const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(PLATE, PLATE, PLATE)), new THREE.LineBasicMaterial({ color: 0x8a95a5, transparent: true, opacity: 0.18 }));
+vol.position.y = PLATE / 2; scene.add(vol);
+[[1, 0, 0, 0xe5533d], [0, 0, -1, 0x4fbf6a], [0, 1, 0, 0x4a8cff]].forEach(([x, y, z, c]) => scene.add(new THREE.ArrowHelper(new V3(x, y, z), new V3(-PLATE / 2, 0.1, PLATE / 2), 24, c, 5, 3)));
+
+/* materials */
+const solidMats = [];
+export function matFor(i) {
+  if (!solidMats[i]) solidMats[i] = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  solidMats[i].color.set(doc.palette[i] || '#999999'); return solidMats[i];
+}
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.55 });
+const holeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4e, transparent: true, opacity: 0.16, depthWrite: false });
+const holeEdge = new THREE.LineBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.85 });
+const ovhMat = new THREE.MeshBasicMaterial({ color: 0xff2e4d, transparent: true, opacity: 0.8, side: THREE.DoubleSide });
+
+/* parts */
+const model = new THREE.Group(); scene.add(model);
+export let pickables = [];    // meshes the aim ray can hit; userData.pid = part id, userData.hole = true for hole ghosts
+export let overhangCount = 0; // red triangles when the overhang check is on
+export function rebuild() {
+  for (const o of [...model.children]) { model.remove(o); if (o.userData.own) o.geometry.dispose(); }
+  pickables = []; overhangCount = 0;
+  const holes = doc.parts.filter(p => p.kind === 'hole'), solidBoxes = doc.parts.filter(p => p.kind === 'solid').map(bbox);
+  pruneCache(new Set(doc.parts.filter(p => p.kind === 'solid').map(p => p.id)));
+  for (const p of doc.parts) {
+    if (p.kind === 'solid') {
+      const c = solidGeo(p, holes);
+      const m = new THREE.Mesh(c.geo, matFor(p.color)); m.userData.pid = p.id; model.add(m); pickables.push(m);
+      const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
+      if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }
+    } else if (st.showHoles) {
+      const g = geoOf(p); const m = new THREE.Mesh(g, holeMat); m.userData = { pid: p.id, own: true, hole: true }; m.renderOrder = 2; model.add(m); pickables.push(m);
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), holeEdge); e.userData.own = true; e.raycast = () => {}; model.add(e);
+    }
+  }
+  invalidateGhost();
+}
+
+/* ghost: see-through preview of the pending action. Rebuilt only when its key changes. */
+const ghost = new THREE.Group(); scene.add(ghost);
+let ghostKey = '';
+export function invalidateGhost() { ghostKey = ''; }
+export function setGhost(key, make) {
+  if (key === ghostKey) return; ghostKey = key;
+  for (const o of [...ghost.children]) { ghost.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  if (make) make(ghost);
+}
+export function ghostSolid(g, geo, color, opacity = 0.3) {
+  g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })));
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false })));
+}
+export function ghostBox(g, bb, color) {
+  const geo = new THREE.BoxGeometry(...bb.max.map((v, i) => v - bb.min[i] + 0.05 * st.scale));
+  geo.translate(...bb.min.map((v, i) => (v + bb.max[i]) / 2));
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }))); geo.dispose();
+}
+export function ghostEdges(g, edges, color) { g.add(new THREE.LineSegments(edges.clone(), new THREE.LineBasicMaterial({ color, depthTest: false }))); }
+
+/* cursor ring and local snap-grid patch on the aimed face */
+const cursor = new THREE.Mesh(new THREE.RingGeometry(0.55, 1, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, side: THREE.DoubleSide }));
+cursor.renderOrder = 10; scene.add(cursor);
+const gpatch = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xfff3dc, transparent: true, opacity: 0.35, depthTest: false }));
+gpatch.renderOrder = 9; scene.add(gpatch);
+let gridKey = '';
+export function invalidateGrid() { gridKey = ''; }
+function buildPatch(step) {
+  const N = 6, L = N * step, pts = [];
+  for (let i = -N; i <= N; i++) { pts.push(i * step, -L, 0, i * step, L, 0, -L, i * step, 0, L, i * step, 0); }
+  gpatch.geometry.dispose(); gpatch.geometry = new THREE.BufferGeometry(); gpatch.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+}
+const qz = new V3(0, 0, 1);
+// shows the cursor and grid patch at the hit; returns the snapped point, or null with no hit
+export function showAimMarker(hit) {
+  if (!hit) { cursor.visible = false; gpatch.visible = false; return null; }
+  const unitPx = st.view === 'fly' ? st.scale : oc.mpp * 6;
+  const sp = snapPt(hit.point, hit.n);
+  cursor.visible = true; cursor.position.set(...sp).addScaledVector(hit.n, 0.02 * unitPx);
+  cursor.quaternion.setFromUnitVectors(qz, hit.n); cursor.scale.setScalar(st.view === 'fly' ? 1.4 * st.scale : oc.mpp * 7);
+  const step = curGrid(), gk = step + '|' + st.snap;
+  if (gk !== gridKey) { gridKey = gk; buildPatch(step); }
+  gpatch.visible = st.snap; gpatch.position.copy(cursor.position); gpatch.quaternion.copy(cursor.quaternion);
+  return sp;
+}
+
+/* measure line */
+export const measLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fe3ff, depthTest: false }));
+measLine.renderOrder = 11; scene.add(measLine);
+export function setMeasLine(a, b) { measLine.geometry.dispose(); measLine.geometry = new THREE.BufferGeometry().setFromPoints([a, b]); measLine.visible = true; }
+
+export function render(camera) { renderer.render(scene, camera); }

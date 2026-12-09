@@ -1,0 +1,46 @@
+# Lloyd3D — working rules
+
+Lloyd3D is a voxel-game-style (Minecraft + Axiom) 3D modeler for 3D printing. The design doc is the source of truth for what to build: https://claude.ai/artifact/SQaLNh5RjjAoCg3gz3rhZJ
+
+## Change rules (follow on every addition or fix)
+
+1. **Read first.** Read the files the change touches before writing anything.
+2. **Name the blast radius.** List the files and functions that will change. Touch only those.
+3. **Edit, never rebuild.** Never rewrite a working module wholesale. A new tool is a new file in `src/tools/` plus one line in `src/tools/index.js`.
+4. **Data changes are additive.** New part fields get defaults; old saved models must still load (`SAVE_VERSION` in `src/model.js`).
+5. **Run the checks.** `npm test` builds and runs the smoke tests. Fix anything that broke before committing. Add a check for each new tool.
+6. **Log it.** Add a line to the change log in the design doc.
+
+## Modules (src/)
+
+Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui` and `io` read the model; they change it only through `ops`. Modules announce changes with `events.js` instead of importing each other.
+
+| File | Job | Must never |
+| --- | --- | --- |
+| `model.js` | The document: plain JSON parts, palette, version; part helpers (`ext`, `bbox`) | Hold three.js objects or UI state |
+| `state.js` | Editor state: active tool, snapping, camera positions, held part | Hold document data |
+| `ops.js` | The only code that changes the model; each change is one `commit()` (one undo step) | Touch the scene or the DOM |
+| `geom.js` | Pure geometry: part → mesh, hole cutting, overhang faces | Read the model directly |
+| `view.js` | three.js scene from the model: plate, parts, ghosts, cursor, grid patch | Change the model |
+| `camera.js` | Fly camera, ortho views, player scale, framing | Change the model |
+| `aim.js` | Pointer state and `cast()`, the aim ray | Contain tool logic |
+| `tools/<name>.js` | One tool each: `castOpts`, `aim`, `primary`, `secondary` (see `tools/shared.js`) | Call another tool's code |
+| `input.js` | Keys, mouse, pointer lock; routes clicks to the active tool | Contain tool logic |
+| `ui.js` | HUD, hotbar, inspector, palette, tooltip, toasts | Change the model except through `ops` |
+| `io.js` | Autosave, load, export (zip with 3MF + STL) | Depend on the scene |
+| `grid.js`, `units.js`, `events.js` | Snapping; rounding and printer coordinates; publish/subscribe | — |
+| `main.js` | Wires events, runs the frame loop, boots | Hold feature logic |
+
+## Terms
+
+Part, type (`box`, `cyl`, …), kind (`solid` or `hole`), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
+
+## Units and coordinates
+
+All lengths are mm. The world is Y-up (three.js); users see printer coordinates (Z-up), converted only with `toPrinter()` / `sizePrinter()` in `units.js`.
+
+## Commands
+
+- `npm install` once
+- `npm run build` → writes `docs/index.html` (one self-contained page; GitHub Pages serves `docs/`)
+- `npm test` → build + smoke tests (needs Chrome; set `CHROME_PATH` if it isn't at `/usr/bin/google-chrome`)

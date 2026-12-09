@@ -1,0 +1,21 @@
+{
+  "name": "lloyd3d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lloyd3D: the hobbyist's dream 3D model maker. A voxel-game-style 3D modeler for 3D printing.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node tests/smoke.mjs"
+  },
+  "dependencies": {
+    "three": "0.160.0",
+    "three-bvh-csg": "0.0.16",
+    "three-mesh-bvh": "0.7.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "playwright-core": "^1.48.0"
+  }
+}

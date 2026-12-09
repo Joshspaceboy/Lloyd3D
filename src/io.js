@@ -1,0 +1,100 @@
+// io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
+import * as THREE from 'three';
+import { doc, snapshot, validDoc, hexOk } from './model.js';
+import { solidGeo } from './geom.js';
+import { emit } from './events.js';
+
+const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'];
+
+export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} }
+export function loadSaved() {
+  for (const k of [KEY, ...OLD_KEYS]) { try { const s = JSON.parse(localStorage.getItem(k) || 'null'); if (validDoc(s)) return s; } catch (e) {} }
+  return null;
+}
+
+function solidsForExport() { const holes = doc.parts.filter(p => p.kind === 'hole'); return doc.parts.filter(p => p.kind === 'solid').map(p => ({ slot: p.color, geo: solidGeo(p, holes).geo })); }
+// merge duplicate vertices and convert to printer coordinates (Z up)
+function weld(geo) {
+  const pos = geo.attributes.position, map = new Map(), verts = [], tris = [], idx = [];
+  for (let i = 0; i < pos.count; i++) {
+    const X = pos.getX(i), Y = -pos.getZ(i), Z = pos.getY(i), key = Math.round(X * 1e4) + ',' + Math.round(Y * 1e4) + ',' + Math.round(Z * 1e4);
+    let id = map.get(key); if (id === undefined) { id = verts.length / 3; map.set(key, id); verts.push(X, Y, Z); } idx.push(id);
+  }
+  for (let i = 0; i + 2 < idx.length; i += 3) { const a = idx[i], b = idx[i + 1], c = idx[i + 2]; if (a !== b && b !== c && a !== c) tris.push(a, b, c); }
+  return { verts, tris };
+}
+const ff = v => String(+v.toFixed(4));
+function build3mf(items) {
+  const slots = [...new Set(items.map(i => i.slot))].sort((a, b) => a - b);
+  const mats = slots.map(s => `<base name="Slot ${s + 1}" displaycolor="${(hexOk(doc.palette[s]) ? doc.palette[s] : '#999999').toUpperCase()}FF"/>`).join('');
+  let oid = 2; const objs = [], build = [];
+  for (const [mi, s] of slots.entries()) {
+    const vs = [], ts = []; let off = 0;
+    for (const it of items.filter(i => i.slot === s)) {
+      const { verts, tris } = weld(it.geo);
+      for (let i = 0; i < verts.length; i += 3) vs.push(`<vertex x="${ff(verts[i])}" y="${ff(verts[i + 1])}" z="${ff(verts[i + 2])}"/>`);
+      for (let i = 0; i < tris.length; i += 3) ts.push(`<triangle v1="${tris[i] + off}" v2="${tris[i + 1] + off}" v3="${tris[i + 2] + off}"/>`);
+      off += verts.length / 3;
+    }
+    objs.push(`<object id="${oid}" type="model" name="Slot ${s + 1}" pid="1" pindex="${mi}"><mesh><vertices>${vs.join('')}</vertices><triangles>${ts.join('')}</triangles></mesh></object>`);
+    build.push(`<item objectid="${oid}"/>`); oid++;
+  }
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><basematerials id="1">${mats}</basematerials>${objs.join('')}</resources><build>${build.join('')}</build></model>`;
+  const types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
+  const te = new TextEncoder();
+  return zip([{ name: '[Content_Types].xml', data: te.encode(types) }, { name: '_rels/.rels', data: te.encode(rels) }, { name: '3D/3dmodel.model', data: te.encode(model) }]);
+}
+function buildStl(items) {
+  let n = 0; for (const it of items) n += Math.floor(it.geo.attributes.position.count / 3);
+  const buf = new ArrayBuffer(84 + n * 50), dv = new DataView(buf), hdr = 'Lloyd3D export, mm, Z up';
+  for (let i = 0; i < hdr.length; i++) dv.setUint8(i, hdr.charCodeAt(i));
+  dv.setUint32(80, n, true); let o = 84; const V3 = THREE.Vector3, a = new V3(), b = new V3(), c = new V3(), nn = new V3(), t = new V3();
+  for (const it of items) {
+    const pos = it.geo.attributes.position;
+    for (let i = 0; i + 2 < pos.count; i += 3) {
+      [a, b, c].forEach((v, j) => v.set(pos.getX(i + j), -pos.getZ(i + j), pos.getY(i + j)));
+      nn.subVectors(b, a).cross(t.subVectors(c, a)).normalize();
+      for (const v of [nn, a, b, c]) { dv.setFloat32(o, v.x, true); dv.setFloat32(o + 4, v.y, true); dv.setFloat32(o + 8, v.z, true); o += 12; }
+      dv.setUint16(o, 0, true); o += 2;
+    }
+  }
+  return new Uint8Array(buf);
+}
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+// uncompressed (stored) zip
+function zip(files) {
+  const te = new TextEncoder(), parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const name = te.encode(f.name), crc = crc32(f.data), h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(10, 0, true); h.setUint16(12, 33, true);
+    h.setUint32(14, crc, true); h.setUint32(18, f.data.length, true); h.setUint32(22, f.data.length, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, f.data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 33, true);
+    c.setUint32(16, crc, true); c.setUint32(20, f.data.length, true); c.setUint32(24, f.data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    central.push(new Uint8Array(c.buffer), name); off += 30 + name.length + f.data.length;
+  }
+  const cdSize = central.reduce((s, p) => s + p.length, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
+  const all = [...parts, ...central, new Uint8Array(e.buffer)], out = new Uint8Array(all.reduce((s, p) => s + p.length, 0)); let o = 0;
+  for (const p of all) { out.set(p, o); o += p.length; } return out;
+}
+export function makeBundle() {
+  const items = solidsForExport(); if (!items.length) return null;
+  return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode('part.3mf keeps one object per filament slot with its colour. part.stl is all solids in one file. Units: mm, Z up. Made with Lloyd3D.\n') }]);
+}
+// Saves through the Claude artifact downloads capability when present, otherwise a normal browser download.
+export async function exportFiles() {
+  const bytes = makeBundle(); if (!bytes) return emit('toast', 'Nothing to export yet');
+  const name = 'part-print-files.zip', blob = new Blob([bytes], { type: 'application/zip' });
+  let dl = null; try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
+  if (dl) {
+    try { await dl.save({ filename: name, data: blob }); emit('toast', 'Saved ' + name); }
+    catch (e) { const c = e && e.code; emit('toast', c === 'declined' ? 'Download cancelled' : c === 'host_unavailable' ? 'This app can’t save files. Try a browser on a computer.' : 'Couldn’t save the file'); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000); emit('toast', 'Downloaded ' + name);
+}

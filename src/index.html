@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lloyd3D</title>
+<meta name="claude:search" content="Lloyd3D, a game-style 3D modeling tool for 3D printing. You fly around a textured build plate with WASD, scroll to change your own size, and use a hotbar of tools to place boxes and cylinders, drill holes, push and pull faces, paint parts with filament colours and measure in millimetres. It looks like a voxel-game editor over a dark printer bed and exports a 3MF and STL bundle.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool with a game's confidence
+   IDEA a voxel-game creative-mode editor sitting on a real printer bed: hotbar, crosshair, filament spools
+   PICTURE the live 3D scene itself, a bronze textured PEI plate with a sample bracket on it
+   COLOUR night-workshop charcoal, bronze plate, filament orange accent, hole red
+   TYPE Rubik for everything, tabular numbers
+   LAYOUT full-bleed viewport; HUD top-left, views top-right, inspector right, palette + hotbar bottom centre; phone: inspector behind a button */
+:root{color-scheme:dark;--bg:#111316;--panel:rgba(24,27,32,.94);--solid:#181b20;--edge:#2c3139;--ink:#eef0f3;--mute:#9ba3ad;--acc:#ff7a1a;--hole:#ff5a4e;--field:#0e1013}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(120% 90% at 50% 0%,#23272e 0%,#111316 60%,#0b0c0e 100%);color:var(--ink);font:15px/1.45 Rubik,system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button,input,select{font:inherit;color:inherit}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<style>
+#app{position:fixed;inset:0}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+.glass{background:var(--panel);border:1px solid var(--edge);border-radius:14px;backdrop-filter:blur(8px)}
+#hud{position:absolute;left:12px;top:12px;padding:10px 12px;display:grid;gap:4px;font-size:14px;max-width:min(420px,calc(100% - 24px))}
+#hud b{font-weight:500}
+#hud .row{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+#hud .m{color:var(--mute)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;background:#242830;font-size:13px}
+.chip.on{background:var(--acc);color:#1a0d02}
+.chip.hole{background:var(--hole);color:#1d0503}
+.mini{width:28px;height:28px;border-radius:8px;border:1px solid var(--edge);background:#22262d;cursor:pointer;font-weight:700;line-height:1}
+.mini:hover{border-color:var(--acc)}
+#top{position:absolute;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
+.tb{height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--solid);cursor:pointer;font-weight:500;font-size:14px}
+.tb:hover{border-color:#4a515c}
+.tb.on{background:var(--acc);border-color:var(--acc);color:#1a0d02}
+.tb:focus-visible,.slot:focus-visible,.sw:focus-visible,.mini:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.grp{display:flex;gap:4px}
+</style>
+<div id="app">
+<canvas id="view" tabindex="0" aria-label="3D build view"></canvas>
+
+<div id="hud" class="glass" aria-live="polite">
+  <div class="row"><b id="hMode">Fly</b><span class="m" id="hLock">Click the view for mouse-look</span></div>
+  <div class="row"><span><span id="hYou">You</span> <b id="hScale">1.00×</b></span><span class="grp"><button class="mini" id="sDown" title="Shrink (scroll down)">−</button><button class="mini" id="sUp" title="Grow (scroll up)">+</button></span><span>Grid <b id="hGrid">1 mm</b></span><span class="chip" id="hSnap">Snap</span><span class="chip" id="hHole" hidden>Hole mode</span></div>
+  <div class="row m" id="hPos">X 0 · Y 0 · Z 0</div>
+  <div class="row" id="hWarn" hidden></div>
+</div>
+
+<div id="top">
+  <div class="grp" role="group" aria-label="View">
+    <button class="tb on" id="vfly">Fly</button><button class="tb" id="vtop">Top</button><button class="tb" id="vfront">Front</button><button class="tb" id="vright">Right</button>
+  </div>
+  <button class="tb" id="undo" title="Undo (Z)">Undo</button><button class="tb" id="redo" title="Redo (Y)">Redo</button>
+  <button class="tb" id="helpBtn" title="Controls">Keys</button>
+  <button class="tb" id="panelBtn">Inspector</button>
+</div>
+
+<style>
+#cross{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:none;display:none}
+#cross::before,#cross::after{content:"";position:absolute;background:#fff;mix-blend-mode:difference}
+#cross::before{left:10px;top:0;width:2px;height:22px}
+#cross::after{top:10px;left:0;height:2px;width:22px}
+.locked #cross{display:block}
+#tip{position:absolute;pointer-events:none;padding:5px 9px;border-radius:8px;background:rgba(10,11,13,.86);border:1px solid var(--edge);font-size:13px;white-space:nowrap;display:none;transform:translate(16px,14px)}
+#toast{position:absolute;left:50%;top:70px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#f4f1ea;color:#15171a;font-weight:500;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px);text-align:center}
+#toast.show{opacity:1}
+</style>
+<div id="cross"></div>
+<div id="tip"></div>
+<div id="toast" role="status"></div>
+
+<style>
+#panel{position:absolute;right:12px;top:64px;bottom:150px;width:300px;overflow-y:auto;padding:4px 14px 14px;display:grid;align-content:start;gap:4px}
+#panel h2{font-size:15px;font-weight:700;margin:12px 0 6px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#panel h2 small{font-weight:400;color:var(--mute);font-size:13px}
+#panel section+section{border-top:1px solid var(--edge)}
+.f3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.f2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px}
+label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
+.inp{height:40px;width:100%;padding:0 8px;border-radius:8px;border:1px solid #363c45;background:var(--field);font-size:16px}
+.inp:focus{outline:2px solid var(--acc);outline-offset:0;border-color:transparent}
+.ck{display:flex;align-items:center;gap:8px;min-height:36px;font-size:14px;cursor:pointer}
+.ck input{width:18px;height:18px;accent-color:var(--acc)}
+.hint{color:var(--mute);font-size:13px;margin:0 0 8px}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid #363c45;border-radius:9px;overflow:hidden;margin-bottom:8px}
+.seg button{height:36px;border:0;background:var(--field);cursor:pointer;font-size:14px}
+.seg button.on{background:var(--acc);color:#1a0d02;font-weight:500}
+.seg button.on.h{background:var(--hole);color:#1d0503}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.btn{height:40px;border-radius:9px;border:1px solid #363c45;background:#20242a;cursor:pointer;font-size:14px}
+.btn:hover{border-color:#59616d}
+.btn.pri{background:var(--acc);color:#1a0d02;border-color:var(--acc);font-weight:500;grid-column:1/-1}
+.btn.warn:hover{border-color:var(--hole);color:#ffb4ad}
+.swrow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.sw{width:30px;height:30px;border-radius:50%;border:2px solid rgba(255,255,255,.18);cursor:pointer;position:relative}
+.sw.on{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
+.palrow{display:grid;grid-template-columns:34px minmax(0,1fr) minmax(0,1.1fr);gap:6px;align-items:center;margin-bottom:6px}
+.palrow .n{font-size:12px;color:var(--mute)}
+#warn{font-size:13px;margin:0 0 8px}
+#warn .bad{color:#ffb4ad}
+@media (max-width:760px){#panel{display:none;left:12px;right:12px;width:auto;top:112px;bottom:150px}#panel.open{display:grid}}
+@media (min-width:761px){#panelBtn{display:none}}
+</style>
+<aside id="panel" class="glass" aria-label="Inspector">
+  <section id="secTool">
+    <h2><span id="toolTitle">Box</span><small id="toolKey">key 2</small></h2>
+    <div data-for="box">
+      <div class="f3"><label class="fl">Width X<input class="inp" id="bw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="bd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="bh" type="number" step="any" min="0.1"></label></div>
+    </div>
+    <div data-for="cyl">
+      <div class="f3"><label class="fl">Ø mm<input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    </div>
+    <div data-for="box cyl"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
+    <div data-for="drill">
+      <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
+      <div class="f2"><label class="fl">Ø mm<input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
+    </div>
+    <p class="hint" id="toolHint"></p>
+    <div class="f2"><label class="ck"><input type="checkbox" id="snapCk"> Snap <span class="m">G</span></label><label class="fl">Grid<select class="inp" id="gridSel"><option value="auto">Auto</option><option>0.1</option><option>0.5</option><option>1</option><option>2</option><option>5</option><option>10</option></select></label></div>
+  </section>
+
+  <section id="secPart" hidden>
+    <h2><span id="partTitle">Part</span><small>selected</small></h2>
+    <div class="seg"><button id="pkSolid">Solid</button><button id="pkHole" class="h">Hole</button></div>
+    <div class="f3"><label class="fl">X min<input class="inp" id="px" type="number" step="any"></label><label class="fl">Y min<input class="inp" id="py" type="number" step="any"></label><label class="fl">Z min<input class="inp" id="pz" type="number" step="any"></label></div>
+    <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
+    <div class="f3" id="pCylF"><label class="fl">Ø mm<input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    <div class="swrow" id="pcol" aria-label="Part colour"></div>
+    <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button></div>
+  </section>
+
+  <section>
+    <h2>Filament slots <small>C cycles</small></h2>
+    <div id="palList"></div>
+    <p class="hint">Each slot is one spool. Parts export grouped by slot so the slicer can map them to your AMS or MMU.</p>
+  </section>
+
+  <section>
+    <h2>Print</h2>
+    <label class="ck"><input type="checkbox" id="ovh"> Show overhangs over 45°</label>
+    <label class="ck"><input type="checkbox" id="shH" checked> Show hole ghosts</label>
+    <p id="warn"></p>
+    <div class="btns"><button class="btn pri" id="exp">Download print files (.zip)</button><button class="btn" id="sample">Load sample</button><button class="btn warn" id="clear">Clear all</button></div>
+    <p class="hint">The zip holds a 3MF with colours per slot and a plain STL. Plate shown is 256 mm.</p>
+  </section>
+</aside>
+
+<style>
+#bottom{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:grid;justify-items:center;gap:6px;max-width:calc(100% - 24px)}
+#toolName{font-weight:500;font-size:14px;padding:2px 10px;border-radius:8px;background:rgba(10,11,13,.7)}
+#pal{display:flex;gap:6px;padding:6px 8px;border-radius:999px;background:rgba(14,16,19,.85);border:1px solid var(--edge);max-width:100%;overflow-x:auto}
+#pal .sw{width:28px;height:28px;flex:none}
+#bar{display:flex;gap:4px;padding:5px;border-radius:14px;background:rgba(14,16,19,.9);border:1px solid var(--edge);max-width:100%;overflow-x:auto}
+.slot{position:relative;flex:none;width:56px;height:56px;border-radius:10px;border:2px solid #2d3239;background:#1c1f25;cursor:pointer;display:grid;place-items:center;color:#d9dde2}
+.slot svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.slot i{position:absolute;left:5px;top:2px;font-style:normal;font-size:12px;color:var(--mute)}
+.slot.on{border-color:var(--acc);background:#2a1d12;color:#fff;box-shadow:0 0 0 2px rgba(255,122,26,.25)}
+@media (max-width:600px){#top{left:12px;justify-content:flex-start}.tb{height:36px;padding:0 10px}#hud{top:104px}#panel.open{top:104px}.slot{width:44px;height:44px}.slot svg{width:22px;height:22px}#hud{font-size:13px}#hPos{display:none}}
+</style>
+<div id="bottom">
+  <div id="toolName">Box</div>
+  <div id="pal" role="group" aria-label="Active filament"></div>
+  <div id="bar" role="toolbar" aria-label="Tools"></div>
+</div>
+
+<style>
+#intro{position:absolute;inset:0;display:grid;place-items:center;background:rgba(8,9,11,.55);padding:16px}
+#intro[hidden]{display:none}
+#introCard{max-width:620px;width:100%;padding:22px 22px 18px;max-height:calc(100% - 16px);overflow:auto}
+#introCard h1{font-size:clamp(26px,4vw,36px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:700}
+#introCard p{margin:0 0 12px;color:#cfd4da}
+.keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;margin:0 0 16px;font-size:14px}
+.keys div{display:flex;gap:8px;align-items:baseline}
+kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;background:#2a2f37;border:1px solid #3a414b;white-space:nowrap}
+#coarse{color:#ffcf9e}
+@media (max-width:600px){.keys{grid-template-columns:1fr}}
+</style>
+<div id="intro">
+  <div id="introCard" class="glass" role="dialog" aria-labelledby="introT">
+    <h1 id="introT">Lloyd3D</h1>
+    <p>The hobbyist&#39;s dream 3D model maker. Fly around your part like a Minecraft build. The sample bracket is already on the plate: change it, drill it, paint it, export it.</p>
+    <p id="coarse" hidden>This needs a keyboard and mouse to really work. On a phone you can look with the Top, Front and Right views.</p>
+    <div class="keys">
+      <div><kbd>W A S D</kbd> fly</div><div><kbd>Space</kbd> / <kbd>Shift</kbd> up / down</div>
+      <div><kbd>Scroll</kbd> shrink or grow yourself</div><div><kbd>1</kbd>–<kbd>8</kbd> tools</div>
+      <div><kbd>Left click</kbd> use tool</div><div><kbd>Right click</kbd> remove / push in / cancel</div>
+      <div><kbd>Middle click</kbd> pick colour + size</div><div><kbd>R</kbd> rotate 90°</div>
+      <div><kbd>G</kbd> snap · <kbd>[</kbd> <kbd>]</kbd> grid</div><div><kbd>H</kbd> hole mode · <kbd>C</kbd> next colour</div>
+      <div><kbd>Tab</kbd> fly / top / front / right</div><div><kbd>Z</kbd> undo · <kbd>Y</kbd> redo</div>
+      <div><kbd>F</kbd> frame the model</div><div><kbd>Esc</kbd> free the cursor for the inspector</div>
+    </div>
+    <div class="btns" style="margin:0"><button class="btn pri" id="go">Start building</button></div>
+  </div>
+</div>
+</div>
+<script>
+/*APP*/
+</script>
+</body>
+</html>

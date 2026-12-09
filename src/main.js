@@ -1,0 +1,60 @@
+// main: wires the modules together, runs the frame loop and boots the app.
+import * as THREE from 'three';
+import { doc, replaceDoc, validDoc, sample, partById, snapshot } from './model.js';
+import { st } from './state.js';
+import * as view from './view.js';
+import * as camera from './camera.js';
+import { cast } from './aim.js';
+import { toolById, setTool } from './tools/index.js';
+import { bindInput, keys, castOptsNow, act } from './input.js';
+import * as ui from './ui.js';
+import * as io from './io.js';
+import { cancelHold } from './ops.js';
+import { on } from './events.js';
+
+/* event wiring */
+function refresh() { view.rebuild(); if (st.sel && !partById(st.sel)) st.sel = null; ui.syncPanel(); ui.syncWarn(); io.save(); }
+on('changed', refresh);
+on('redraw', refresh);
+on('loaded', () => { ui.buildPalette(); ui.syncPanel(); });
+on('ui', ui.syncPanel);
+on('toast', ui.toast);
+on('beforeview', () => { if (st.held) cancelHold(); });
+on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
+
+/* one frame: move the camera, aim the active tool, draw */
+function tick() {
+  const tool = toolById(st.tool);
+  const hit = cast(castOptsNow());
+  st.aim = null;
+  const sp = view.showAimMarker(hit); if (sp) ui.showPos(sp);
+  const target = hit && hit.pid ? partById(hit.pid) : null;
+  const tip = tool.aim(hit, target) || [];
+  if (st.tool !== 'measure') view.measLine.visible = false;
+  ui.showTip(tip);
+}
+let last = performance.now();
+function loop(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  camera.moveCamera(dt, keys); tick(); view.render(camera.cam());
+  requestAnimationFrame(loop);
+}
+
+/* boot */
+const ro = new ResizeObserver(camera.resize); ro.observe(view.canvas);
+function start(hot) {
+  const d = validDoc(hot) ? hot : io.loadSaved() || sample();
+  replaceDoc(d);
+  if (matchMedia('(pointer:coarse)').matches) { st.cursorMode = true; document.getElementById('coarse').hidden = false; }
+  ui.buildBar(); ui.buildPalette(); ui.bindPanel(); bindInput(); camera.resize(); refresh(); camera.applyFlyCam(); ui.syncPanel();
+  requestAnimationFrame(loop);
+}
+try { window.claude && window.claude.hot && window.claude.hot.snapshot && window.claude.hot.snapshot(() => JSON.parse(snapshot())); } catch (e) {}
+const H = window.claude && window.claude.hot;
+if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
+
+/* test hook used by tests/smoke.mjs */
+window.__lloyd = {
+  st, doc: () => doc, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  screenOf(p) { const c = camera.cam(); c.updateMatrixWorld(); const v = new THREE.Vector3(...p).project(c), r = view.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
+};

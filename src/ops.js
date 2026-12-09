@@ -1,0 +1,80 @@
+// ops: the only code that changes the model. Every change is one commit (one undo step),
+// except moving a held part, which is recorded as a single step when it is dropped.
+import { doc, replaceDoc, snapshot, partById, kids, ext, bbox, sample, AX } from './model.js';
+import { st } from './state.js';
+import { curGrid } from './grid.js';
+import { r3 } from './units.js';
+import { emit } from './events.js';
+
+const undoS = [], redoS = [];
+const changed = () => emit('changed');
+
+export function commit(fn) { undoS.push(snapshot()); if (undoS.length > 200) undoS.shift(); redoS.length = 0; fn(); changed(); }
+export function loadDoc(json) { const d = typeof json === 'string' ? JSON.parse(json) : json; replaceDoc(d); emit('loaded'); changed(); }
+export function undo() { if (st.held) return; if (!undoS.length) return emit('toast', 'Nothing to undo'); redoS.push(snapshot()); loadDoc(undoS.pop()); }
+export function redo() { if (st.held) return; if (!redoS.length) return emit('toast', 'Nothing to redo'); undoS.push(snapshot()); loadDoc(redoS.pop()); }
+
+export function addPart(spec) { commit(() => { const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; doc.parts.push(p); st.sel = p.id; }); }
+export function delPart(id) { const p = partById(id); if (!p) return; commit(() => { doc.parts = doc.parts.filter(q => q.id !== id && q.parent !== id); }); }
+
+function rotatePart(p, about) {
+  if (p.type === 'box') p.s = [p.s[2], p.s[1], p.s[0]]; else if (p.axis !== 'y') p.axis = p.axis === 'x' ? 'z' : 'x';
+  if (about) { const dx = p.p[0] - about[0], dz = p.p[2] - about[2]; p.p = [r3(about[0] - dz), p.p[1], r3(about[2] + dx)]; }
+}
+function rotateWithKids(p) { rotatePart(p); kids(p.id).forEach(k => rotatePart(k, p.p)); }
+export function rotateSelected() { const p = partById(st.sel); if (p) commit(() => rotateWithKids(p)); }
+export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p); changed(); }
+
+export function pushPull(aim, dir) {
+  const p = partById(aim.pid); if (!p) return; const step = st.snap ? curGrid() : 1, { k, sg } = aim;
+  commit(() => {
+    if (p.type === 'box' || p.axis === AX[k]) {
+      const cur = p.type === 'box' ? p.s[k] : p.h, nv = r3(cur + dir * step); if (nv < 0.1) return;
+      if (p.type === 'box') p.s[k] = nv; else p.h = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
+    } else { const nd = r3(p.d + dir * 2 * step); if (nd >= 0.1) p.d = nd; }
+  });
+}
+
+// holding: pick a part up, move it with the aim, drop it (one undo step) or cancel
+export function pickUp(id) { st.held = { id, before: snapshot() }; st.sel = id; }
+export function moveHeld(c, over) {
+  const hp = partById(st.held.id); st.held.over = over;
+  if (c.some((v, i) => v !== hp.p[i])) { const d = c.map((v, i) => v - hp.p[i]); hp.p = c; kids(hp.id).forEach(ch => { ch.p = ch.p.map((v, i) => r3(v + d[i])); }); changed(); }
+}
+export function drop() {
+  const hp = partById(st.held.id);
+  if (hp && hp.kind === 'hole') { const o = st.held.over ? partById(st.held.over) : null; hp.parent = o && o.kind === 'solid' ? o.id : null; }
+  undoS.push(st.held.before); redoS.length = 0; st.held = null; changed();
+}
+export function cancelHold() { const b = st.held.before; st.held = null; loadDoc(b); }
+
+// inspector edits
+export function setColor(id, slot) { const p = partById(id); if (p && p.color !== slot) commit(() => { p.color = slot; }); }
+export function setKind(id, kind) {
+  const p = partById(id); if (!p || p.kind === kind) return;
+  commit(() => { p.kind = kind; if (kind === 'hole') kids(p.id).forEach(k => { k.parent = null; }); });
+}
+// x, y, z = printer-coordinate minimum corner
+export function movePartMin(id, x, y, z) {
+  const p = partById(id); if (!p) return;
+  const e = ext(p), np = [r3(x + e[0] / 2), r3(z + e[1] / 2), r3(-y - e[2] / 2)], d = np.map((v, i) => v - p.p[i]);
+  commit(() => { p.p = np; kids(p.id).forEach(k => { k.p = k.p.map((v, i) => r3(v + d[i])); }); });
+}
+// box: { w, d, h } printer size; cylinder: { dia, h, axis }. Keeps the minimum corner in place.
+export function resizePart(id, v) {
+  const p = partById(id); if (!p) return; const bb = bbox(p);
+  if (p.type === 'box') commit(() => { p.s = [v.w, v.h, v.d]; p.p = [r3(bb.min[0] + v.w / 2), r3(bb.min[1] + v.h / 2), r3(bb.max[2] - v.d / 2)]; });
+  else commit(() => { p.d = v.dia; p.h = v.h; p.axis = v.axis; const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
+}
+export function duplicatePart(id) {
+  const p = partById(id); if (!p) return;
+  commit(() => {
+    const off = Math.max(5, Math.round(ext(p)[0] + 5)); const np = JSON.parse(JSON.stringify(p)); np.id = doc.nextId++; np.p[0] = r3(np.p[0] + off); np.parent = p.kind === 'hole' ? p.parent : null; doc.parts.push(np);
+    if (p.kind === 'solid') kids(p.id).forEach(k => { const nk = JSON.parse(JSON.stringify(k)); nk.id = doc.nextId++; nk.parent = np.id; nk.p[0] = r3(nk.p[0] + off); doc.parts.push(nk); });
+    st.sel = np.id;
+  });
+}
+export function dropToBed(id) { const p = partById(id); if (!p) return; const d = -bbox(p).min[1]; commit(() => { p.p[1] = r3(p.p[1] + d); kids(p.id).forEach(k => { k.p[1] = r3(k.p[1] + d); }); }); }
+export function setPaletteColor(i, hex) { commit(() => { doc.palette[i] = hex.toLowerCase(); }); emit('loaded'); }
+export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
+export function clearAll() { commit(() => { doc.parts = []; }); }
