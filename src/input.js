@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { st, prefs, selIds, selectOnly, walker } from './state.js';
 import { setWalk, walkKey, walkScale } from './walk.js';
-import { kids, groupBox, twinIds, compsCentre, clipboardOf } from './model.js';
+import { kids, groupBox, twinIds, compsCentre, clipboardOf, SLOTS } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
@@ -183,7 +183,7 @@ export function bindInput() {
     else if (k === 'g') { st.snap = !st.snap; invalidateGrid(); emit('ui'); }
     else if (k === '[' || k === ']') { const g = curGrid(), i = GRIDS.indexOf(g); st.autoGrid = false; st.grid = GRIDS[Math.max(0, Math.min(5, (i < 0 ? 2 : i) + (k === ']' ? 1 : -1)))]; invalidateGrid(); emit('ui'); }
     else if (k === 'h') { st.hole = !st.hole; emit('ui'); }
-    else if (k === 'c') { st.active = (st.active + 1) % 8; emit('ui'); }
+    else if (k === 'c') { st.active = (st.active + 1) % SLOTS; emit('ui'); }
     else if (k === 'r') {
       if (st.held) rotateHeld();
       else if (st.tool === 'shape' && st.shape === 'box') { st.box = [st.box[2], st.box[1], st.box[0]]; emit('ui'); }

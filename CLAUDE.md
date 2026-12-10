@@ -28,13 +28,14 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 | `tools/<name>.js` | One tool each: `castOpts`, `aim`, `primary`, `secondary`, optional `scroll`, `gizmo`, `down`/`drag`/`up` (see `tools/shared.js`). Tools sharing a hotbar slot are listed in `GROUPS` in `tools/index.js` | Call another tool's code (shared helpers go in `shared.js`) |
 | `input.js` | Keys, mouse, pointer lock; routes clicks to the active tool | Contain tool logic |
 | `ui.js` | HUD, hotbar, inspector, palette, tooltip, toasts | Change the model except through `ops` |
+| `mixer.js` | The colour triangle widget (hue ring, saturation/brightness triangle) and colour conversions | Know about the model |
 | `io.js` | Autosave, load, export (zip with 3MF + STL) | Depend on the scene |
 | `grid.js`, `units.js`, `events.js` | Grid and part-feature snapping; rounding, printer coordinates and mm/inch display; publish/subscribe | — |
 | `main.js` | Wires events, runs the frame loop, boots | Hold feature logic |
 
 ## Terms
 
-Part, type (`box`, `cyl`, `prism`, `poly` = editable solid: corners `v` relative to `p` plus faces `f`, …), component (a face, edge or corner: `{ pid, k: 'f'|'e'|'v', i }`; parts or components are selected, never both), kind (`solid` or `hole`), rot (optional `[rx, ry, rz]` degrees turning a part about its centre, Euler order XYZ; parts without it are square to the axes; `ext`/`bbox` give the turned bounding box), spare (optional: the part a Make-pocket hole doesn't cut), hidden and locked (optional part flags), sym / mir / symc (mirror-twin link: group id, [sx, sz] flips, plane centre; twins are rewritten as mirrors of the edited part after every commit), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
+Part, type (`box`, `cyl`, `prism`, `poly` = editable solid: corners `v` relative to `p` plus faces `f`, …), component (a face, edge or corner: `{ pid, k: 'f'|'e'|'v', i }`; parts or components are selected, never both), kind (`solid` or `hole`), rot (optional `[rx, ry, rz]` degrees turning a part about its centre, Euler order XYZ; parts without it are square to the axes; `ext`/`bbox` give the turned bounding box), spare (optional: the part a Make-pocket hole doesn't cut), hidden and locked (optional part flags), sym / mir / symc (mirror-twin link: group id, [sx, sz] flips, plane centre; twins are rewritten as mirrors of the edited part after every commit), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–15; `SLOTS` in `model.js`), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
 
 ## Units and coordinates
 

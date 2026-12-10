@@ -5,12 +5,13 @@ import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel } from './units.js';
-import { canvas, overhangCount, invalidateGrid, matFor } from './view.js';
+import { canvas, overhangCount, invalidateGrid, matFor, previewSlot } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead } from './tools/index.js';
 import * as ops from './ops.js';
 import { exportFiles, saveProject, parseProject } from './io.js';
+import { makeMixer } from './mixer.js';
 import { emit } from './events.js';
 
 const $ = id => document.getElementById(id);
@@ -107,17 +108,12 @@ export function showBoxSel(r) {
 export function buildPalette() {
   $('pal').innerHTML = doc.palette.map((c, i) => `<button class="sw" data-i="${i}" title="Slot ${i + 1}" aria-label="Filament slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
   $('pal').querySelectorAll('.sw').forEach(b => b.onclick = () => { st.active = +b.dataset.i; syncPanel(); });
-  const opts = '<option value="">Preset…</option>' + PRESETS.map(([h, n]) => `<option value="${h}">${n}</option>`).join('');
-  $('palList').innerHTML = doc.palette.map((c, i) => `<div class="palrow"><button class="sw" data-i="${i}" aria-label="Use slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button><input class="inp" id="hex${i}" value="${hexOk(c) ? c : ''}" aria-label="Slot ${i + 1} hex colour" maxlength="7"><select class="inp" id="pre${i}" aria-label="Slot ${i + 1} preset">${opts}</select></div>`).join('');
-  doc.palette.forEach((c, i) => {
-    const setHex = v => { v = v.trim(); if (!v.startsWith('#')) v = '#' + v; if (!hexOk(v)) { toast('Use a hex code like #ff7a1a'); syncPanel(); return; } ops.setPaletteColor(i, v); };
-    $('hex' + i).onchange = e => setHex(e.target.value);
-    $('pre' + i).onchange = e => { if (e.target.value) setHex(e.target.value); };
-  });
+  $('palList').innerHTML = doc.palette.map((c, i) => `<button class="sw" data-i="${i}" title="Slot ${i + 1}" aria-label="Edit slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
   $('palList').querySelectorAll('.sw').forEach(b => b.onclick = () => { st.active = +b.dataset.i; syncPanel(); });
   doc.palette.forEach((c, i) => matFor(i));
 }
 
+let mixer = null; // the colour triangle for the active slot (mixer.js)
 function setVal(id, v) { const el = $(id); if (el && document.activeElement !== el) el.value = v; }
 // lengths are stored in mm and shown in the chosen unit
 const setLen = (id, mm) => setVal(id, fmtLen(mm));
@@ -144,6 +140,7 @@ export function syncPanel() {
   setVal('units', prefs.units); setVal('bgCol', prefs.bg || '#15171b'); setVal('plateCol', prefs.plateColor); $('showPlate').checked = prefs.showPlate;
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool || (b.dataset.t === groupHead(st.tool) && !prefs.hotbar.includes(st.tool))));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
+  $('slotNo').textContent = st.active + 1; setVal('hexIn', doc.palette[st.active]); if (mixer) mixer.set(doc.palette[st.active]);
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
     const ids = selIds(), multi = ids.length > 1, allLocked = ids.every(id => (partById(id) || {}).locked);
@@ -225,6 +222,15 @@ export function bindPanel() {
   $('dp').onchange = e => { const i = +e.target.value, D = DRILLS[i]; st.drill.i = i; if (D.d) { st.drill.d = D.d; st.drill.depth = D.depth || 0; } syncPanel(); };
   $('dd').onchange = () => { const v = lenField('dd', st.drill.d); if (v > 0) { st.drill.d = v; st.drill.i = DRILLS.length - 1; } syncPanel(); };
   $('ddep').onchange = () => { const v = lenField('ddep', st.drill.depth); if (v >= 0) st.drill.depth = v; syncPanel(); };
+  // colour editor for the active slot: the mixer previews on the parts while dragging and saves on release (one undo step)
+  const setHex = v => { v = v.trim(); if (!v.startsWith('#')) v = '#' + v; if (!hexOk(v)) { toast('Use a hex code like #ff7a1a'); syncPanel(); return; } if (v.toLowerCase() !== doc.palette[st.active]) ops.setPaletteColor(st.active, v); };
+  $('hexIn').onchange = e => setHex(e.target.value);
+  $('preIn').innerHTML = '<option value="">Preset…</option>' + PRESETS.map(([h, n]) => `<option value="${h}">${n}</option>`).join('');
+  $('preIn').onchange = e => { if (e.target.value) setHex(e.target.value); e.target.value = ''; };
+  mixer = makeMixer($('mixer'), {
+    input: hex => { previewSlot(st.active, hex); $('hexIn').value = hex; document.querySelectorAll(`#pal .sw[data-i="${st.active}"], #palList .sw[data-i="${st.active}"]`).forEach(b => { b.style.background = hex; }); },
+    change: hex => setHex(hex)
+  });
   $('pkSolid').onclick = () => { if (st.sel) ops.setKind(st.sel, 'solid'); };
   $('pkHole').onclick = () => { if (st.sel) ops.setKind(st.sel, 'hole'); };
   // move the selection so its minimum corner (printer coordinates) lands on x, y, z

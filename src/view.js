@@ -64,6 +64,8 @@ export function matFor(i) {
   if (!solidMats[i]) solidMats[i] = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   solidMats[i].color.set(doc.palette[i] || '#999999'); return solidMats[i];
 }
+// show a slot colour on the parts while the mixer is being dragged (the model changes on release)
+export function previewSlot(i, hex) { if (solidMats[i]) solidMats[i].color.set(hex); }
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.55 });
 const holeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4e, transparent: true, opacity: 0.16, depthWrite: false });
 const holeEdge = new THREE.LineBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.85 });

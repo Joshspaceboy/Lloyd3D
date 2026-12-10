@@ -3,14 +3,17 @@
 export const AX = 'xyz';
 export const SAVE_VERSION = 1;
 export const DEFAULT_BED = [256, 256, 256]; // printer width X, depth Y, height Z in mm
-export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '#2fa35a', '#f5c518', '#8c9096'];
+// 16 filament slots (Orca's colour limit). Older models saved with 8 get the last 8 defaults added.
+export const SLOTS = 16;
+export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '#2fa35a', '#f5c518', '#8c9096',
+  '#7b3fc4', '#f28cb8', '#7a4a2a', '#c9a227', '#a7d8f0', '#3a5a40', '#00a3a3', '#d9d0bd'];
 export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
 export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice() };
 
 // a loaded document with defaults filled in for anything older saves lack
 export function normalizeDoc(d) {
-  return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length === 8 ? d.palette : DEF_PAL.slice(),
+  return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length >= 8 ? [...d.palette.slice(0, SLOTS), ...DEF_PAL.slice(d.palette.length)].slice(0, SLOTS) : DEF_PAL.slice(),
     bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice() };
 }
 export function replaceDoc(d) { doc = normalizeDoc(d); }

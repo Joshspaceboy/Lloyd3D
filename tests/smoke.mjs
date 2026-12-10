@@ -279,6 +279,26 @@ const [ha, hb] = await L('JSON.stringify(__lloyd.doc().parts.slice(-2))').then(J
 check('a hole drilled with symmetry is mirrored into the same part', (await parts()) === nh + 2 && ha.p[0] === -15 && hb.p[0] === 15 && ha.parent === 1 && hb.parent === 1, JSON.stringify([ha, hb]));
 await page.click('#symX'); await wait(100);
 
+// 16 filament slots and the colour mixer
+check('there are 16 filament slots', (await L('__lloyd.doc().palette.length')) === 16 && (await L("document.querySelectorAll('#pal .sw').length")) === 16);
+await L('__lloyd.st.active = 7'); await page.mouse.move(300, 560); await page.keyboard.press('c'); await wait(100);
+check('C goes on past slot 8', (await L('__lloyd.st.active')) === 8);
+const pal0 = await L('__lloyd.doc().palette[8]');
+await page.locator('#mixer').scrollIntoViewIfNeeded(); const mx = await page.locator('#mixer').boundingBox();
+await page.mouse.move(mx.x + mx.width * 0.5, mx.y + mx.height * 0.5); await page.mouse.down();
+await page.mouse.move(mx.x + mx.width * 0.45, mx.y + mx.height * 0.62, { steps: 4 }); await page.mouse.up(); await wait(200);
+const pal1 = await L('__lloyd.doc().palette[8]');
+check('dragging in the colour triangle mixes a new colour for the slot', /^#[0-9a-f]{6}$/.test(pal1) && pal1 !== pal0 && (await L("document.getElementById('hexIn').value")) === pal1, pal0 + ' -> ' + pal1);
+await page.mouse.move(mx.x + mx.width * 0.5, mx.y + 6); await page.mouse.down(); await page.mouse.up(); await wait(200);
+const pal2 = await L('__lloyd.doc().palette[8]');
+check('clicking the ring changes the hue', pal2 !== pal1, pal1 + ' -> ' + pal2);
+await page.mouse.move(300, 560); await page.keyboard.press('z'); await wait(150);
+check('each mixer change is one undo step', (await L('__lloyd.doc().palette[8]')) === pal1);
+await page.keyboard.press('z'); await wait(150);
+await page.fill('#hexIn', '#123456'); await page.press('#hexIn', 'Enter'); await wait(150);
+check('a hex code can still be typed', (await L('__lloyd.doc().palette[8]')) === '#123456');
+await page.keyboard.press('z'); await wait(150); await L('__lloyd.st.active = 0');
+
 // carve and make pocket
 await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'box'"); await page.click('#carveMode'); await wait(100);
 check('the Carve button switches the shape tool to cutting', (await L('__lloyd.st.hole')) && /carve/.test(await L("document.getElementById('toolName').textContent")));
@@ -331,6 +351,10 @@ check('undo after opening goes back to the previous model', (await parts()) === 
 await page.keyboard.press('y'); await wait(200);
 await page.setInputFiles('#openFile', { name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{"hello":1}') }); await wait(300);
 check('a file that is not a project is refused', (await parts()) === nBefore && /isn't a Lloyd3D project/.test(await L("document.getElementById('toast').textContent")));
+const old8 = JSON.parse(proj); old8.doc.palette = old8.doc.palette.slice(0, 8); old8.doc.palette[0] = '#abcdef';
+await page.setInputFiles('#openFile', { name: 'old.lloyd3d.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old8)) }); await wait(300);
+check('a model saved with 8 slots opens with 16, its own 8 kept', (await L('__lloyd.doc().palette.length')) === 16 && (await L('__lloyd.doc().palette[0]')) === '#abcdef');
+await page.mouse.move(300, 560); await page.keyboard.press('z'); await wait(200);
 
 const zipOk = await L(`(() => { const b = __lloyd.makeBundle(); const s = new TextDecoder().decode(b); return b[0] === 0x50 && b[1] === 0x4b && s.includes('part.3mf') && s.includes('part.stl'); })()`);
 check('export builds a zip with 3MF and STL', zipOk);

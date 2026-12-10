@@ -122,6 +122,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .sw.on{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
 .palrow{display:grid;grid-template-columns:34px minmax(0,1fr) minmax(0,1.1fr);gap:6px;align-items:center;margin-bottom:6px}
 .palrow .n{font-size:12px;color:var(--mute)}
+#palList{display:grid;grid-template-columns:repeat(8,27px);gap:6px;justify-content:start}
+#palList .sw{width:27px;height:27px}
+#slotEdit{display:grid;justify-items:center;gap:8px;margin-bottom:6px}
+#mixer{width:200px;height:200px;cursor:crosshair;touch-action:none}
+#slotEdit .f2{width:100%}
+#pal .sw{width:24px!important;height:24px!important}
 #warn{font-size:13px;margin:0 0 8px}
 #warn .bad{color:#ffb4ad}
 .colrow{display:flex;gap:6px;align-items:center}
@@ -189,8 +195,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 
   <section>
     <h2>Filament slots <small>C cycles</small></h2>
-    <div id="palList"></div>
-    <p class="hint">Each slot is one spool. Parts export grouped by slot so the slicer can map them to your AMS or MMU.</p>
+    <div id="palList" class="swrow" aria-label="Filament slots"></div>
+    <div id="slotEdit">
+      <canvas id="mixer" width="200" height="200" aria-label="Colour mixer: ring for hue, triangle for saturation and brightness"></canvas>
+      <div class="f2"><label class="fl"><span>Slot <b id="slotNo">1</b> hex</span><input class="inp" id="hexIn" maxlength="7" aria-label="Hex colour of the active slot"></label><label class="fl">Preset<select class="inp" id="preIn" aria-label="Preset colour for the active slot"></select></label></div>
+    </div>
+    <p class="hint">Each slot is one spool, up to 16 (Orca's limit). Pick a slot, then drag the ring for the hue and the triangle for saturation and brightness, or type a hex code. Parts export grouped by slot so the slicer can map them to your AMS or MMU.</p>
   </section>
 
   <section>
