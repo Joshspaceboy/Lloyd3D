@@ -22,17 +22,25 @@ export function replaceDoc(d) { doc = normalizeDoc(d); }
 
 /* mesh library: the triangles of imported meshes, kept beside the document (not in it), so undo steps stay small.
    Entries never change once added; parts point at them by key (a hash of the triangles), so copies share one.
-   { v: Float32Array (x, y, z per corner, centred, mm), i: Uint32Array (3 per triangle), name, tris, open } */
+   { v: Float32Array (x, y, z per corner, centred, mm), i: Uint32Array (3 per triangle), c: Uint8Array (a colour per
+   triangle, index into cols, 255 = none) or null, cols: the file's colours ['#rrggbb'] or null, name, tris, open } */
 export const meshes = new Map();
 const hashOf = (...arrs) => { let h = 0x811c9dc5; for (const a of arrs) { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let k = 0; k < u.length; k++) { h ^= u[k]; h = Math.imul(h, 16777619); } } return (h >>> 0).toString(36); };
-export function addMesh(m) { const key = 'm' + hashOf(m.v, m.i) + m.tris.toString(36); if (!meshes.has(key)) meshes.set(key, { v: m.v, i: m.i, name: m.name, tris: m.tris, open: m.open }); return key; }
+export function addMesh(m) { const key = 'm' + hashOf(m.v, m.i, ...(m.c ? [m.c] : [])) + m.tris.toString(36); if (!meshes.has(key)) meshes.set(key, { v: m.v, i: m.i, c: m.c || null, cols: m.cols || null, name: m.name, tris: m.tris, open: m.open }); return key; }
+// the slot whose colour is nearest a file colour (weighted RGB distance, close to how eyes judge it)
+export function nearestSlot(hex, palette) {
+  const rgb = h => [1, 3, 5].map(i => parseInt((h || '#999999').slice(i, i + 2), 16)), a = rgb(hex);
+  let best = 0, bd = Infinity;
+  palette.forEach((h, s) => { const b = rgb(h), r = (a[0] + b[0]) / 2, d = (2 + r / 256) * (a[0] - b[0]) ** 2 + 4 * (a[1] - b[1]) ** 2 + (2 + (255 - r) / 256) * (a[2] - b[2]) ** 2; if (d < bd) { bd = d; best = s; } });
+  return best;
+}
 // keys of the meshes the parts use
 export const meshKeys = parts => [...new Set(parts.filter(p => p.type === 'mesh').map(p => p.mesh))];
 // meshes as plain JSON for a project file (base64 numbers), and back
 const b64 = a => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode.apply(null, u.subarray(k, k + 0x8000)); return btoa(s); };
 const unb64 = (s, T) => { const b = atob(s), u = new Uint8Array(b.length); for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k); return new T(u.buffer); };
-export function meshesJson(keys) { const o = {}; keys.forEach(k => { const m = meshes.get(k); if (m) o[k] = { name: m.name, tris: m.tris, open: m.open, v: b64(m.v), i: b64(m.i) }; }); return o; }
-export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!meshes.has(k) && m && m.v && m.i) meshes.set(k, { v: unb64(m.v, Float32Array), i: unb64(m.i, Uint32Array), name: m.name, tris: m.tris, open: m.open }); }
+export function meshesJson(keys) { const o = {}; keys.forEach(k => { const m = meshes.get(k); if (m) o[k] = { name: m.name, tris: m.tris, open: m.open, v: b64(m.v), i: b64(m.i), ...(m.c ? { c: b64(m.c), cols: m.cols } : {}) }; }); return o; }
+export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!meshes.has(k) && m && m.v && m.i) meshes.set(k, { v: unb64(m.v, Float32Array), i: unb64(m.i, Uint32Array), c: m.c ? unb64(m.c, Uint8Array) : null, cols: m.cols || null, name: m.name, tris: m.tris, open: m.open }); }
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
@@ -55,6 +63,8 @@ export const ROUND = ['cyl', 'prism'];
 // Optional on any solid but an editable solid: wall (mm, hollow) and open ('top' or 'both' ends; otherwise closed).
 // An imported mesh (type mesh) is fixed triangles from the mesh library below: mesh = its key, ms = its size before
 // sc, name = the file it came from; sc is its scale along its own axes (negative = mirrored), and it can be turned.
+// A mesh that came with colours has cmap: the slot each of the file's colours prints in (index = the library entry's
+// colour number); triangles without a colour use the part's own slot.
 // Optional on a cone, torus or capsule: sc = [sx, sy, sz], a stretch along the part's own x, y, z (before rot), so an
 // oval ring or a flattened cone is exact. Sizes (d, d2, h, t) are before the stretch.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];

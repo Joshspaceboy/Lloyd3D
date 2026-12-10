@@ -83,7 +83,7 @@ function paintedOf(p, c) {
   const key = paintKey(p, c), old = painted.get(p.id);
   if (old && old.key === key) { colourGeo(old); return old; } // palette colours may have changed
   if (old) old.geo.dispose();
-  const r = paintMesh(c.geo, p), last = p.paint.at(-1), e = { key, S: r.surface, geo: r.geo, n: p.paint.length, pts: last.pts ? last.pts.length : 0 };
+  const r = paintMesh(c.geo, p, c.slots), last = p.paint.at(-1), e = { key, S: r.surface, geo: r.geo, n: p.paint.length, pts: last.pts ? last.pts.length : 0 };
   colourGeo(e); painted.set(p.id, e); return e;
 }
 // a brush or spray stroke on part pid grew: split and recolour near its newest points only
@@ -98,7 +98,18 @@ export function paintLive(pid) {
 // the slots a painted part shows (tests and the inspector)
 export const paintedSlots = pid => { const e = painted.get(pid); return e ? [...new Set(e.S.col)].sort((a, b) => a - b) : []; };
 // the filament slot under a hit (fi = triangle of the part's unpainted surface, w = world point), for the colour picker
-export function slotAt(pid, fi, w) { const e = painted.get(pid), p = doc.parts.find(q => q.id === pid); if (!p) return null; const s = e && p.paint && fi != null && w ? surfaceSlotAt(e.S, fi, w) : null; return s ?? p.color; }
+export function slotAt(pid, fi, w) {
+  const e = painted.get(pid), p = doc.parts.find(q => q.id === pid); if (!p) return null;
+  const s = e && p.paint && fi != null && w ? surfaceSlotAt(e.S, fi, w) : null; if (s != null) return s;
+  const c = cachedGeo(pid); return c && c.slots && fi != null ? c.slots[fi] ?? p.color : p.color; // an imported mesh's own colours
+}
+// an imported mesh's colours on its cut surface (vertex colours from the slots), redone when the palette changes
+function colourSlots(c) {
+  const key = c.key + doc.palette.join(); if (c.colKey === key) return; c.colKey = key;
+  const rgb = doc.palette.map(h => { const C = new THREE.Color(h || '#999999'); return [C.r, C.g, C.b]; }), s = c.slots, col = new Float32Array(s.length * 9);
+  for (let i = 0; i < s.length; i++) { const v = rgb[s[i]] || [0.6, 0.6, 0.6]; for (let j = 0; j < 9; j += 3) { col[i * 9 + j] = v[0]; col[i * 9 + j + 1] = v[1]; col[i * 9 + j + 2] = v[2]; } }
+  c.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.55 });
 const holeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4e, transparent: true, opacity: 0.16, depthWrite: false });
 const holeEdge = new THREE.LineBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.85 });
@@ -130,8 +141,9 @@ export function rebuild() {
       const c = solidGeo(p, cuttersOf(p, holes)), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
       // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
       // painted surface on top, which can then change while you paint without the aim needing a new tree
-      const pk = new THREE.Mesh(c.geo, matFor(p.color));
-      if (!c.geo.boundsTree) c.geo.boundsTree = new MeshBVH(c.geo, { indirect: true }); pk.raycast = acceleratedRaycast; pk.userData.pid = p.id; pickables.push(pk); model.add(pk);
+      if (c.slots && !pe) colourSlots(c); // an imported mesh drawn in its own colours
+      const pk = new THREE.Mesh(c.geo, c.slots && !pe ? paintMat : matFor(p.color));
+      if (!c.geo.boundsTree) c.geo.boundsTree = new MeshBVH(c.geo, { indirect: true }); else if (c.moved) c.geo.boundsTree.refit(); c.moved = false; pk.raycast = acceleratedRaycast; pk.userData.pid = p.id; pickables.push(pk); model.add(pk);
       if (pe) { pk.visible = false; const m = new THREE.Mesh(pe.geo, paintMat); m.raycast = () => {}; model.add(m); paintMeshes.set(p.id, m); }
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }

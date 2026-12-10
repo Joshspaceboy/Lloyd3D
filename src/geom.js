@@ -163,6 +163,32 @@ function cutWithManifold(p, hs) {
     return fromManifold(a);
   } finally { keep.forEach(o => o.delete()); }
 }
+// an imported mesh's slot per triangle (its colours through cmap; no colour = the part's own slot), or null
+function triSlots(p) {
+  const m = p.type === 'mesh' ? meshes.get(p.mesh) : null; if (!m || !m.c) return null;
+  const map = p.cmap || [], own = p.color || 0, out = new Uint8Array(m.c.length);
+  for (let t = 0; t < m.c.length; t++) { const k = m.c[t]; out[t] = k === 255 ? own : map[k] ?? Math.min(k, 15); }
+  return out;
+}
+// cut a coloured mesh with Manifold, keeping each triangle's slot: Manifold says which input triangle every output
+// triangle came from (faceID), and walls cut by holes take the part's own slot. { geo, slots }
+function cutColoured(p, hs, tri) {
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const g = geoOf(p), w = g.clone(); w.deleteAttribute('normal'); w.deleteAttribute('uv'); g.dispose();
+    const m = mergeVertices(w); w.dispose(); const nt = m.index.count / 3, id = M.Manifold.reserveIDs(1);
+    const mesh = new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) });
+    m.dispose(); let a = track(new M.Manifold(mesh));
+    if (a.status && a.status() !== 'NoError' && a.status().value !== 0) throw new Error('Manifold status ' + a.status());
+    if (hs.length) { const cutters = track(M.Manifold.union(hs.map(h => track(toManifold(geoOf(h, 0.02)))))); a = track(a.subtract(cutters)); }
+    const out = a.getMesh(), n = out.triVerts.length / 3, slots = new Uint8Array(n).fill(p.color || 0);
+    for (let r = 0; r < out.runOriginalID.length; r++) if (out.runOriginalID[r] === id) for (let t = out.runIndex[r] / 3; t < out.runIndex[r + 1] / 3; t++) slots[t] = tri[out.faceID[t]] ?? (p.color || 0);
+    const ig = new THREE.BufferGeometry(); ig.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out.vertProperties.length / out.numProp * 3), 3));
+    const vp = out.vertProperties, np = out.numProp, pa = ig.attributes.position.array; for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+    ig.setIndex(new THREE.BufferAttribute(new Uint32Array(out.triVerts), 1));
+    const geo = toCreasedNormals(ig, Math.PI / 6); ig.dispose(); return { geo, slots }; // keeps the triangle order
+  } finally { keep.forEach(o => o.delete()); }
+}
 function cutWithFallback(p, hs) {
   let a = new Brush(geoOf(p)); a.updateMatrixWorld();
   if (!hs.length) return a.geometry.toNonIndexed();
@@ -209,15 +235,25 @@ export function unionColoured(items) {
 export function solidGeo(p, holes) {
   const bb = bbox(p), inner = innerOf(p), hs = holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []);
   const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh)];
-  const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
+  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
-  let geo = null;
-  if (M) { try { geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
-  if (!geo) geo = cutWithFallback(p, hs);
+  // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting
+  // again, which matters for big imported meshes; view.js refits the aim's search tree when it sees `moved`
+  const rel = q => { const k = shapeKey(q); k[1] = q.p.map((v, i) => +(v - p.p[i]).toFixed(5)); return k; };
+  const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0]);
+  if (c && c.relKey === relKey) {
+    const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);
+    c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; delete c.colKey; return c;
+  }
+  let geo = null, slots = null;
+  if (M) { try { if (tri) ({ geo, slots } = cutColoured(p, hs, tri)); else geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
+  if (!geo) { geo = cutWithFallback(p, hs); if (tri && !hs.length) slots = tri; } // the fallback keeps triangle order only when nothing cuts it
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
-  // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind
-  const entry = { key, geo, edges: new THREE.EdgesGeometry(geo, 25) };
+  // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
+  // mesh (a sculpt) gets none: its many small creases would only draw as noise
+  const many = geo.attributes.position.count > 450000;
+  const entry = { key, relKey, at: p.p.slice(), geo, slots, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, 25) };
   cache.set(p.id, entry); return entry;
 }
 export const cachedGeo = id => cache.get(id);

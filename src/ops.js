@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, addMesh } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, addMesh, meshes, nearestSlot, SLOTS } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -23,7 +23,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -189,11 +189,23 @@ export function movePartMin(id, x, y, z) {
   commit(() => { p.p = np; kids(p.id).forEach(k => { k.p = k.p.map((v, i) => r3(v + d[i])); }); });
 }
 // File > Import of an STL, OBJ or 3MF: the repaired mesh (importer.js) goes into the mesh library and a part for it
-// is placed in the middle of the bed, resting on the plate, and selected (one undo step). Returns the part's id.
+// is placed in the middle of the bed, resting on the plate, and selected (one undo step). Its colours print in the
+// slots nearest them (pick your print colours in the slots first), so cmap starts as that. Returns the part's id.
 export function importMesh(m, name) {
   const key = addMesh({ ...m, name }); let id = null;
-  commit(() => { id = doc.nextId++; doc.parts.push({ id, type: 'mesh', mesh: key, ms: m.size.slice(), name, kind: 'solid', p: [0, r3(m.size[1] / 2), 0], color: st.active, parent: null }); selectOnly(id); });
+  commit(() => {
+    id = doc.nextId++; const p = { id, type: 'mesh', mesh: key, ms: m.size.slice(), name, kind: 'solid', p: [0, r3(m.size[1] / 2), 0], color: st.active, parent: null };
+    if (m.c && m.cols) { p.cmap = m.cols.map(h => nearestSlot(h, doc.palette)); p.color = p.cmap[0]; }
+    doc.parts.push(p); selectOnly(id);
+  });
   return id;
+}
+// an imported mesh's colours, the other way round: put the file's own colours in slots (first, the slots its colours
+// already print in when none of them share one; else slots 1, 2, 3 …) so it prints exactly as the file was painted
+export function useFileColours(id) {
+  const p = partById(id), m = p && meshes.get(p.mesh); if (!p || !m || !m.cols) return;
+  const cur = p.cmap || [], distinct = new Set(cur).size === m.cols.length && cur.length === m.cols.length, slots = distinct ? cur.slice() : m.cols.map((_, k) => Math.min(k, SLOTS - 1));
+  commit(() => { slots.forEach((s, k) => { doc.palette[s] = m.cols[k]; }); p.cmap = slots; p.color = slots[0]; });
 }
 // the inch fix for an imported mesh: 25.4 times bigger about its own bottom centre, with the holes attached to it
 export function fixInches(id) {

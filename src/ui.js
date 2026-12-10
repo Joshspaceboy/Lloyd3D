@@ -173,7 +173,12 @@ export function syncPanel() {
     $('pBoxF').hidden = multi || !(Array.isArray(p.s) || p.type === 'mesh');
     // an imported mesh: where it came from, how many triangles, whether it is closed, and the inch fix
     $('pMeshF').hidden = multi || p.type !== 'mesh';
-    if (p.type === 'mesh') { const m = meshes.get(p.mesh); $('pMeshT').textContent = `${p.name || 'Imported mesh'}: ` + (m ? `${m.tris.toLocaleString()} triangles, ${m.open ? m.open + ' open edges' : 'watertight'}` : 'its triangles are missing (open the project file that has them)') + (p.sc && p.sc.some(v => v < 0) ? ', mirrored' : '') + '.'; } $('pCylF').hidden = multi || !AXIAL.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
+    if (p.type === 'mesh') {
+      const m = meshes.get(p.mesh), cm = m && m.cols && p.cmap;
+      $('pMeshT').textContent = `${p.name || 'Imported mesh'}: ` + (m ? `${m.tris.toLocaleString()} triangles, ${m.open ? m.open + ' open edges' : 'watertight'}` : 'its triangles are missing (open the project file that has them)') + (p.sc && p.sc.some(v => v < 0) ? ', mirrored' : '') + '.'
+        + (cm ? ` Its ${m.cols.length} colour${m.cols.length === 1 ? '' : 's'} print in slot${m.cols.length === 1 ? '' : 's'} ${p.cmap.map(s => s + 1).join(', ')}` + (p.cmap.every((s, k) => (doc.palette[s] || '').toLowerCase() === m.cols[k]) ? ', exactly as painted.' : ' (your nearest colours).') : '');
+      $('pFileCols').hidden = !cm || p.cmap.every((s, k) => (doc.palette[s] || '').toLowerCase() === m.cols[k]);
+    } $('pCylF').hidden = multi || !AXIAL.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
     $('pMoreF').hidden = multi || !(sup || p.type === 'cone'); $('pd2L').hidden = p.type !== 'cone'; $('peL').hidden = !sup;
     if (p.type === 'cone') setLen('pd2', p.d2 || 0); if (sup) setVal('pe', p.e || 0.5);
     // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
@@ -278,7 +283,7 @@ function bindFileMenu() {
   item('exp', () => exportFiles());
   item('expSel', () => exportFiles(selParts()));
   $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
-  $('importFile').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
+  $('importFile').onchange = e => { const fs = [...e.target.files]; if (fs.length) importFiles(fs); e.target.value = ''; };
   document.addEventListener('pointerdown', e => { if (!$('fileMenu').hidden && !$('fileMenu').contains(e.target) && e.target !== $('fileBtn')) openMenu(false); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('fileMenu').hidden) { e.stopPropagation(); openMenu(false); $('fileBtn').focus(); } }, true);
 }
@@ -290,14 +295,27 @@ export async function importFile(f) {
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
   ops.pasteParts(d.parts, null, true);
 }
-export async function importMeshFile(f) {
-  toast(`Reading ${f.name}…`);
-  let m; try { const r = await readMeshFile(f.name, await f.arrayBuffer()); m = repairMesh(r.soup, r.unit); } catch (e) { return toast(e && e.message ? e.message : `Couldn't read ${f.name}`); }
+// several files at once (picked together or dropped): each STL, OBJ or 3MF comes in; an OBJ takes its colours from the
+// MTL file it names (or the one MTL file that came along); a lone project file opens or imports as usual
+export async function importFiles(files, open = false) {
+  const list = [...files], mtls = list.filter(f => /\.mtl$/i.test(f.name)), meshFiles = list.filter(f => MESH_EXT.test(f.name));
+  if (!meshFiles.length) { const f = list.find(g => !/\.mtl$/i.test(g.name)); if (f) return open ? openFile(f) : importFile(f); return toast('An MTL file only holds colours: pick it together with its OBJ file'); }
+  for (const f of meshFiles) await importMeshFile(f, mtls);
+}
+export async function importMeshFile(f, mtls = []) {
+  toast(`Reading ${f.name}…`); await new Promise(r => setTimeout(r, 30)); // let the note show before the work starts
+  let m, mtl = null;
+  try {
+    const buf = await f.arrayBuffer();
+    if (/\.obj$/i.test(f.name) && mtls.length) { const want = /^\s*mtllib\s+(.+)$/m.exec(new TextDecoder().decode(buf.slice(0, 1 << 20))), file = mtls.find(g => want && g.name === want[1].trim()) || (mtls.length === 1 ? mtls[0] : null); if (file) mtl = await file.text(); }
+    m = repairMesh(await readMeshFile(f.name, buf, mtl));
+  } catch (e) { return toast(e && e.message ? e.message : `Couldn't read ${f.name}`); }
   if (!m.tris) return toast(`${f.name} has no triangles`);
-  ops.importMesh(m, f.name);
+  const id = ops.importMesh(m, f.name), part = partById(id);
   const fx = m.fixed, did = [fx.dropped && `dropped ${fx.dropped} broken triangle${fx.dropped === 1 ? '' : 's'}`, fx.flipped && `turned ${fx.flipped} face${fx.flipped === 1 ? '' : 's'} the right way`, fx.filled && `filled ${fx.filled} gap${fx.filled === 1 ? '' : 's'}`].filter(Boolean);
   const tiny = Math.max(...m.size) < 12 ? ' It is very small: if it was made in inches, use Was in inches in the part panel.' : '';
-  toast(`Imported ${f.name}: ${m.tris.toLocaleString()} triangles${did.length ? '; ' + did.join(', ') : ''}. ` + (m.open ? `${m.open} edges are still open, so holes may cut it oddly.` : 'Watertight.') + tiny);
+  const cols = m.cols && part && part.cmap ? ` ${m.cols.length} colour${m.cols.length === 1 ? '' : 's'}, printed in your nearest slot${m.cols.length === 1 ? '' : 's'} (${[...new Set(part.cmap)].map(s => s + 1).join(', ')}); Use the file's colours in the part panel prints them exactly.` : '';
+  toast(`Imported ${f.name}: ${m.tris.toLocaleString()} triangles${did.length ? '; ' + did.join(', ') : ''}. ` + (m.open ? `${m.open} edges are still open, so holes may cut it oddly.` : 'Watertight.') + cols + tiny);
 }
 // open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back); a dropped STL,
 // OBJ or 3MF is imported into the model
@@ -399,6 +417,7 @@ export function bindPanel() {
   };
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides', 'pd2', 'pe'].forEach(id => $(id).onchange = sizeIn);
   $('pInch').onclick = () => { if (st.sel) ops.fixInches(st.sel); };
+  $('pFileCols').onclick = () => { if (st.sel) { ops.useFileColours(st.sel); buildPalette(); syncPanel(); } };
   $('pUnstretch').onclick = () => { if (st.sel) ops.clearStretch(st.sel); };
   const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, $('phop').value); };
   ['phw', 'phop'].forEach(id => $(id).onchange = hollowIn);

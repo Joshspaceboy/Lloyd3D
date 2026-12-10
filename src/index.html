@@ -68,7 +68,7 @@ button,input,select{font:inherit;color:inherit}
 <div id="fileMenu" class="glass" role="menu" aria-label="File" hidden>
   <button class="mi" role="menuitem" id="clear" title="An empty plate; keeps your slot colours, bed and patterns. Undo brings the old model back">New project</button>
   <button class="mi" role="menuitem" id="openProj" title="Or drop a file on the window">Open project…<kbd>Ctrl+O</kbd></button>
-  <button class="mi" role="menuitem" id="importProj" title="STL, OBJ or 3MF (repaired as it comes in), or the parts of a Lloyd3D project, where they were saved. You can also drop a file on the window">Import into this model…</button>
+  <button class="mi" role="menuitem" id="importProj" title="STL, OBJ (pick its MTL file too for colours) or 3MF, repaired as it comes in, or the parts of a Lloyd3D project, where they were saved. You can also drop the files on the window">Import into this model…</button>
   <button class="mi" role="menuitem" id="sample">Load sample</button>
   <hr>
   <button class="mi" role="menuitem" id="saveProj">Save project<kbd>Ctrl+S</kbd></button>
@@ -76,7 +76,7 @@ button,input,select{font:inherit;color:inherit}
   <hr>
   <button class="mi" role="menuitem" id="exp" title="A zip with a 3MF (colours per slot), a colour OBJ and a plain STL">Export print files (.zip)</button>
   <button class="mi" role="menuitem" id="expSel" title="Print files for the selected parts only">Export selection (.zip)</button>
-  <input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.3mf,.json,application/json" hidden>
+  <input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.mtl,.3mf,.json,application/json" multiple hidden>
 </div>
 
 <div id="top">
@@ -238,7 +238,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl"><span id="phhL">Height</span><input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="f3" id="pRotF"><label class="fl">Rotate X °<input class="inp" id="prx" type="number" step="5"></label><label class="fl">Rotate Y °<input class="inp" id="pry" type="number" step="5"></label><label class="fl">Rotate Z °<input class="inp" id="prz" type="number" step="5"></label></div>
     <div class="f2" id="pMoreF"><label class="fl" id="pd2L"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="pd2" type="number" step="any" min="0"></label><label class="fl" id="peL" title="1 = round, lower = boxier">Roundness<input class="inp" id="pe" type="number" step="0.05" min="0.1" max="1"></label></div>
-    <div id="pMeshF"><p class="hint" id="pMeshT"></p><div class="btns"><button class="btn" id="pInch" title="The file was made in inches: scale it up 25.4 times">Was in inches (×25.4)</button></div></div>
+    <div id="pMeshF"><p class="hint" id="pMeshT"></p><div class="btns"><button class="btn" id="pInch" title="The file was made in inches: scale it up 25.4 times">Was in inches (×25.4)</button><button class="btn" id="pFileCols" title="Put the file's own colours in the slots it prints in, so it prints exactly as it was painted">Use the file's colours</button></div></div>
     <div class="f2" id="pStretchF"><p class="hint" id="pStretchT"></p><div class="btns"><button class="btn" id="pUnstretch" title="Back to the round shape its sizes describe">Remove stretch</button></div></div>
     <div class="f2" id="pHollowF"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="phw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="phop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
     <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>

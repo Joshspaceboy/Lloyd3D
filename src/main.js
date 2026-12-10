@@ -36,7 +36,7 @@ on('saveSelection', () => io.saveSelection(ui.selParts()));
 on('openProject', () => document.getElementById('openFile').click());
 // drop a project file anywhere on the window to open it
 window.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
-window.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) { e.preventDefault(); ui.openFile(f); } });
+window.addEventListener('drop', e => { const fs = e.dataTransfer && e.dataTransfer.files; if (fs && fs.length) { e.preventDefault(); ui.importFiles(fs, true); } }); // a project opens; STL, OBJ (+MTL) and 3MF import
 on('wheel:open', ui.openWheel);
 on('wheel:move', ui.moveWheel);
 on('wheel:close', ui.closeWheel);

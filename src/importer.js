@@ -1,10 +1,13 @@
-// importer: reads STL (binary and text), OBJ and 3MF files into one repaired triangle mesh.
-// Pure arrays in, pure arrays out: no three.js, no model. The result is in world coordinates (Y up, mm),
-// centred on its bounding box: { v: Float32Array (x, y, z per corner), i: Uint32Array (3 per triangle),
-// size: [x, y, z], tris, open (edges still not closed after repair), fixed: { welded, dropped, flipped, filled } }.
+// importer: reads STL (binary and text), OBJ (with its MTL colours) and 3MF (with Orca, Bambu and PrusaSlicer paint
+// and 3MF colours) into one repaired triangle mesh. Pure arrays in, pure arrays out: no three.js, no model. The
+// result is in world coordinates (Y up, mm), centred on its bounding box: { v: Float32Array (x, y, z per corner),
+// i: Uint32Array (3 per triangle), c: Uint8Array (a colour per triangle: index into cols, 255 = none) or null,
+// cols: ['#rrggbb', …] or null, size: [x, y, z], tris, open (edges still not closed), fixed: { welded, dropped, flipped, filled } }.
 
-/* reading. Every reader returns printer coordinates (Z up) in the file's own units as a flat triangle soup
-   (9 numbers per triangle), and a scale to mm when the file says its units (3MF does; STL and OBJ don't). */
+/* reading. Every reader returns { pos: corners in printer coordinates (Z up) in the file's own units, idx: 3 corner
+   numbers per triangle, tc: a colour per triangle (index into cols, 255 = none) or null, cols, unit: mm per file unit
+   (3MF says; STL and OBJ don't, so 1) }. */
+const soupOf = pos => ({ pos, idx: Uint32Array.from({ length: pos.length / 3 }, (_, k) => k), tc: null, cols: null, unit: 1 });
 function readStl(buf) {
   const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
   if (buf.byteLength === 84 + n * 50 && n > 0) { // binary: 80-byte header, count, 50 bytes per triangle
@@ -17,20 +20,26 @@ function readStl(buf) {
   if (!out.length || out.length % 9 || out.some(x => !isFinite(x))) throw new Error('This STL file has no triangles I can read');
   return new Float32Array(out);
 }
-function readObj(buf) {
-  const lines = new TextDecoder().decode(buf).split(/\r?\n/), v = [], out = [];
+// OBJ: v and f lines (polygons fanned into triangles, negative indices counted from the end); usemtl picks the
+// colour of the faces after it from the MTL file's Kd, when the MTL file came along
+function readObj(buf, mtlText) {
+  const lines = new TextDecoder().decode(buf).split(/\r?\n/), v = [], idx = [], tc = [], kd = {}, cols = [];
+  if (mtlText) { let cur = null; for (const l of mtlText.split(/\r?\n/)) { const w = l.trim().split(/\s+/); if (w[0] === 'newmtl') cur = w.slice(1).join(' '); else if (w[0] === 'Kd' && cur) kd[cur] = '#' + w.slice(1, 4).map(x => Math.round(Math.min(1, Math.max(0, +x)) * 255).toString(16).padStart(2, '0')).join(''); } }
+  let col = 255;
   for (const line of lines) {
     const w = line.trim().split(/\s+/);
-    if (w[0] === 'v') v.push([+w[1], +w[2], +w[3]]);
-    else if (w[0] === 'f') { // polygons are fanned into triangles; indices may be negative (counted from the end)
-      const ix = w.slice(1).map(s => { const k = parseInt(s, 10); return k < 0 ? v.length + k : k - 1; });
-      for (let j = 1; j + 1 < ix.length; j++) for (const k of [ix[0], ix[j], ix[j + 1]]) { const p = v[k]; if (!p) throw new Error('This OBJ file points at a corner that is not there'); out.push(p[0], p[1], p[2]); }
+    if (w[0] === 'v') v.push(+w[1], +w[2], +w[3]);
+    else if (w[0] === 'usemtl') { const h = kd[w.slice(1).join(' ')]; if (!h) col = 255; else { let k = cols.indexOf(h); if (k < 0 && cols.length < 255) { k = cols.length; cols.push(h); } col = k < 0 ? 255 : k; } }
+    else if (w[0] === 'f') {
+      const ix = w.slice(1).map(s => { const k = parseInt(s, 10); return k < 0 ? v.length / 3 + k : k - 1; });
+      if (ix.some(k => !(k >= 0 && k < v.length / 3))) throw new Error('This OBJ file points at a corner that is not there');
+      for (let j = 1; j + 1 < ix.length; j++) { idx.push(ix[0], ix[j], ix[j + 1]); tc.push(col); }
     }
   }
-  if (!out.length) throw new Error('This OBJ file has no faces');
+  if (!idx.length) throw new Error('This OBJ file has no faces');
   // OBJ files are usually Y up (Mineways, Blender's default export): turn them to printer Z up
-  const z = new Float32Array(out.length); for (let i = 0; i < out.length; i += 3) { z[i] = out[i]; z[i + 1] = -out[i + 2]; z[i + 2] = out[i + 1]; }
-  return z;
+  const pos = new Float32Array(v.length); for (let i = 0; i < v.length; i += 3) { pos[i] = v[i]; pos[i + 1] = -v[i + 2]; pos[i + 2] = v[i + 1]; }
+  return { pos, idx: Uint32Array.from(idx), tc: cols.length ? Uint8Array.from(tc) : null, cols: cols.length ? cols : null, unit: 1 };
 }
 // 3MF: a zip holding 3D/3dmodel.model (XML). Every build item is placed with its transform; components are followed.
 async function unzip(buf) {
@@ -52,108 +61,190 @@ async function unzip(buf) {
   };
 }
 const UNITS = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
-async function read3mf(buf) {
-  const get = await unzip(buf), rels = await get('_rels/.rels');
-  let path = '3D/3dmodel.model';
-  if (rels) { const m = /Target="\/?([^"]+\.model)"/i.exec(new TextDecoder().decode(rels)); if (m) path = m[1]; }
-  const xml = await get(path); if (!xml) throw new Error('This 3MF file has no model inside');
-  const dom = new DOMParser().parseFromString(new TextDecoder().decode(xml), 'application/xml'), model = dom.getElementsByTagName('model')[0];
-  const unit = UNITS[(model && model.getAttribute('unit')) || 'millimeter'] || 1, objects = {};
-  for (const ob of dom.getElementsByTagName('object')) objects[ob.getAttribute('id')] = ob;
-  const mat = s => { const a = (s || '').trim().split(/\s+/).map(Number); return a.length === 12 ? a : [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; };
-  const mul = (A, B) => { const r = []; for (let c = 0; c < 4; c++) for (let k = 0; k < 3; k++) r[c * 3 + k] = (c < 3 ? 0 : A[9 + k]) + [0, 1, 2].reduce((s, j) => s + B[c * 3 + j] * A[j * 3 + k], 0); return r; };
-  const out = [];
-  const emit = (id, T, depth) => {
-    const ob = objects[id]; if (!ob || depth > 8) return;
-    const mesh = ob.getElementsByTagName('mesh')[0];
-    if (mesh) {
-      const vs = [...mesh.getElementsByTagName('vertex')].map(x => { const p = [+x.getAttribute('x'), +x.getAttribute('y'), +x.getAttribute('z')]; return [0, 1, 2].map(k => p[0] * T[k] + p[1] * T[3 + k] + p[2] * T[6 + k] + T[9 + k]); });
-      for (const t of mesh.getElementsByTagName('triangle')) for (const a of ['v1', 'v2', 'v3']) { const p = vs[+t.getAttribute(a)]; if (p) out.push(...p); }
-    }
-    for (const c of ob.getElementsByTagName('component')) emit(c.getAttribute('objectid'), mul(mat(c.getAttribute('transform')), T), depth + 1);
+const attrsOf = s => { const o = {}, re = /([\w:]+)="([^"]*)"/g; let m; while ((m = re.exec(s))) o[m[1]] = m[2]; return o; };
+// one attribute's value from a tag's attribute text, quickly (a million triangles)
+const attr = (s, name) => { const k = s.indexOf(' ' + name + '="'); if (k < 0) return null; const a = k + name.length + 3; return s.slice(a, s.indexOf('"', a)); };
+const hex6 = h => (h || '').replace('#', '').slice(0, 6).toLowerCase().padStart(6, '0');
+// 3MF transforms are 12 numbers (3x3 then the move), points are rows: p' = p·M
+const mat = s => { const a = (s || '').trim().split(/\s+/).map(Number); return a.length === 12 && a.every(isFinite) ? a : [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; };
+const then = (A, B) => { const r = new Array(12); for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) r[i * 3 + k] = (i === 3 ? B[9 + k] : 0) + A[i * 3] * B[k] + A[i * 3 + 1] * B[3 + k] + A[i * 3 + 2] * B[6 + k]; return r; }; // A, then B
+/* Orca, Bambu and PrusaSlicer paint (paint_color / slic3rpe:mmu_segmentation): hex digits read from the end, holding a
+   tree of triangle splits whose leaves name a filament (0 = the object's own). The triangle takes the filament that
+   covers most of it. Returns 0 for the object's own filament, else the filament number. */
+const paintMemo = new Map();
+function paintFilament(s) {
+  let r = paintMemo.get(s); if (r !== undefined) return r;
+  const bits = []; for (let k = s.length - 1; k >= 0; k--) { const v = parseInt(s[k], 16) || 0; bits.push(v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1); }
+  let at = 0; const take = n => { let v = 0; for (let b = 0; b < n; b++) v |= (bits[at++] || 0) << b; return v; };
+  const area = new Map();
+  const walk = (w, depth) => {
+    const split = take(2);
+    if (split && depth < 20) { take(2); for (let c = 0; c <= split; c++) walk(w / (split + 1), depth + 1); return; }
+    let st = take(2); if (st === 3) { let more = take(4); st = 3 + more; while (more === 15 && at < bits.length) { more = take(4); st += more; } }
+    area.set(st, (area.get(st) || 0) + w);
   };
-  const items = [...dom.getElementsByTagName('item')];
-  if (items.length) items.forEach(it => emit(it.getAttribute('objectid'), mat(it.getAttribute('transform')), 0));
-  else Object.keys(objects).forEach(id => emit(id, mat(), 0));
-  if (!out.length) throw new Error('This 3MF file has no triangles');
-  return { soup: new Float32Array(out), unit };
+  walk(1, 0); r = 0; let best = -1; for (const [st, w] of area) if (w > best) { best = w; r = st; }
+  paintMemo.set(s, r); return r;
 }
-export async function readMeshFile(name, buf) {
+// 3MF: a zip holding 3D/3dmodel.model (XML), which may point at more model files (p:path, as Orca and Bambu write).
+// Every build item is placed with its transform and components are followed into whichever file holds them.
+// Colours: slicer paint with the project's filament colours (Orca and Bambu: Metadata/project_settings.config;
+// PrusaSlicer: Metadata/Slic3r_PE.config), else 3MF base materials and colour groups (pid / p1).
+async function read3mf(buf) {
+  const get = await unzip(buf), dec = new TextDecoder(), text = async p => { const b = await get(p.replace(/^\//, '')); return b ? dec.decode(b) : null; };
+  const rels = await text('_rels/.rels'); let root = '3D/3dmodel.model';
+  if (rels) { const m = /Target="\/?([^"]+\.model)"/i.exec(rels); if (m) root = m[1]; }
+  const files = new Map(); // model file path -> { objects: id -> { mesh text or components }, mats: id -> [hex], unit }
+  async function load(path) {
+    path = path.replace(/^\//, ''); if (files.has(path)) return files.get(path);
+    const x = await text(path); if (!x) throw new Error(`This 3MF file is missing ${path}`);
+    const head = /<model\b([^>]*)>/.exec(x), F = { objects: new Map(), mats: new Map(), unit: UNITS[(head && attrsOf(head[1]).unit) || 'millimeter'] || 1, build: [] };
+    const re = /<object\b([^>]*)>([\s\S]*?)<\/object>/g; let m;
+    while ((m = re.exec(x))) { const a = attrsOf(m[1]); F.objects.set(a.id, { a, body: m[2] }); }
+    const mre = /<(?:\w+:)?(basematerials|colorgroup)\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?\1>/g;
+    while ((m = mre.exec(x))) { const id = attrsOf(m[2]).id, list = []; const cre = m[1] === 'basematerials' ? /displaycolor="([^"]+)"/g : /\bcolor="([^"]+)"/g; let c; while ((c = cre.exec(m[3]))) list.push('#' + hex6(c[1])); F.mats.set(id, list); }
+    const bre = /<item\b([^>]*)\/?>/g; while ((m = bre.exec(x))) F.build.push(attrsOf(m[1]));
+    files.set(path, F); return F;
+  }
+  const R = await load(root);
+  // the project's filament colours and each object's own filament (Orca, Bambu, PrusaSlicer)
+  let filaments = null; const ownFil = new Map();
+  const ps = await text('Metadata/project_settings.config');
+  if (ps) { try { const j = JSON.parse(ps); if (Array.isArray(j.filament_colour)) filaments = j.filament_colour.map(h => '#' + hex6(h)); } catch (e) {} }
+  if (!filaments) { const pc = await text('Metadata/Slic3r_PE.config'); const m = pc && /;\s*(?:filament|extruder)_colour\s*=\s*(.+)/.exec(pc); if (m) filaments = m[1].split(';').map(h => '#' + hex6(h.trim())); }
+  const ms = (await text('Metadata/model_settings.config')) || (await text('Metadata/Slic3r_PE_model.config'));
+  if (ms) {
+    const ore = /<object\b([^>]*)>([\s\S]*?)<\/object>/g; let m;
+    while ((m = ore.exec(ms))) {
+      const id = attrsOf(m[1]).id, own = /key="extruder"\s+value="(\d+)"/.exec(m[2].split(/<(?:part|volume)\b/)[0]); if (own) ownFil.set('o' + id, +own[1]);
+      const pre = /<(?:part|volume)\b([^>]*)>([\s\S]*?)<\/(?:part|volume)>/g; let q;
+      while ((q = pre.exec(m[2]))) { const e = /key="extruder"\s+value="(\d+)"/.exec(q[2]); if (e) ownFil.set('p' + attrsOf(q[1]).id, +e[1]); }
+    }
+  }
+  const pos = [], idx = [], tcs = [], cols = [];
+  const colourIndex = h => { let k = cols.indexOf(h); if (k < 0) { if (cols.length >= 255) return 255; k = cols.length; cols.push(h); } return k; };
+  const filCol = n => filaments && filaments[n - 1] ? colourIndex(filaments[n - 1]) : 255;
+  let anyColour = false;
+  function emit(F, id, T, depth, fil) {
+    const ob = F.objects.get(id); if (!ob || depth > 8) return;
+    const unit = F.unit / R.unit; // corners come out in the root file's unit
+    if (ob.body.includes('<mesh')) {
+      const base = pos.length / 3, vre = /<vertex\b([^>]*)>/g; let m;
+      while ((m = vre.exec(ob.body))) { const s = m[1], x = +attr(s, 'x') * unit, y = +attr(s, 'y') * unit, z = +attr(s, 'z') * unit; pos.push(x * T[0] + y * T[3] + z * T[6] + T[9], x * T[1] + y * T[4] + z * T[7] + T[10], x * T[2] + y * T[5] + z * T[8] + T[11]); }
+      const pid0 = ob.a.pid, p0 = ob.a.pindex, tre = /<triangle\b([^>]*)>/g, own = fil || 1;
+      while ((m = tre.exec(ob.body))) {
+        const s = m[1]; idx.push(base + +attr(s, 'v1'), base + +attr(s, 'v2'), base + +attr(s, 'v3'));
+        let c = 255; const pc = attr(s, 'paint_color') ?? attr(s, 'slic3rpe:mmu_segmentation');
+        if (filaments) { let fn = pc ? paintFilament(pc) : 0; if (!fn || fn > filaments.length) fn = own; c = filCol(fn); } // a filament the project doesn't have prints as the object's own
+        else { const pid = attr(s, 'pid') ?? pid0, k = attr(s, 'p1') ?? p0, list = pid != null ? F.mats.get(pid) || R.mats.get(pid) : null; if (list && list[+k]) c = colourIndex(list[+k]); }
+        if (c !== 255) anyColour = true; tcs.push(c);
+      }
+    }
+    const cre = /<component\b([^>]*)\/?>/g; let m;
+    while ((m = cre.exec(ob.body))) {
+      const a = attrsOf(m[1]), path = a['p:path'], oid = a.objectid;
+      const sub = path ? files.get(path.replace(/^\//, '')) : F; if (!sub) continue;
+      emit(sub, oid, then(mat(a.transform), T), depth + 1, ownFil.get('p' + oid) || fil);
+    }
+  }
+  // follow every model file the components point at before placing anything
+  const queue = [R];
+  while (queue.length) { const F = queue.pop(); for (const ob of F.objects.values()) { const re = /p:path="([^"]+)"/g; let m; while ((m = re.exec(ob.body))) if (!files.has(m[1].replace(/^\//, ''))) queue.push(await load(m[1])); } }
+  const items = R.build.length ? R.build : [...R.objects.keys()].map(id => ({ objectid: id }));
+  for (const it of items) emit(R, it.objectid, mat(it.transform), 0, ownFil.get('o' + it.objectid) || 0);
+  if (!idx.length) throw new Error('This 3MF file has no triangles I can read');
+  return { pos: new Float32Array(pos), idx: Uint32Array.from(idx), tc: anyColour ? Uint8Array.from(tcs) : null, cols: anyColour ? cols : null, unit: R.unit };
+}
+// name = the file's name, buf = its bytes; mtl = the text of an OBJ's MTL file when it came along
+export async function readMeshFile(name, buf, mtl = null) {
   const ext = name.toLowerCase().split('.').pop();
-  if (ext === 'stl') return { soup: readStl(buf), unit: 1 };
-  if (ext === 'obj') return { soup: readObj(buf), unit: 1 };
+  if (ext === 'stl') return soupOf(readStl(buf));
+  if (ext === 'obj') return readObj(buf, mtl);
   if (ext === '3mf') return read3mf(buf);
   throw new Error(`${name} isn't an STL, OBJ or 3MF file`);
 }
 export const MESH_EXT = /\.(stl|obj|3mf)$/i;
 
 /* repair: weld corners, drop broken and repeated triangles, face every triangle the same way and outward, fill
-   small gaps, then count what is still open. soup = printer coordinates; unit = mm per file unit. */
-export function repairMesh(soup, unit = 1) {
-  const n = soup.length / 9;
+   small gaps, then count what is still open. r = what a reader returned. Hash tables are typed arrays so a million
+   triangles stay quick. */
+// a table of integer triples (open addressing): find(a, b, c) -> slot or -1; add(a, b, c) -> slot (new or found)
+function tripleTable(n) {
+  const cap = 1 << Math.ceil(Math.log2(Math.max(16, n * 2))), mask = cap - 1, K = new Int32Array(cap * 3), used = new Uint8Array(cap);
+  const slot = (a, b, c) => { let h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) & mask; while (used[h] && !(K[h * 3] === a && K[h * 3 + 1] === b && K[h * 3 + 2] === c)) h = (h + 1) & mask; return h; };
+  return { find(a, b, c) { const h = slot(a, b, c); return used[h] ? h : -1; }, add(a, b, c) { const h = slot(a, b, c); if (!used[h]) { used[h] = 1; K[h * 3] = a; K[h * 3 + 1] = b; K[h * 3 + 2] = c; this.isNew = true; } else this.isNew = false; return h; }, cap };
+}
+export function repairMesh(r) {
+  const { pos: src, idx, unit = 1 } = r, n = idx.length / 3, tcIn = r.tc;
   let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < soup.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], soup[i + k]); mx[k] = Math.max(mx[k], soup[i + k]); }
+  for (let i = 0; i < src.length; i += 3) for (let k = 0; k < 3; k++) { const v = src[i + k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; }
   const diag = Math.hypot(...mx.map((v, k) => v - mn[k])) * unit, tol = Math.max(1e-4, diag * 1e-6);
-  // weld: corners closer than tol become one (grid hash); printer (x, y, z) -> world (x, z, -y) in mm
-  const map = new Map(), pos = [], idx = new Uint32Array(n * 3);
-  for (let c = 0; c < n * 3; c++) {
-    const X = soup[c * 3] * unit, Y = soup[c * 3 + 2] * unit, Z = -soup[c * 3 + 1] * unit;
-    const key = Math.round(X / tol) + ',' + Math.round(Y / tol) + ',' + Math.round(Z / tol);
-    let k = map.get(key); if (k === undefined) { k = pos.length / 3; map.set(key, k); pos.push(X, Y, Z); } idx[c] = k;
+  // weld: corners closer than tol become one; printer (x, y, z) -> world (x, z, -y) in mm
+  const nv = src.length / 3, remap = new Int32Array(nv), W = tripleTable(nv), slotV = new Int32Array(W.cap), pos = [];
+  for (let k = 0; k < nv; k++) {
+    const X = src[k * 3] * unit, Y = src[k * 3 + 2] * unit, Z = -src[k * 3 + 1] * unit;
+    const h = W.add(Math.round(X / tol), Math.round(Y / tol), Math.round(Z / tol));
+    if (W.isNew) { slotV[h] = pos.length / 3; pos.push(X, Y, Z); } remap[k] = slotV[h];
   }
-  const welded = n * 3 - pos.length / 3;
+  const welded = nv - pos.length / 3;
   // drop triangles with a repeated corner, no area, or the same three corners as another
-  const P = k => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]];
-  const area2 = (a, b, c) => { const A = P(a), B = P(b), C = P(c), u = [0, 1, 2].map(k => B[k] - A[k]), v = [0, 1, 2].map(k => C[k] - A[k]); return Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); };
-  const seen = new Set(); let T = [];
+  const P = pos, area2 = (a, b, c) => { const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2], vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2]; return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx); };
+  const D = tripleTable(n), T = [], TC = [], minA = tol * tol * 1e-3;
   for (let t = 0; t < n; t++) {
-    const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
-    if (a === b || b === c || a === c || area2(a, b, c) < tol * tol * 1e-3) continue;
-    const key = [a, b, c].sort((x, y) => x - y).join(); if (seen.has(key)) continue; seen.add(key); T.push([a, b, c]);
+    const a = remap[idx[t * 3]], b = remap[idx[t * 3 + 1]], c = remap[idx[t * 3 + 2]];
+    if (a === b || b === c || a === c || area2(a, b, c) < minA) continue;
+    const lo = Math.min(a, b, c), hi = Math.max(a, b, c); D.add(lo, a + b + c - lo - hi, hi); if (!D.isNew) continue;
+    T.push(a, b, c); TC.push(tcIn ? tcIn[t] : 255);
   }
-  const dropped = n - T.length;
-  // face direction: neighbours across an edge must run that edge opposite ways; walk each connected piece and flip
+  let nt = T.length / 3; const dropped = n - nt;
+  // edges: each unordered corner pair -> the (up to) two triangles on it, and how many there are
+  const edgesOf = () => {
+    const E = tripleTable(nt * 3), e1 = new Int32Array(E.cap).fill(-1), e2 = new Int32Array(E.cap).fill(-1), ec = new Int32Array(E.cap);
+    for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) { const a = T[t * 3 + j], b = T[t * 3 + (j + 1) % 3], h = E.add(Math.min(a, b), Math.max(a, b), 0); if (ec[h] === 0) e1[h] = t; else if (ec[h] === 1) e2[h] = t; ec[h]++; }
+    return { E, e1, e2, ec, at: (a, b) => E.find(Math.min(a, b), Math.max(a, b), 0) };
+  };
+  // face direction: neighbours across an edge must run it opposite ways; walk each connected piece flipping
   // triangles that disagree, then turn the whole piece outward if its volume comes out negative
-  const ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
-  const edges = new Map(); T.forEach((t, ti) => { for (let j = 0; j < 3; j++) { const k = ek(t[j], t[(j + 1) % 3]); const l = edges.get(k); if (l) l.push(ti); else edges.set(k, [ti]); } });
-  const dirOf = (t, a, b) => { for (let j = 0; j < 3; j++) if (t[j] === a && t[(j + 1) % 3] === b) return 1; return -1; };
-  const done = new Uint8Array(T.length); let flipped = 0;
-  for (let s = 0; s < T.length; s++) {
-    if (done[s]) continue; done[s] = 1; const piece = [s], stack = [s];
-    while (stack.length) {
-      const ti = stack.pop(), t = T[ti];
+  let G = edgesOf(); const runs = (t, a, b) => { for (let j = 0; j < 3; j++) if (T[t * 3 + j] === a && T[t * 3 + (j + 1) % 3] === b) return true; return false; };
+  const flip = t => { const x = T[t * 3 + 1]; T[t * 3 + 1] = T[t * 3 + 2]; T[t * 3 + 2] = x; };
+  const done = new Uint8Array(nt), stack = new Int32Array(nt); let flipped = 0;
+  for (let s0 = 0; s0 < nt; s0++) {
+    if (done[s0]) continue; done[s0] = 1; const piece = [s0]; let sp = 0; stack[sp++] = s0;
+    while (sp) {
+      const t = stack[--sp];
       for (let j = 0; j < 3; j++) {
-        const a = t[j], b = t[(j + 1) % 3], l = edges.get(ek(a, b)); if (!l || l.length !== 2) continue;
-        const o = l[0] === ti ? l[1] : l[0]; if (done[o]) continue;
-        if (dirOf(T[o], a, b) === 1) { T[o] = [T[o][0], T[o][2], T[o][1]]; flipped++; } // runs the edge the same way: flip it
-        done[o] = 1; piece.push(o); stack.push(o);
+        const a = T[t * 3 + j], b = T[t * 3 + (j + 1) % 3], h = G.at(a, b); if (G.ec[h] !== 2) continue;
+        const o = G.e1[h] === t ? G.e2[h] : G.e1[h]; if (done[o]) continue;
+        if (runs(o, a, b)) { flip(o); flipped++; } // runs the edge the same way: flip it
+        done[o] = 1; piece.push(o); stack[sp++] = o;
       }
     }
-    let vol = 0; for (const ti of piece) { const [A, B, C] = T[ti].map(P); vol += A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]); }
-    if (vol < 0) for (const ti of piece) { T[ti] = [T[ti][0], T[ti][2], T[ti][1]]; flipped++; }
+    let vol = 0; for (const t of piece) { const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3; vol += P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]); }
+    if (vol < 0) for (const t of piece) { flip(t); flipped++; }
   }
-  // fill small gaps: follow the open edges round each gap and close it with a fan from a new middle corner
-  const open = new Map(); // start corner -> end corner of each open edge, running the way the gap's lid must
-  for (const t of T) for (let j = 0; j < 3; j++) { const a = t[j], b = t[(j + 1) % 3]; if (edges.get(ek(a, b)).length === 1) open.set(b, a); }
+  // fill small gaps: follow the open edges round each gap and close it with a fan from a new middle corner,
+  // coloured like the triangle beside the gap
+  const open = new Map(), side = new Map(); // start corner -> end corner of each open edge (the way the lid runs); its triangle
+  for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) { const a = T[t * 3 + j], b = T[t * 3 + (j + 1) % 3]; if (G.ec[G.at(a, b)] === 1) { open.set(b, a); side.set(b, t); } }
   let filled = 0;
   for (const start of [...open.keys()]) {
-    if (!open.has(start)) continue; const loop = [start]; let cur = open.get(start), ok = false;
+    if (!open.has(start)) continue; const loop = [start], col = TC[side.get(start)]; let cur = open.get(start), ok = false;
     while (loop.length <= 200) { if (cur === start) { ok = true; break; } if (!open.has(cur) || loop.includes(cur)) break; loop.push(cur); cur = open.get(cur); }
     loop.forEach(k => open.delete(k)); if (!ok || loop.length < 3) continue;
-    const c = pos.length / 3, m = [0, 1, 2].map(k => loop.reduce((s, q) => s + pos[q * 3 + k], 0) / loop.length); pos.push(...m);
-    loop.forEach((a, j) => T.push([a, loop[(j + 1) % loop.length], c])); filled++;
+    const c = pos.length / 3; for (let k = 0; k < 3; k++) pos.push(loop.reduce((s, q) => s + pos[q * 3 + k], 0) / loop.length);
+    loop.forEach((a, j) => { T.push(a, loop[(j + 1) % loop.length], c); TC.push(col); }); filled++;
   }
+  nt = T.length / 3;
   // what is still open (or has more than two triangles on one edge) after repair
-  const count = new Map(); for (const t of T) for (let j = 0; j < 3; j++) { const k = ek(t[j], t[(j + 1) % 3]); count.set(k, (count.get(k) || 0) + 1); }
-  let bad = 0; for (const v of count.values()) if (v !== 2) bad++;
-  // centre on the bounding box
+  G = edgesOf(); let bad = 0; for (let h = 0; h < G.E.cap; h++) if (G.ec[h] && G.ec[h] !== 2) bad++;
+  // keep only the corners triangles use, renumbered and centred on their bounding box
+  const used = new Uint8Array(pos.length / 3); for (let k = 0; k < T.length; k++) used[T[k]] = 1;
   mn = [Infinity, Infinity, Infinity]; mx = [-Infinity, -Infinity, -Infinity];
-  const used = new Uint8Array(pos.length / 3); T.forEach(t => t.forEach(k => { used[k] = 1; }));
-  for (let k = 0; k < used.length; k++) if (used[k]) for (let j = 0; j < 3; j++) { mn[j] = Math.min(mn[j], pos[k * 3 + j]); mx[j] = Math.max(mx[j], pos[k * 3 + j]); }
-  // keep only the corners triangles use, renumbered
-  const c = mn.map((v, j) => (v + mx[j]) / 2), re = new Int32Array(used.length).fill(-1); let nv = 0;
-  for (let k = 0; k < used.length; k++) if (used[k]) re[k] = nv++;
-  const v = new Float32Array(nv * 3); for (let k = 0; k < used.length; k++) if (used[k]) for (let j = 0; j < 3; j++) v[re[k] * 3 + j] = pos[k * 3 + j] - c[j];
-  const i = new Uint32Array(T.length * 3); T.forEach((t, ti) => { i[ti * 3] = re[t[0]]; i[ti * 3 + 1] = re[t[1]]; i[ti * 3 + 2] = re[t[2]]; });
-  return { v, i, size: mx.map((x, j) => +(x - mn[j]).toFixed(4)), tris: T.length, open: bad, fixed: { welded, dropped, flipped, filled } };
+  for (let k = 0; k < used.length; k++) if (used[k]) for (let j = 0; j < 3; j++) { const v = pos[k * 3 + j]; if (v < mn[j]) mn[j] = v; if (v > mx[j]) mx[j] = v; }
+  const ctr = mn.map((v, j) => (v + mx[j]) / 2), re = new Int32Array(used.length).fill(-1); let nk = 0;
+  for (let k = 0; k < used.length; k++) if (used[k]) re[k] = nk++;
+  const v = new Float32Array(nk * 3); for (let k = 0; k < used.length; k++) if (used[k]) for (let j = 0; j < 3; j++) v[re[k] * 3 + j] = pos[k * 3 + j] - ctr[j];
+  const i = new Uint32Array(T.length); for (let k = 0; k < T.length; k++) i[k] = re[T[k]];
+  const c = tcIn ? Uint8Array.from(TC) : null;
+  return { v, i, c, cols: c ? r.cols : null, size: mx.map((x, j) => +(x - mn[j]).toFixed(4)), tris: nt, open: bad, fixed: { welded, dropped, flipped, filled } };
 }

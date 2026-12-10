@@ -59,8 +59,9 @@ export function loadSaved() {
 function solidsForExport(ids) {
   const holes = doc.parts.filter(p => p.kind === 'hole'), only = ids ? new Set(ids) : null;
   return doc.parts.filter(p => p.kind === 'solid' && (!only || only.has(p.id))).map(p => {
-    const geo = solidGeo(p, cuttersOf(p, holes)).geo;
-    if (p.paint && p.paint.length) { const r = paintMesh(geo, p); return { slot: p.color, geo: r.geo, slots: r.slots }; }
+    const c = solidGeo(p, cuttersOf(p, holes)), geo = c.geo;
+    if (p.paint && p.paint.length) { const r = paintMesh(geo, p, c.slots); return { slot: p.color, geo: r.geo, slots: r.slots }; }
+    if (c.slots) return { slot: p.color, geo, slots: c.slots }; // an imported mesh's own colours
     return { slot: p.color, geo };
   });
 }

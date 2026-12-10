@@ -103,7 +103,8 @@ const axisOf = n => { const a = n.map(Math.abs); return a[0] >= a[1] && a[0] >= 
 /* the surface: corners (W world, Q part frame), triangles T (corner ids), the original triangle each came from (base),
    its slot (col). Original triangles keep their corners (baseV), source corner normals (baseN), part-frame normal (baseQ)
    and source triangle index (srcOf, for picking colours under the aim). */
-function buildSurface(srcGeo, p) {
+// baseSlots: a slot per source triangle to start from (an imported mesh's colours), else the part's own slot
+function buildSurface(srcGeo, p, baseSlots) {
   const pos = srcGeo.attributes.position, nrm = srcGeo.attributes.normal, W = [], Q = [], keyOf = new Map(), ids = [];
   const R = p.rot ? rotMat(p.rot) : null;
   const local = w => { const d = [w[0] - p.p[0], w[1] - p.p[1], w[2] - p.p[2]]; return R ? [R[0] * d[0] + R[3] * d[1] + R[6] * d[2], R[1] * d[0] + R[4] * d[1] + R[7] * d[2], R[2] * d[0] + R[5] * d[1] + R[8] * d[2]] : d; };
@@ -119,6 +120,7 @@ function buildSurface(srcGeo, p) {
     S.baseQ.push(triNormal(Q, t));
   }
   S.col = new Array(S.T.length).fill(p.color || 0); // slot per triangle
+  if (baseSlots) { S.bs = S.srcOf.map(i => baseSlots[i] ?? (p.color || 0)); S.T.forEach((_, i) => { S.col[i] = S.bs[S.base[i]]; }); } // an imported mesh's own colours
   return S;
 }
 function triNormal(P, t) { const [a, b, c] = t.map(i => P[i]), n = cross(b.map((v, i) => v - a[i]), c.map((v, i) => v - a[i])), L = Math.hypot(...n) || 1; return n.map(v => v / L); }
@@ -190,7 +192,7 @@ function slicePatterns(S, pats) {
   }
   S.T = []; S.base = [];
   for (const pg of polys) for (let i = 1; i + 1 < pg.v.length; i++) { S.T.push([pg.v[0], pg.v[i], pg.v[i + 1]]); S.base.push(pg.b); }
-  S.col = new Array(S.T.length).fill(S.p.color || 0); delete S.adj;
+  S.col = S.T.map((_, i) => startSlot(S, i)); delete S.adj;
 }
 
 /* split triangles near brush and spray strokes down to their finest size: each pass splits the longest edge of every
@@ -238,9 +240,11 @@ function refine(S, layers, cand) {
   }
 }
 
-/* colour every triangle: the part's own slot, then each layer in order */
+// the slot a triangle has before any paint: its imported colour, or the part's own slot
+const startSlot = (S, i) => S.bs ? S.bs[S.base[i]] : S.p.color || 0;
+/* colour every triangle: the part's own slot (or imported colours), then each layer in order */
 function colourAll(S, layers) {
-  const { T, col } = S; col.fill(S.p.color || 0); if (!layers.length) return;
+  const { T, col } = S; T.forEach((_, i) => { col[i] = startSlot(S, i); }); if (!layers.length) return;
   const regions = layers.some(L => L.t !== 'stroke' && L.t !== 'spray'), nb = regions ? adjacency(S) : null, cr = creased(S), cen = T.map(t => centroid(S, t));
   for (const L of layers) {
     if (L.t === 'stroke' || L.t === 'spray') { cen.forEach((c, i) => { const v = pointValue(L, c); if (v >= 0) col[i] = v; }); continue; }
@@ -272,9 +276,9 @@ export function surfaceGeo(S) {
   g.computeBoundingBox(); g.computeBoundingSphere(); return g;
 }
 
-// the whole painted surface of a part from its cut surface: { geo, slots, surface }
-export function paintMesh(srcGeo, p) {
-  const S = buildSurface(srcGeo, p), layers = (p.paint || []).map(L => prepare(S, L));
+// the whole painted surface of a part from its cut surface: { geo, slots, surface }; baseSlots as buildSurface
+export function paintMesh(srcGeo, p, baseSlots = null) {
+  const S = buildSurface(srcGeo, p, baseSlots), layers = (p.paint || []).map(L => prepare(S, L));
   if (layers.some(L => L.t === 'pattern')) slicePatterns(S, layers.filter(L => L.t === 'pattern'));
   const strokes = layers.filter(L => L.minEdge < Infinity); if (strokes.length) refine(S, strokes);
   colourAll(S, layers);
