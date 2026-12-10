@@ -5,7 +5,7 @@ import { axisIdx, placeCenter } from '../grid.js';
 import { fmtLen, unitLabel, sizePrinter, axisName } from '../units.js';
 import { geoOf } from '../geom.js';
 import { setGhost, ghostSolid } from '../view.js';
-import { addPart, delPart } from '../ops.js';
+import { addPart, delPart, mirroredSpecs } from '../ops.js';
 import { cast } from '../aim.js';
 import { HOLE_RED } from './shared.js';
 
@@ -21,7 +21,8 @@ export function makePlaceTool({ id, name, hint, icon, spec: makeSpec }) {
       const sink = st.hole && !hit.floor;
       spec.p = placeCenter(hit, ext(spec), sink); spec.kind = st.hole ? 'hole' : 'solid'; spec.color = st.active; spec.parent = st.hole && target && target.kind === 'solid' ? target.id : null;
       st.aim = spec;
-      setGhost(JSON.stringify(spec), g => ghostSolid(g, geoOf(spec), st.hole ? HOLE_RED : doc.palette[st.active]));
+      const all = [spec, ...mirroredSpecs(spec)]; // the shape and, with symmetry on, its twins
+      setGhost(JSON.stringify(all), g => all.forEach(s => ghostSolid(g, geoOf(s), st.hole ? HOLE_RED : doc.palette[st.active])));
       const sz = sizePrinter(ext(spec));
       return [spec.type === 'box' ? `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${unitLabel()}` : `${spec.type === 'prism' ? spec.sides + ' sides, ' : ''}Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${unitLabel()}, axis ${axisName(spec.axis)}`, st.hole ? 'hole' : ''];
     },

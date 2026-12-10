@@ -26,6 +26,8 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | Arrows on the selection | Drag to move along X, Y or Z |
 | Delete / J / Shift+J / L | Delete, hide, show all, lock the selection |
 | X | Delete what you aim at |
+| M / Shift + M | Mirror X / Y on or off (placed parts get linked mirrored twins) |
+| Rotate plates on the selection | Click for a 90° turn about X, Y or Z |
 | R | Rotate 90° |
 | G, [ ] | Snap on/off, grid size |
 | H | Hole mode |

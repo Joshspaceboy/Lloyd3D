@@ -186,6 +186,22 @@ export const gizmoPickables = () => gizmo.visible ? gizmoPick : [];
 export function placeGizmo(center, size) { if (!center) { gizmo.visible = false; return; } gizmo.visible = true; gizmo.position.set(...center); gizmo.scale.setScalar(size); gizmo.updateMatrixWorld(true); }
 export function highlightGizmo(key) { gizmo.children.forEach(h => h.userData.mat.color.set(h.userData.key === key ? 0xffffff : h.userData.color)); }
 
+/* symmetry lines: a line across the bed and a faint wall for each active mirror plane */
+const symGroup = new THREE.Group(); scene.add(symGroup);
+let symKey = '';
+export function showSymmetry() {
+  const s = st.sym, [w, d, h] = doc.bed, key = JSON.stringify([s, w, d, h]); if (key === symKey) return; symKey = key;
+  for (const o of [...symGroup.children]) { symGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  const add = (x0, z0, x1, z1) => {
+    const pts = [new V3(x0, 0.08, z0), new V3(x1, 0.08, z1)];
+    symGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xd46cff, depthTest: false, transparent: true })));
+    const len = Math.hypot(x1 - x0, z1 - z0), wall = new THREE.Mesh(new THREE.PlaneGeometry(len, h), new THREE.MeshBasicMaterial({ color: 0xd46cff, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }));
+    wall.position.set((x0 + x1) / 2, h / 2, (z0 + z1) / 2); if (x0 === x1) wall.rotation.y = Math.PI / 2; wall.raycast = () => {}; symGroup.add(wall);
+  };
+  if (s.x) add(s.c[0], -d / 2, s.c[0], d / 2);
+  if (s.y) add(-w / 2, s.c[1], w / 2, s.c[1]);
+}
+
 /* measure line */
 export const measLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fe3ff, depthTest: false }));
 measLine.renderOrder = 11; scene.add(measLine);

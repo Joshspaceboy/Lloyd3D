@@ -40,6 +40,7 @@ export function syncHud() {
   $('hGrid').textContent = fmtLenU(curGrid()) + (st.autoGrid ? ' auto' : '');
   $('hSnap').classList.toggle('on', st.snap); $('hSnap').textContent = st.snap ? 'Snap on' : 'Snap off';
   $('hHole').hidden = !(st.hole && st.tool === 'shape'); $('hHole').classList.add('hole');
+  const sy = [st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean); $('hSym').hidden = !sy.length; $('hSym').textContent = 'Mirror ' + sy.join(' + ');
 }
 export function syncView() { VIEWS.forEach(k => $('v' + k).classList.toggle('on', k === st.view)); }
 
@@ -122,13 +123,15 @@ export function syncPanel() {
   $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
+  $('symX').checked = st.sym.x; $('symY').checked = st.sym.y; $('symAt').textContent = `through X ${fmtLen(st.sym.c[0])}, Y ${fmtLen(-st.sym.c[1])} ${unitLabel()}`;
   setVal('units', prefs.units); setVal('bgCol', prefs.bg || '#15171b'); setVal('plateCol', prefs.plateColor); $('showPlate').checked = prefs.showPlate;
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
     const ids = selIds(), multi = ids.length > 1, allLocked = ids.every(id => (partById(id) || {}).locked);
-    $('partTitle').textContent = multi ? `${ids.length} parts selected` : (p.kind === 'hole' ? 'Hole' : typeName(p)) + ' ' + p.id + (p.locked ? ' (locked)' : '');
+    $('partTitle').textContent = multi ? `${ids.length} parts selected` : (p.kind === 'hole' ? 'Hole' : typeName(p)) + ' ' + p.id + (p.locked ? ' (locked)' : '') + (p.sym ? ' (mirrored)' : '');
+    $('pUnlink').hidden = !ids.some(id => (partById(id) || {}).sym);
     $('pkRow').hidden = multi; $('pDup').hidden = multi; $('pRot').hidden = multi;
     $('pLock').textContent = allLocked ? 'Unlock' : 'Lock';
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
@@ -172,12 +175,16 @@ export function showCoordBox(bb, scr) {
 function num(id) { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }
 // a typed length, converted to mm
 function numLen(id) { const v = num(id); return v === null ? null : fromUnit(v); }
+// a length field that may not have been edited: if it still shows cur (rounded for display), keep cur exactly,
+// so typing one field in inches doesn't round the others
+function lenField(id, cur) { return $(id).value === fmtLen(cur) ? cur : numLen(id); }
+const selMin = () => { const ids = selIds(); if (!ids.length) return [0, 0, 0]; const bb = ids.length > 1 ? groupBox(ids) : bbox(partById(ids[0])); return [bb.min[0], -bb.max[2], bb.min[1]]; };
 export function bindPanel() {
-  const boxIn = () => { const w = numLen('bw'), d = numLen('bd'), h = numLen('bh'); if (w > 0 && d > 0 && h > 0) st.box = [w, h, d]; syncPanel(); };
+  const boxIn = () => { const bs = sizePrinter(st.box), w = lenField('bw', bs[0]), d = lenField('bd', bs[1]), h = lenField('bh', bs[2]); if (w > 0 && d > 0 && h > 0) st.box = [w, h, d]; syncPanel(); };
   ['bw', 'bd', 'bh'].forEach(id => $(id).onchange = boxIn);
-  const cylIn = () => { const d = numLen('cd'), h = numLen('ch'); if (d > 0 && h > 0) st.cyl = { d, h, axis: $('cax').value }; syncPanel(); };
+  const cylIn = () => { const d = lenField('cd', st.cyl.d), h = lenField('ch', st.cyl.h); if (d > 0 && h > 0) st.cyl = { d, h, axis: $('cax').value }; syncPanel(); };
   ['cd', 'ch', 'cax'].forEach(id => $(id).onchange = cylIn);
-  const prismIn = () => { const d = numLen('xd'), h = numLen('xh'), s = Math.round(num('xs')); if (d > 0 && h > 0 && s >= 3 && s <= 64) st.prism = { d, h, sides: s, axis: $('xax').value }; syncPanel(); };
+  const prismIn = () => { const d = lenField('xd', st.prism.d), h = lenField('xh', st.prism.h), s = Math.round(num('xs')); if (d > 0 && h > 0 && s >= 3 && s <= 64) st.prism = { d, h, sides: s, axis: $('xax').value }; syncPanel(); };
   ['xd', 'xh', 'xs', 'xax'].forEach(id => $(id).onchange = prismIn);
   $('holeMode').onchange = e => { st.hole = e.target.checked; syncPanel(); };
   $('snapCk').onchange = e => { st.snap = e.target.checked; invalidateGrid(); syncPanel(); };
@@ -185,8 +192,8 @@ export function bindPanel() {
   $('gridSel').onchange = e => { if (e.target.value === 'auto') st.autoGrid = true; else { st.autoGrid = false; st.grid = +e.target.value; } invalidateGrid(); syncPanel(); };
   $('dp').innerHTML = DRILLS.map((d, i) => `<option value="${i}">${d.n}${d.d ? ' · Ø' + d.d : ''}</option>`).join('');
   $('dp').onchange = e => { const i = +e.target.value, D = DRILLS[i]; st.drill.i = i; if (D.d) { st.drill.d = D.d; st.drill.depth = D.depth || 0; } syncPanel(); };
-  $('dd').onchange = () => { const v = numLen('dd'); if (v > 0) { st.drill.d = v; st.drill.i = DRILLS.length - 1; } syncPanel(); };
-  $('ddep').onchange = () => { const v = numLen('ddep'); if (v >= 0) st.drill.depth = v; syncPanel(); };
+  $('dd').onchange = () => { const v = lenField('dd', st.drill.d); if (v > 0) { st.drill.d = v; st.drill.i = DRILLS.length - 1; } syncPanel(); };
+  $('ddep').onchange = () => { const v = lenField('ddep', st.drill.depth); if (v >= 0) st.drill.depth = v; syncPanel(); };
   $('pkSolid').onclick = () => { if (st.sel) ops.setKind(st.sel, 'solid'); };
   $('pkHole').onclick = () => { if (st.sel) ops.setKind(st.sel, 'hole'); };
   // move the selection so its minimum corner (printer coordinates) lands on x, y, z
@@ -195,12 +202,12 @@ export function bindPanel() {
     if (ids.length === 1) return ops.movePartMin(ids[0], x, y, z);
     const bb = groupBox(ids); ops.moveParts(ids, [x - bb.min[0], z - bb.min[1], -(y + bb.max[2])]);
   };
-  ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => moveSelTo(numLen('px'), numLen('py'), numLen('pz')));
-  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => moveSelTo(numLen('cx'), numLen('cy'), numLen('cz')));
+  ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => { const m = selMin(); moveSelTo(lenField('px', m[0]), lenField('py', m[1]), lenField('pz', m[2])); });
+  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => { const m = selMin(); moveSelTo(lenField('cx', m[0]), lenField('cy', m[1]), lenField('cz', m[2])); });
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
-    if (p.type === 'box') { const w = numLen('pw'), d = numLen('pd'), h = numLen('ph'); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
-    else { const dia = numLen('pdia'), h = numLen('phh'), sides = p.type === 'prism' ? Math.round(num('psides')) : 0; if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64))) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides }); }
+    if (p.type === 'box') { const s = sizePrinter(p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
+    else { const dia = lenField('pdia', p.d), h = lenField('phh', p.h), sides = p.type === 'prism' ? Math.round(num('psides')) : 0; if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64))) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides }); }
   };
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides'].forEach(id => $(id).onchange = sizeIn);
   $('pDup').onclick = () => { if (st.sel) ops.duplicatePart(st.sel); };
@@ -210,8 +217,14 @@ export function bindPanel() {
   $('pHide').onclick = () => { const ids = selIds(); selectOnly(null); ops.setHidden(ids, true); };
   $('pLock').onclick = () => { const ids = selIds(); ops.setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); };
   $('showHidden').onclick = () => ops.showAll();
+  $('pUnlink').onclick = () => ops.unlinkSym(selIds());
+  // symmetry planes (editor setting); parts placed while on are mirrored and stay linked
+  $('symX').onchange = e => { st.sym.x = e.target.checked; syncPanel(); };
+  $('symY').onchange = e => { st.sym.y = e.target.checked; syncPanel(); };
+  $('symBed').onclick = () => { st.sym.c = [0, 0]; syncPanel(); };
+  $('symSel').onclick = () => { const ids = selIds(); if (!ids.length) return toast('Select a part to centre the mirror on'); const bb = groupBox(ids); st.sym.c = [(bb.min[0] + bb.max[0]) / 2, (bb.min[2] + bb.max[2]) / 2]; syncPanel(); };
   // bed size (stored with the model) and view settings (stored per browser)
-  ['bedW', 'bedD', 'bedH'].forEach(id => $(id).onchange = () => { const w = numLen('bedW'), d = numLen('bedD'), h = numLen('bedH'); if (w > 0 && d > 0 && h > 0) ops.setBed(w, d, h); else syncPanel(); });
+  ['bedW', 'bedD', 'bedH'].forEach(id => $(id).onchange = () => { const w = lenField('bedW', doc.bed[0]), d = lenField('bedD', doc.bed[1]), h = lenField('bedH', doc.bed[2]); if (w > 0 && d > 0 && h > 0) ops.setBed(w, d, h); else syncPanel(); });
   const viewChanged = () => { emit('prefs'); emit('redraw'); };
   $('units').onchange = e => { prefs.units = e.target.value === 'in' ? 'in' : 'mm'; viewChanged(); };
   $('bgCol').oninput = e => { prefs.bg = e.target.value; viewChanged(); };

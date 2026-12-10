@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { st, oc, fly } from './state.js';
 import { r3 } from './units.js';
-import { doc, bbox, kids, bedWorld } from './model.js';
+import { doc, bbox, kids, bedWorld, twinIds } from './model.js';
 
 export function curGrid() {
   if (!st.autoGrid) return st.grid;
@@ -29,7 +29,7 @@ function featureNear(p, k) {
     const d = Math.hypot(...pt.map((v, i) => i === k ? 0 : v - pa[i])); if (d < bestD) { bestD = d; best = { pt, label }; }
   };
   const skip = new Set();
-  if (st.held) { skip.add(st.held.id); kids(st.held.id).forEach(c => skip.add(c.id)); }
+  if (st.held) [st.held.id, ...twinIds(st.held.id)].forEach(id => { skip.add(id); kids(id).forEach(c => skip.add(c.id)); });
   if (st.drag) st.drag.ids.forEach(id => skip.add(id));
   for (const part of doc.parts) {
     if (part.hidden || skip.has(part.id)) continue;

@@ -10,18 +10,71 @@ const undoS = [], redoS = [];
 const changed = () => emit('changed');
 
 let mergeKey = null, mergeAt = 0;
-export function commit(fn) { mergeKey = null; undoS.push(snapshot()); if (undoS.length > 200) undoS.shift(); redoS.length = 0; fn(); changed(); }
+export function commit(fn) { mergeKey = null; const before = snapshot(); undoS.push(before); if (undoS.length > 200) undoS.shift(); redoS.length = 0; fn(); syncAfter(before); changed(); }
 // like commit, but repeated calls with the same key within 800 ms join one undo step (scroll-resizing)
 export function commitMerged(key, fn) {
   const now = performance.now();
-  if (key === mergeKey && now - mergeAt < 800) { mergeAt = now; fn(); changed(); return; }
+  if (key === mergeKey && now - mergeAt < 800) { mergeAt = now; const before = snapshot(); fn(); syncAfter(before); changed(); return; }
   commit(fn); mergeKey = key; mergeAt = now;
 }
 export function loadDoc(json) { mergeKey = null; const d = typeof json === 'string' ? JSON.parse(json) : json; replaceDoc(d); emit('loaded'); changed(); }
 export function undo() { if (st.held) return; if (!undoS.length) return emit('toast', 'Nothing to undo'); redoS.push(snapshot()); loadDoc(undoS.pop()); }
 export function redo() { if (st.held) return; if (!redoS.length) return emit('toast', 'Nothing to redo'); undoS.push(snapshot()); loadDoc(redoS.pop()); }
 
-export function addPart(spec) { commit(() => { const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; doc.parts.push(p); selectOnly(p.id); }); }
+/* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
+   p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
+const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'kind', 'color', 'hidden', 'locked'];
+const mirrorP = (p, f, c) => [f[0] < 0 ? r3(2 * c[0] - p[0]) : p[0], p[1], f[1] < 0 ? r3(2 * c[1] - p[2]) : p[2]];
+function copyShape(t, s, f, c) {
+  for (const k of SHAPE_FIELDS) { if (s[k] === undefined) delete t[k]; else t[k] = JSON.parse(JSON.stringify(s[k])); }
+  t.p = mirrorP(s.p, f, c);
+}
+// the active mirror flips other than [1, 1]: one for each plane, plus both together
+function activeFlips() { const f = []; if (st.sym.x) f.push([-1, 1]); if (st.sym.y) f.push([1, -1]); if (st.sym.x && st.sym.y) f.push([-1, -1]); return f; }
+// the twin of part id under flip f (a part sitting on the plane is its own twin)
+function twinOf(id, f, c) {
+  const P = partById(id); if (!P) return null;
+  if (P.sym) { const m = [P.mir[0] * f[0], P.mir[1] * f[1]], q = doc.parts.find(x => x.sym === P.sym && x.mir[0] === m[0] && x.mir[1] === m[1]); return q ? q.id : null; }
+  return mirrorP(P.p, f, c).every((v, i) => v === P.p[i]) ? P.id : null;
+}
+// rewrite the twins of each source part as its mirror; earlier ids win (put the edited part first)
+function syncFrom(ids) {
+  const done = new Set();
+  for (const id of ids) {
+    const s = partById(id); if (!s || !s.sym || done.has(id)) continue; done.add(id);
+    for (const t of doc.parts) if (t.sym === s.sym && t.id !== s.id && !done.has(t.id)) { copyShape(t, s, [t.mir[0] * s.mir[0], t.mir[1] * s.mir[1]], s.symc); done.add(t.id); }
+  }
+}
+// after a commit: deleting a twin deletes its whole group; any changed twin updates the others
+function syncAfter(beforeJson) {
+  if (!doc.parts.some(p => p.sym)) return;
+  const prev = new Map(JSON.parse(beforeJson).parts.map(p => [p.id, p])), now = new Set(doc.parts.map(p => p.id));
+  const goneGroups = new Set([...prev.values()].filter(p => p.sym && !now.has(p.id)).map(p => p.sym));
+  if (goneGroups.size) { const gone = new Set(doc.parts.filter(p => goneGroups.has(p.sym)).map(p => p.id)); doc.parts = doc.parts.filter(p => !gone.has(p.id) && !gone.has(p.parent)); }
+  const changedIds = doc.parts.filter(p => p.sym && prev.has(p.id) && JSON.stringify(prev.get(p.id)) !== JSON.stringify(p)).map(p => p.id);
+  syncFrom(changedIds.sort((a, b) => (b === st.sel) - (a === st.sel)));
+}
+export function addPart(spec) {
+  commit(() => {
+    const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; doc.parts.push(p); selectOnly(p.id);
+    const c = st.sym.c.slice(), copies = activeFlips().map(f => ({ f, q: mirrorP(p.p, f, c) })).filter(({ q }) => q.some((v, i) => v !== p.p[i]));
+    if (!copies.length) return;
+    p.sym = p.id; p.mir = [1, 1]; p.symc = c;
+    copies.forEach(({ f }) => {
+      const q = { id: doc.nextId++, parent: p.parent != null ? twinOf(p.parent, f, c) : null, sym: p.id, mir: f, symc: c };
+      copyShape(q, p, f, c); doc.parts.push(q);
+    });
+  });
+}
+// where the twins of a part about to be placed would go (for the ghost preview); excludes copies on the plane
+export function mirroredSpecs(spec) {
+  const c = st.sym.c; return activeFlips().map(f => mirrorP(spec.p, f, c)).filter(q => q.some((v, i) => v !== spec.p[i])).map(q => ({ ...spec, p: q }));
+}
+// remove the mirror link from the groups of these parts (they stay where they are)
+export function unlinkSym(ids) {
+  const groups = new Set(ids.map(partById).filter(p => p && p.sym).map(p => p.sym)); if (!groups.size) return;
+  commit(() => doc.parts.forEach(p => { if (groups.has(p.sym)) { delete p.sym; delete p.mir; delete p.symc; } }));
+}
 export function delPart(id) { deleteParts([id]); }
 // deletes parts and the holes attached to them; locked parts are skipped
 export function deleteParts(ids) {
@@ -49,7 +102,7 @@ export function rotateParts(ids, a) {
   const bb = groupBox(m), c = bb.min.map((v, i) => (v + bb.max[i]) / 2);
   commit(() => m.forEach(id => rotate90(partById(id), a, c, 1)));
 }
-export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p); changed(); }
+export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p); syncFrom([p.id, ...kids(p.id).map(k => k.id)]); changed(); }
 
 export function pushPull(aim, dir) {
   const p = partById(aim.pid); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
@@ -66,7 +119,7 @@ export function pushPull(aim, dir) {
 export function pickUp(id) { st.held = { id, before: snapshot() }; selectOnly(id); }
 export function moveHeld(c, over) {
   const hp = partById(st.held.id); st.held.over = over;
-  if (c.some((v, i) => v !== hp.p[i])) { const d = c.map((v, i) => v - hp.p[i]); hp.p = c; kids(hp.id).forEach(ch => { ch.p = ch.p.map((v, i) => r3(v + d[i])); }); changed(); }
+  if (c.some((v, i) => v !== hp.p[i])) { const d = c.map((v, i) => v - hp.p[i]); hp.p = c; kids(hp.id).forEach(ch => { ch.p = ch.p.map((v, i) => r3(v + d[i])); }); syncFrom([hp.id, ...kids(hp.id).map(k => k.id)]); changed(); }
 }
 export function drop() {
   const hp = partById(st.held.id);
@@ -134,7 +187,8 @@ export function beginDrag(ids) {
 }
 export function dragTo(delta) {
   if (!st.drag || delta.every((v, i) => v === st.drag.delta[i])) return;
-  st.drag.delta = delta; st.drag.ids.forEach(id => { const p = partById(id); if (p) p.p = st.drag.orig[id].map((v, i) => r3(v + delta[i])); }); changed();
+  st.drag.delta = delta; st.drag.ids.forEach(id => { const p = partById(id); if (p) p.p = st.drag.orig[id].map((v, i) => r3(v + delta[i])); });
+  syncFrom(st.drag.ids.slice().sort((a, b) => (b === st.sel) - (a === st.sel))); changed();
 }
 export function endDrag() { const d = st.drag; st.drag = null; if (d && d.delta.some(v => v)) { undoS.push(d.before); redoS.length = 0; } changed(); }
 export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc(d.before); }
@@ -155,5 +209,5 @@ export function scaleParts(ids, f) {
 // scale the part being carried (recorded with the move when it is dropped)
 export function scaleHeld(f) {
   const hp = partById(st.held.id); if (!hp) return; const pivot = bottomCentre(bbox(hp));
-  [hp, ...kids(hp.id)].forEach(p => scalePart(p, f, pivot)); changed();
+  [hp, ...kids(hp.id)].forEach(p => scalePart(p, f, pivot)); syncFrom([hp.id, ...kids(hp.id).map(k => k.id)]); changed();
 }

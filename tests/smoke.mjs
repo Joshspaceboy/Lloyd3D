@@ -182,10 +182,31 @@ check('inch option changes displayed units', /in/.test(await L("document.getElem
 await L("__lloyd.st.shape = 'box'; __lloyd.setTool('shape')"); await wait(100);
 await page.fill('#bw', '1'); await page.press('#bw', 'Enter'); await wait(150);
 check('typed inches are stored as mm', Math.abs((await L('__lloyd.st.box[0]')) - 25.4) < 1e-9);
+check('fields you did not touch keep their exact mm value', (await L('__lloyd.st.box[1]')) === 10 && (await L('__lloyd.st.box[2]')) === 20, JSON.stringify(await L('__lloyd.st.box')));
 await page.selectOption('#units', 'mm'); await wait(150);
 await page.click('#showPlate'); await wait(150);
 check('plate can be hidden', (await L('__lloyd.prefs.showPlate')) === false);
 await page.click('#showPlate'); await wait(150);
+
+await page.click('#symX'); await wait(100);
+check('mirror X turns on', await L('__lloyd.st.sym.x'));
+await L("__lloyd.st.shape = 'box'; __lloyd.setTool('shape')"); await wait(100);
+const ns = await parts();
+await click([-70, 0, -30]);
+const [ma, mb] = await L('JSON.stringify(__lloyd.doc().parts.slice(-2))').then(JSON.parse);
+check('placing with symmetry adds a mirrored twin', (await parts()) === ns + 2 && ma.p[0] === -70 && mb.p[0] === 70 && mb.sym === ma.id, JSON.stringify([ma, mb]));
+await L("__lloyd.setTool('select')"); await click([-70, 10, -30], 'right');
+await page.fill('#pz', '5'); await page.press('#pz', 'Enter'); await wait(150);
+await page.fill('#px', '-90'); await page.press('#px', 'Enter'); await wait(150);
+const ma2 = await part(ma.id), mb2 = await part(mb.id);
+check('editing one twin mirrors the other', Math.abs(ma2.p[0] - ma2.s[0] / 2 + 90) < 1e-9 && mb2.p[0] === -ma2.p[0] && Math.abs(ma2.p[1] - ma2.s[1] / 2 - 5) < 1e-9 && mb2.p[1] === ma2.p[1], JSON.stringify([ma2, mb2]));
+await page.keyboard.press('Delete'); await wait(150);
+check('deleting one twin deletes both', !(await part(ma.id)) && !(await part(mb.id)));
+await L("__lloyd.setTool('drill')"); const nh = await parts();
+await click([-15, 5, -5]);
+const [ha, hb] = await L('JSON.stringify(__lloyd.doc().parts.slice(-2))').then(JSON.parse);
+check('a hole drilled with symmetry is mirrored into the same part', (await parts()) === nh + 2 && ha.p[0] === -15 && hb.p[0] === 15 && ha.parent === 1 && hb.parent === 1, JSON.stringify([ha, hb]));
+await page.click('#symX'); await wait(100);
 
 const zipOk = await L(`(() => { const b = __lloyd.makeBundle(); const s = new TextDecoder().decode(b); return b[0] === 0x50 && b[1] === 0x4b && s.includes('part.3mf') && s.includes('part.stl'); })()`);
 check('export builds a zip with 3MF and STL', zipOk);

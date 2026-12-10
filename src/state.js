@@ -9,7 +9,8 @@ export const st = {
   held: null, measure: [], cursorMode: false, aim: null,
   shape: 'box', // active shape inside the Shape tool
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
-  drag: null         // gizmo drag in progress: { ids, before, orig, axis }
+  drag: null,        // gizmo drag in progress: { ids, before, orig, axis }
+  sym: { x: false, y: false, c: [0, 0] } // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c
 };
 
 /* selection */

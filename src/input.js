@@ -1,7 +1,7 @@
 // input: keyboard, mouse and pointer lock. Routes clicks to the active tool; holds no tool logic.
 import * as THREE from 'three';
 import { st, prefs, selIds, selectOnly } from './state.js';
-import { kids, groupBox } from './model.js';
+import { kids, groupBox, twinIds } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
@@ -67,7 +67,8 @@ function hotbarUp(e) {
 // options for the aim ray this frame: the tool's own, minus the held part and its holes
 export function castOptsNow() {
   const o = toolById(st.tool).castOpts();
-  if (st.held) o.exclude = new Set([st.held.id, ...kids(st.held.id).map(k => k.id)]);
+  // a carried part, its holes, and its mirror twins (with their holes) are not aim targets
+  if (st.held) { const ids = [st.held.id, ...twinIds(st.held.id)]; o.exclude = new Set(ids.flatMap(id => [id, ...kids(id).map(k => k.id)])); }
   return o;
 }
 
@@ -151,6 +152,7 @@ export function bindInput() {
     else if (k === 'z') undo();
     else if (k === 'y') redo();
     else if (k === 'f') frame();
+    else if (k === 'm') { if (e.shiftKey) st.sym.y = !st.sym.y; else st.sym.x = !st.sym.x; emit('ui'); emit('toast', `Symmetry ${[st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean).join(' + ') || 'off'}`); }
     else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); }
     else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
     else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }

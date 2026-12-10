@@ -33,7 +33,7 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 
 ## Terms
 
-Part, type (`box`, `cyl`, …), kind (`solid` or `hole`), hidden and locked (optional part flags), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
+Part, type (`box`, `cyl`, …), kind (`solid` or `hole`), hidden and locked (optional part flags), sym / mir / symc (mirror-twin link: group id, [sx, sz] flips, plane centre; twins are rewritten as mirrors of the edited part after every commit), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
 
 ## Units and coordinates
 

@@ -21,6 +21,8 @@ export function validDoc(d) {
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
 export const bedWorld = () => ({ w: doc.bed[0], d: doc.bed[1], h: doc.bed[2] });
 export const partById = id => doc.parts.find(p => p.id === id);
+// mirror twins: parts linked by symmetry share p.sym; p.mir = [sx, sz] (1 or -1) says how each is mirrored
+export const twinIds = id => { const p = partById(id); return p && p.sym ? doc.parts.filter(q => q.sym === p.sym && q.id !== id).map(q => q.id) : []; };
 export const kids = id => doc.parts.filter(p => p.parent === id);
 
 // extent of a part along x, y, z (world), in mm

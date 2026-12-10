@@ -36,6 +36,7 @@ button,input,select{font:inherit;color:inherit}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;background:#242830;font-size:13px}
 .chip.on{background:var(--acc);color:#1a0d02}
 .chip.hole{background:var(--hole);color:#1d0503}
+.chip.sym{background:#d46cff;color:#1b0622}
 .mini{width:28px;height:28px;border-radius:8px;border:1px solid var(--edge);background:#22262d;cursor:pointer;font-weight:700;line-height:1}
 .mini:hover{border-color:var(--acc)}
 #top{position:absolute;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
@@ -50,7 +51,7 @@ button,input,select{font:inherit;color:inherit}
 
 <div id="hud" class="glass" aria-live="polite">
   <div class="row"><b id="hMode">Fly</b><span class="m" id="hLock">Click the view for mouse-look</span></div>
-  <div class="row"><span><span id="hYou">You</span> <b id="hScale">1.00×</b></span><span class="grp"><button class="mini" id="sDown" title="Shrink (scroll down)">−</button><button class="mini" id="sUp" title="Grow (scroll up)">+</button></span><span>Grid <b id="hGrid">1 mm</b></span><span class="chip" id="hSnap">Snap</span><span class="chip" id="hHole" hidden>Hole mode</span></div>
+  <div class="row"><span><span id="hYou">You</span> <b id="hScale">1.00×</b></span><span class="grp"><button class="mini" id="sDown" title="Shrink (scroll down)">−</button><button class="mini" id="sUp" title="Grow (scroll up)">+</button></span><span>Grid <b id="hGrid">1 mm</b></span><span class="chip" id="hSnap">Snap</span><span class="chip" id="hHole" hidden>Hole mode</span><span class="chip sym" id="hSym" hidden>Mirror</span></div>
   <div class="row m" id="hPos">X 0 · Y 0 · Z 0</div>
   <div class="row" id="hWarn" hidden></div>
 </div>
@@ -164,8 +165,15 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
-    <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button></div>
+    <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button><button class="btn" id="pUnlink" hidden>Unlink mirror</button></div>
     <p class="hint">Shift+click adds parts to the selection. Drag the coloured arrows to move along one axis. Delete removes, J hides, L locks.</p>
+  </section>
+
+  <section>
+    <h2>Symmetry <small>M, Shift+M</small></h2>
+    <div class="f2"><label class="ck"><input type="checkbox" id="symX"> Mirror X (left/right)</label><label class="ck"><input type="checkbox" id="symY"> Mirror Y (front/back)</label></div>
+    <p class="hint">Mirror <span id="symAt"></span>. Parts you place get mirrored twins that follow every edit; Unlink mirror in the part panel breaks the link.</p>
+    <div class="btns"><button class="btn" id="symBed">Centre on bed</button><button class="btn" id="symSel">Centre on selection</button></div>
   </section>
 
   <section>
@@ -246,6 +254,7 @@ kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;b
       <div><kbd>G</kbd> snap · <kbd>[</kbd> <kbd>]</kbd> grid</div><div><kbd>H</kbd> hole mode · <kbd>C</kbd> next colour</div>
       <div><kbd>Tab</kbd> fly / top / front / right</div><div><kbd>Z</kbd> undo · <kbd>Y</kbd> redo</div>
       <div><kbd>F</kbd> frame the model</div><div><kbd>X</kbd> delete what you aim at</div>
+      <div><kbd>M</kbd> / <kbd>Shift</kbd>+<kbd>M</kbd> mirror X / Y</div><div><kbd>Delete</kbd> <kbd>J</kbd> <kbd>L</kbd> delete, hide, lock</div>
     </div>
     <div class="btns" style="margin:0"><button class="btn pri" id="go">Start building</button></div>
   </div>
