@@ -7,6 +7,10 @@ import shape, { setShape } from './shape.js';
 import drill from './drill.js';
 import push from './push.js';
 import paint from './paint.js';
+import face from './face.js';
+import brush from './brush.js';
+import spray from './spray.js';
+import pattern from './pattern.js';
 import measure from './measure.js';
 import erase from './erase.js';
 import { partById, typeName } from '../model.js';
@@ -16,11 +20,11 @@ import { invalidateGhost } from '../view.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
 
-export const TOOLS = [select, move, shape, drill, push, paint, measure, erase];
+export const TOOLS = [select, move, shape, drill, push, paint, face, brush, spray, pattern, measure, erase];
 export const toolById = id => TOOLS.find(t => t.id === id);
 // tools that share one hotbar slot (named by the first): press the slot key again for the next, hold it for a wheel.
 // The Shape tool works the same way with its shapes (shape.js).
-export const GROUPS = { select: ['select', 'move'] };
+export const GROUPS = { select: ['select', 'move'], paint: ['paint', 'face', 'brush', 'spray', 'pattern'] };
 export const groupHead = id => Object.keys(GROUPS).find(h => GROUPS[h].includes(id)) || id;
 // hotbar slot (0-8) holding a tool, its own or its group's, or -1
 export const slotOf = id => { const i = prefs.hotbar.indexOf(id); return i >= 0 ? i : prefs.hotbar.indexOf(groupHead(id)); };

@@ -11,6 +11,11 @@ export const st = {
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V
+  // paint tools: over = Bucket/Face/Pattern cover everything (else only the colour you click); r = brush radius mm;
+  // spray density (0-1) and dot size mm; pattern = the texture creator's current pattern (paint.js)
+  paint: { over: false, r: 2, density: 0.35, dot: 0.8 },
+  pattern: { type: 'stripes', slots: [0, 1], size: 4, angle: 0 },
+  stroke: null,      // brush or spray stroke in progress (ops.beginStroke)
   boxSel: null,      // box select in progress: [x0, y0, x1, y1] canvas pixels
   drag: null,        // gizmo drag in progress: { ids, before, orig, axis }
   sym: { x: false, y: false, c: [0, 0] } // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c

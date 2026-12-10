@@ -9,12 +9,14 @@ export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '
   '#7b3fc4', '#f28cb8', '#7a4a2a', '#c9a227', '#a7d8f0', '#3a5a40', '#00a3a3', '#d9d0bd'];
 export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
-export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice() };
+// patterns: saved texture-creator patterns { type, slots, size, angle } (see paint.js)
+export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), patterns: [] };
 
 // a loaded document with defaults filled in for anything older saves lack
 export function normalizeDoc(d) {
   return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length >= 8 ? [...d.palette.slice(0, SLOTS), ...DEF_PAL.slice(d.palette.length)].slice(0, SLOTS) : DEF_PAL.slice(),
-    bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice() };
+    bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice(),
+    patterns: Array.isArray(d.patterns) ? d.patterns : [] };
 }
 export function replaceDoc(d) { doc = normalizeDoc(d); }
 export const snapshot = () => JSON.stringify(doc);
@@ -58,6 +60,8 @@ export function matFromTo(a, b) {
   return s < 1e-9 ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : rodrigues(u.map(x => x / s), c, s);
 }
 function rodrigues(k, c, s) { const t = 1 - c, [x, y, z] = k; return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c]; }
+// a world point in the part's own frame (relative to p.p, before rot): where paint layers keep their points
+export function localOf(p, w) { const d = w.map((v, i) => v - p.p[i]); if (!p.rot) return d; const m = rotMat(p.rot); return [0, 1, 2].map(j => m[j] * d[0] + m[3 + j] * d[1] + m[6 + j] * d[2]); }
 // a direction or offset in the part's own frame, turned by its rot
 export const rotP = (p, w) => p.rot ? matVec(rotMat(p.rot), w) : w;
 export function ext(p) {

@@ -18,7 +18,9 @@ import { partById, ext, bbox } from '../model.js';
 import { fmtLen, unitLabel, toPrinter } from '../units.js';
 import { setGhost, ghostBox, highlightGizmo } from '../view.js';
 import { moveHeld } from '../ops.js';
-import { castGizmo } from '../aim.js';
+import { castGizmo, cast } from '../aim.js';
+import { slotAt } from '../view.js';
+import { emit } from '../events.js';
 
 import { typeName } from '../model.js';
 export const partName = p => (p.kind === 'hole' ? 'Hole' : typeName(p)) + ' ' + p.id + (p.locked ? ' (locked)' : '');
@@ -27,6 +29,11 @@ export const HOLE_RED = 0xff5a4e;
 export function scaleFactor(L, dir) { const step = st.snap ? curGrid() : 1; return Math.max(step, L + dir * step) / L; }
 export const ACCENT = 0xff7a1a;
 
+// paint tools' right click: make the slot under the aim (painted or not) the active one
+export function pickSlot() {
+  const h = cast({ holes: false }), s = h && h.pid ? slotAt(h.pid, h.fi) : null; if (s == null) return;
+  st.active = s; emit('ui'); emit('toast', `Picked slot ${s + 1}`);
+}
 // for tools with the gizmo: the tooltip while dragging an arrow, or when hovering an arrow or plate (else null)
 export function gizmoTip() {
   if (st.drag) { const P = toPrinter(st.drag.delta); setGhost('', null); return [`Moving ΔX ${fmtLen(P[0])} ΔY ${fmtLen(P[1])} ΔZ ${fmtLen(P[2])} ${unitLabel()}`]; }

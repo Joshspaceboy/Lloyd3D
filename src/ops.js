@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -23,7 +23,16 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'v', 'f', 'rot', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'v', 'f', 'rot', 'paint', 'kind', 'color', 'hidden', 'locked'];
+// paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
+function mapPaint(p, fn, k = 1) {
+  if (!p.paint) return;
+  p.paint = p.paint.map(L => {
+    const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(w => fn(w).map(r3));
+    if (k !== 1) { if (n.r) n.r = r3(n.r * k); if (n.dot) n.dot = r3(n.dot * k); if (n.pat) n.pat = { ...n.pat, size: r3(n.pat.size * k) }; }
+    return n;
+  });
+}
 // a part's rot seen in a mirror with flips f = [sx, sz] (the shapes are symmetric, so M·R·M turns the twin right)
 const mirrorRot = (rot, f) => { const M = [f[0], 0, 0, 0, 1, 0, 0, 0, f[1]]; return rotOf(matMul(matMul(M, rotMat(rot)), M)); };
 const mirrorP = (p, f, c) => [f[0] < 0 ? r3(2 * c[0] - p[0]) : p[0], p[1], f[1] < 0 ? r3(2 * c[1] - p[2]) : p[2]];
@@ -31,6 +40,7 @@ function copyShape(t, s, f, c) {
   for (const k of SHAPE_FIELDS) { if (s[k] === undefined) delete t[k]; else t[k] = JSON.parse(JSON.stringify(s[k])); }
   t.p = mirrorP(s.p, f, c);
   if (t.rot) t.rot = mirrorRot(t.rot, f);
+  mapPaint(t, w => [w[0] * f[0], w[1], w[2] * f[1]]);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
   if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
 }
@@ -95,6 +105,7 @@ const UV = [[1, 2], [2, 0], [0, 1]];
 function rotate90(p, a, pivot, dir = 1) {
   const [u, v] = UV[a];
   if (pivot) { const du = p.p[u] - pivot[u], dv = p.p[v] - pivot[v], np = p.p.slice(); np[u] = r3(pivot[u] - dir * dv); np[v] = r3(pivot[v] + dir * du); p.p = np; }
+  if (!p.rot) mapPaint(p, w => { const n = w.slice(); n[u] = -dir * w[v]; n[v] = dir * w[u]; return n; });
   if (p.rot) { const Q = [0, 0, 0, 0, 0, 0, 0, 0, 0]; Q[a * 4] = 1; Q[u * 3 + v] = -dir; Q[v * 3 + u] = dir; p.rot = rotOf(matMul(Q, rotMat(p.rot))); }
   else if (p.type === 'box') { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
   else if (p.type === 'poly') p.v = p.v.map(w => { const n = w.slice(); n[u] = r3(-dir * w[v]); n[v] = r3(dir * w[u]); return n; });
@@ -177,7 +188,7 @@ export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => 
 // open a project file's document (one undo step back to what was there)
 export function openDoc(d) {
   const n = normalizeDoc(d); selectOnly(null);
-  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; }); emit('loaded');
+  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.patterns = n.patterns; }); emit('loaded');
 }
 // Ctrl+V: paste copies of clipboard parts (from clipboardOf) as one step. With a hit they sit on the aimed face,
 // centred on the aim; otherwise beside the originals. Holes stay with their copied part, whole mirror groups stay
@@ -222,10 +233,36 @@ export function makePockets(ids, fit) {
   if (!plan.length) return emit('toast', 'Move the part into the build first: the pocket is cut wherever it overlaps');
   commit(() => plan.forEach(({ p, q, host }) => {
     q.id = doc.nextId++; q.kind = 'hole'; q.color = 0; q.parent = host; q.spare = p.id;
-    ['sym', 'mir', 'symc', 'locked', 'hidden'].forEach(k => delete q[k]); doc.parts.push(q);
+    ['sym', 'mir', 'symc', 'locked', 'hidden', 'paint'].forEach(k => delete q[k]); doc.parts.push(q);
   }));
   emit('toast', `Pocket made with ${fmtLenU(fit)} clearance. Hide the part (J) to see it.`);
 }
+/* paint (layers in paint.js). Points are in the part's own frame (model.localOf). */
+// Bucket: over = cover everything (the part's colour, paint cleared); otherwise fill the connected area of the colour at `at`
+export function paintBucket(id, slot, over, at) {
+  const p = partById(id); if (!p || p.kind !== 'solid') return; if (p.locked) return emit('toast', 'That part is locked');
+  if (over || !(p.paint && p.paint.length)) { if (p.color !== slot || p.paint) commit(() => { p.color = slot; delete p.paint; }); return; }
+  commit(() => { p.paint = [...p.paint, { t: 'fill', at: at.map(r3), slot }]; });
+}
+export function addPaint(id, layer) {
+  const p = partById(id); if (!p || p.kind !== 'solid') return; if (p.locked) return emit('toast', 'That part is locked');
+  commit(() => { p.paint = [...(p.paint || []), JSON.parse(JSON.stringify(layer))]; });
+}
+// brush and spray strokes: beginStroke(layer template), strokeTo(part id, point in its frame) as the aim moves, then
+// endStroke: one undo step, even when the stroke crosses several parts (each gets its own layer)
+export function beginStroke(template) { st.stroke = { before: snapshot(), template, layers: new Map(), at: 0 }; }
+export function strokeTo(pid, q) {
+  const s = st.stroke, p = partById(pid); if (!s || !p || p.kind !== 'solid') return; if (p.locked) return;
+  let L = s.layers.get(pid);
+  if (!L) { L = { ...JSON.parse(JSON.stringify(s.template)), pts: [] }; p.paint = [...(p.paint || []), L]; s.layers.set(pid, L); }
+  const last = L.pts.at(-1); if (last && Math.hypot(q[0] - last[0], q[1] - last[1], q[2] - last[2]) < L.r / 4) return;
+  L.pts.push(q.map(r3));
+  const now = performance.now(); if (now - s.at > 350) { s.at = now; syncFrom([pid]); changed(); } // the surface catches up a few times a second (the brush trail shows meanwhile)
+}
+export function endStroke() { const s = st.stroke; st.stroke = null; if (s && s.layers.size) { syncFrom([...s.layers.keys()]); undoS.push(s.before); redoS.length = 0; } changed(); }
+// texture creator: keep a pattern with the model
+export function savePattern(pat) { commit(() => { doc.patterns = [...(doc.patterns || []), JSON.parse(JSON.stringify(pat))]; }); }
+export function deletePattern(i) { commit(() => { doc.patterns = doc.patterns.filter((_, j) => j !== i); }); }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }
 
@@ -261,6 +298,7 @@ export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc
 // resizing: scale parts (and their holes) by f about a pivot; sizes never go below 0.1 mm
 function scalePart(p, f, pivot) {
   p.p = p.p.map((v, i) => r3(pivot[i] + (v - pivot[i]) * f));
+  mapPaint(p, w => w.map(x => x * f), f);
   if (p.type === 'box') p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
   else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
   else { p.d = r3(Math.max(0.1, p.d * f)); p.h = r3(Math.max(0.1, p.h * f)); }
@@ -283,6 +321,7 @@ export function scaleHeld(f) {
    editable solid (type poly) with the same corner and face numbering. Cylinders can't become editable solids yet. */
 function toPoly(p) {
   if (p.type === 'poly') return; const P = polyOf(p);
+  if (p.rot) { const m = rotMat(p.rot); mapPaint(p, w => matVec(m, w)); } // the part frame becomes square to the axes
   p.v = P.v.map(w => w.map(r3)); p.f = P.f; p.type = 'poly'; ['s', 'd', 'h', 'axis', 'sides', 'rot'].forEach(k => delete p[k]); // rot is baked into the corners
 }
 // drop unused corners (renumbering faces) and keep p.p at the centre of the corners' bounding box
@@ -290,6 +329,7 @@ function tidyPoly(p) {
   const used = [...new Set(p.f.flat())].sort((a, b) => a - b), map = new Map(used.map((o, i) => [o, i]));
   const W = used.map(i => p.v[i].map((x, j) => r3(x + p.p[j])));
   const c = [0, 1, 2].map(j => r3((Math.min(...W.map(w => w[j])) + Math.max(...W.map(w => w[j]))) / 2));
+  const shift = p.p.map((v, j) => v - c[j]); mapPaint(p, w => w.map((x, j) => x + shift[j]));
   p.v = W.map(w => w.map((x, j) => r3(x - c[j]))); p.f = p.f.map(l => l.map(i => map.get(i))); p.p = c;
 }
 // d, if delta points along unit vector n (d = signed length), else null

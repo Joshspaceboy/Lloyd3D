@@ -1,7 +1,8 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
 import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf } from './model.js';
-import { solidGeo, unionGeometries } from './geom.js';
+import { solidGeo, unionGeometries, unionColoured } from './geom.js';
+import { paintMesh } from './paint.js';
 import { emit } from './events.js';
 
 import { prefs, DEFAULT_HOTBAR } from './state.js';
@@ -28,7 +29,15 @@ export function loadSaved() {
   return null;
 }
 
-function solidsForExport() { const holes = doc.parts.filter(p => p.kind === 'hole'); return doc.parts.filter(p => p.kind === 'solid').map(p => ({ slot: p.color, geo: solidGeo(p, cuttersOf(p, holes)).geo })); }
+// every solid with its holes cut; painted parts carry a slot per triangle (slots)
+function solidsForExport() {
+  const holes = doc.parts.filter(p => p.kind === 'hole');
+  return doc.parts.filter(p => p.kind === 'solid').map(p => {
+    const geo = solidGeo(p, cuttersOf(p, holes)).geo;
+    if (p.paint && p.paint.length) { const r = paintMesh(geo, p); return { slot: p.color, geo: r.geo, slots: r.slots }; }
+    return { slot: p.color, geo };
+  });
+}
 // merge duplicate vertices and convert to printer coordinates (Z up)
 function weld(geo) {
   const pos = geo.attributes.position, map = new Map(), verts = [], tris = [], idx = [];
@@ -36,26 +45,43 @@ function weld(geo) {
     const X = pos.getX(i), Y = -pos.getZ(i), Z = pos.getY(i), key = Math.round(X * 1e4) + ',' + Math.round(Y * 1e4) + ',' + Math.round(Z * 1e4);
     let id = map.get(key); if (id === undefined) { id = verts.length / 3; map.set(key, id); verts.push(X, Y, Z); } idx.push(id);
   }
-  for (let i = 0; i + 2 < idx.length; i += 3) { const a = idx[i], b = idx[i + 1], c = idx[i + 2]; if (a !== b && b !== c && a !== c) tris.push(a, b, c); }
-  return { verts, tris };
+  const kept = []; // the source triangle of each kept triangle
+  for (let i = 0; i + 2 < idx.length; i += 3) { const a = idx[i], b = idx[i + 1], c = idx[i + 2]; if (a !== b && b !== c && a !== c) { tris.push(a, b, c); kept.push(i / 3); } }
+  return { verts, tris, kept };
 }
 const ff = v => String(+v.toFixed(4));
+// Bambu/Orca (paint_color) and PrusaSlicer (slic3rpe:mmu_segmentation) mark a painted triangle with its extruder:
+// 1 -> "4", 2 -> "8", 3 -> "0C", 4 -> "1C" … (slot s is extruder s + 1)
+const paintCode = s => { const e = s + 1; return e < 3 ? (e << 2).toString(16).toUpperCase() : (e - 3).toString(16).toUpperCase() + 'C'; };
 function build3mf(items) {
-  const slots = [...new Set(items.map(i => i.slot))].sort((a, b) => a - b);
+  const slots = [...new Set(items.flatMap(i => i.slots ? [...new Set(i.slots)] : [i.slot]))].sort((a, b) => a - b);
   const mats = slots.map(s => `<base name="Slot ${s + 1}" displaycolor="${(hexOk(doc.palette[s]) ? doc.palette[s] : '#999999').toUpperCase()}FF"/>`).join('');
   let oid = 2; const objs = [], build = [];
   for (const [mi, s] of slots.entries()) {
     const vs = [], ts = []; let off = 0;
-    for (const it of items.filter(i => i.slot === s)) {
+    for (const it of items.filter(i => !i.slots && i.slot === s)) {
       const { verts, tris } = weld(it.geo);
       for (let i = 0; i < verts.length; i += 3) vs.push(`<vertex x="${ff(verts[i])}" y="${ff(verts[i + 1])}" z="${ff(verts[i + 2])}"/>`);
       for (let i = 0; i < tris.length; i += 3) ts.push(`<triangle v1="${tris[i] + off}" v2="${tris[i + 1] + off}" v3="${tris[i + 2] + off}"/>`);
       off += verts.length / 3;
     }
+    if (!vs.length) continue;
     objs.push(`<object id="${oid}" type="model" name="Slot ${s + 1}" pid="1" pindex="${mi}"><mesh><vertices>${vs.join('')}</vertices><triangles>${ts.join('')}</triangles></mesh></object>`);
     build.push(`<item objectid="${oid}"/>`); oid++;
   }
-  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><basematerials id="1">${mats}</basematerials>${objs.join('')}</resources><build>${build.join('')}</build></model>`;
+  // painted solids: one object each, every triangle tagged with its slot (standard 3MF colour plus the slicers' paint marks)
+  for (const it of items.filter(i => i.slots)) {
+    const { verts, tris, kept } = weld(it.geo), vs = [], ts = [], counts = new Map();
+    for (let i = 0; i < verts.length; i += 3) vs.push(`<vertex x="${ff(verts[i])}" y="${ff(verts[i + 1])}" z="${ff(verts[i + 2])}"/>`);
+    for (let i = 0; i < tris.length; i += 3) {
+      const s = it.slots[kept[i / 3]], code = paintCode(s); counts.set(s, (counts.get(s) || 0) + 1);
+      ts.push(`<triangle v1="${tris[i]}" v2="${tris[i + 1]}" v3="${tris[i + 2]}" pid="1" p1="${slots.indexOf(s)}" paint_color="${code}" slic3rpe:mmu_segmentation="${code}"/>`);
+    }
+    const main = [...counts].sort((a, b) => b[1] - a[1])[0][0];
+    objs.push(`<object id="${oid}" type="model" name="Painted part" pid="1" pindex="${slots.indexOf(main)}"><mesh><vertices>${vs.join('')}</vertices><triangles>${ts.join('')}</triangles></mesh></object>`);
+    build.push(`<item objectid="${oid}"/>`); oid++;
+  }
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"><resources><basematerials id="1">${mats}</basematerials>${objs.join('')}</resources><build>${build.join('')}</build></model>`;
   const types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>';
   const rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
   const te = new TextEncoder();
@@ -97,14 +123,37 @@ function zip(files) {
   const all = [...parts, ...central, new Uint8Array(e.buffer)], out = new Uint8Array(all.reduce((s, p) => s + p.length, 0)); let o = 0;
   for (const p of all) { out.set(p, o); o += p.length; } return out;
 }
+// colour OBJ: shared corners (watertight) and one material per slot (part.mtl), for slicers' colour import
+function buildObj(items) {
+  const lines = ['# Lloyd3D export, mm, Z up', 'mtllib part.mtl'], used = new Set(); let off = 1;
+  for (const it of items) {
+    const { verts, tris, kept } = weld(it.geo);
+    for (let i = 0; i < verts.length; i += 3) lines.push(`v ${ff(verts[i])} ${ff(verts[i + 1])} ${ff(verts[i + 2])}`);
+    let cur = -1;
+    for (let i = 0; i < tris.length; i += 3) {
+      const s = it.slots ? it.slots[kept[i / 3]] : it.slot; if (s !== cur) { cur = s; used.add(s); lines.push(`usemtl slot${s + 1}`); }
+      lines.push(`f ${tris[i] + off} ${tris[i + 1] + off} ${tris[i + 2] + off}`);
+    }
+    off += verts.length / 3;
+  }
+  const lin = c => { const v = parseInt(c, 16) / 255; return +v.toFixed(4); };
+  const mtl = [...used].sort((a, b) => a - b).map(s => { const h = hexOk(doc.palette[s]) ? doc.palette[s] : '#999999'; return `newmtl slot${s + 1}\nKd ${lin(h.slice(1, 3))} ${lin(h.slice(3, 5))} ${lin(h.slice(5, 7))}\n`; }).join('\n');
+  const te = new TextEncoder(); return { obj: te.encode(lines.join('\n') + '\n'), mtl: te.encode(mtl) };
+}
 // one watertight shell per filament slot (Manifold union); separate shells if the union isn't possible
 function mergeBySlot(items) {
   const slots = [...new Set(items.map(i => i.slot))];
   return slots.flatMap(s => { const geos = items.filter(i => i.slot === s).map(i => i.geo), u = unionGeometries(geos); return u ? [{ slot: s, geo: u }] : geos.map(geo => ({ slot: s, geo })); });
 }
 export function makeBundle() {
-  const items = mergeBySlot(solidsForExport()); if (!items.length) return null;
-  return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode('part.3mf keeps one object per filament slot with its colour. part.stl is all solids in one file. Units: mm, Z up. Made with Lloyd3D.\n') }]);
+  const all = solidsForExport(); if (!all.length) return null;
+  // with paint: everything joins into one shell that keeps each triangle's slot; without: one shell per slot
+  const paintedModel = all.some(i => i.slots), items = paintedModel ? (u => u ? [u] : all.map(i => i.slots ? i : { ...i, slots: new Uint8Array(i.geo.attributes.position.count / 3).fill(i.slot) }))(unionColoured(all)) : mergeBySlot(all);
+  const { obj, mtl } = buildObj(items);
+  const readme = (paintedModel ? 'part.3mf is one painted object: every triangle carries its filament slot (standard 3MF colour, plus the paint marks Orca and PrusaSlicer read). '
+    : 'part.3mf keeps one object per filament slot with its colour. ')
+    + 'part.obj + part.mtl are the same model with a colour per slot, for slicers that import colour OBJ (Bambu Studio, Orca, Creality Print) and match the colours to your filaments. part.stl is all solids in one file, no colour. Units: mm, Z up. Made with Lloyd3D.\n';
+  return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.obj', data: obj }, { name: 'part.mtl', data: mtl }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode(readme) }]);
 }
 export async function exportFiles() {
   const bytes = makeBundle(); if (!bytes) return emit('toast', 'Nothing to export yet');

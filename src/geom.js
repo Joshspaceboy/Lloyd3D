@@ -98,6 +98,33 @@ export function unionGeometries(geos) {
   finally { keep.forEach(o => o.delete()); }
 }
 
+// merge coloured solids (items { geo, slots (per triangle) or slot }) into one watertight shell that keeps each
+// triangle's slot: every input carries its own mesh ID and per-triangle face IDs through the union. Null if impossible.
+export function unionColoured(items) {
+  if (!M || !items.length) return null;
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const first = M.Manifold.reserveIDs(items.length);
+    const mans = items.map((it, i) => {
+      const w = it.geo.clone(); w.deleteAttribute('normal'); w.deleteAttribute('uv'); w.deleteAttribute('color');
+      const m = mergeVertices(w); w.dispose(); const nt = m.index.count / 3;
+      const mesh = new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array),
+        runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([first + i]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) });
+      m.dispose(); return track(new M.Manifold(mesh));
+    });
+    const u = track(M.Manifold.union(mans)), mesh = u.getMesh(), nt = mesh.triVerts.length / 3, slots = new Uint8Array(nt);
+    for (let r = 0; r < mesh.runOriginalID.length; r++) {
+      const it = items[mesh.runOriginalID[r] - first];
+      for (let t = mesh.runIndex[r] / 3; t < mesh.runIndex[r + 1] / 3; t++) slots[t] = !it ? 0 : it.slots ? it.slots[mesh.faceID[t]] ?? it.slot : it.slot;
+    }
+    const pos = new Float32Array(nt * 9), vp = mesh.vertProperties, np = mesh.numProp;
+    for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) { const v = mesh.triVerts[t * 3 + j]; pos.set([vp[v * np], vp[v * np + 1], vp[v * np + 2]], t * 9 + j * 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return { geo: g, slots };
+  } catch (e) { console.warn('Coloured union failed; exporting parts separately', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
+
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), hs = holes.filter(h => overlap(bb, bbox(h)));
@@ -109,7 +136,8 @@ export function solidGeo(p, holes) {
   if (!geo) geo = cutWithFallback(p, hs);
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
-  const pg = geoOf(p), entry = { key, geo, edges: new THREE.EdgesGeometry(pg, 25) }; pg.dispose();
+  // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind
+  const entry = { key, geo, edges: new THREE.EdgesGeometry(geo, 25) };
   cache.set(p.id, entry); return entry;
 }
 export const cachedGeo = id => cache.get(id);

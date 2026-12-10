@@ -12,6 +12,7 @@ import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead } from './tools/ind
 import * as ops from './ops.js';
 import { exportFiles, saveProject, parseProject } from './io.js';
 import { makeMixer } from './mixer.js';
+import { PATTERNS, patternIndex } from './paint.js';
 import { emit } from './events.js';
 
 const $ = id => document.getElementById(id);
@@ -140,6 +141,7 @@ export function syncPanel() {
   setVal('units', prefs.units); setVal('bgCol', prefs.bg || '#15171b'); setVal('plateCol', prefs.plateColor); $('showPlate').checked = prefs.showPlate;
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool || (b.dataset.t === groupHead(st.tool) && !prefs.hotbar.includes(st.tool))));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
+  syncPaintPanel();
   $('slotNo').textContent = st.active + 1; setVal('hexIn', doc.palette[st.active]); if (mixer) mixer.set(doc.palette[st.active]);
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
@@ -176,6 +178,41 @@ export function syncWarn() {
   $('hWarn').hidden = !bad.length; $('hWarn').textContent = bad.join('; ');
   const nh = doc.parts.filter(p => p.hidden).length;
   $('showHidden').hidden = !nh; $('showHidden').textContent = `Show ${nh} hidden part${nh === 1 ? '' : 's'}`;
+}
+
+/* paint tools: fill mode, brush and spray settings, and the texture creator (pattern preview and saved patterns) */
+const slotOpts = () => doc.palette.map((c, i) => `<option value="${i}" style="background:${c}">Slot ${i + 1}</option>`).join('');
+function drawPattern(cv, pat) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height, img = g.createImageData(W, H), mmPerPx = pat.size * 5 / W;
+  const cols = pat.slots.map(s => [1, 3, 5].map(i => parseInt((hexOk(doc.palette[s]) ? doc.palette[s] : '#999999').slice(i, i + 2), 16)));
+  const a = (pat.angle || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const X = (x - W / 2) * mmPerPx, Y = (H / 2 - y) * mmPerPx, c = cols[patternIndex(pat, ca * X + sa * Y, -sa * X + ca * Y, 0)] || [128, 128, 128], o = (y * W + x) * 4;
+    img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+let patKey = '', savedKey = '';
+function syncPaintPanel() {
+  $('fillOnly').classList.toggle('on', !st.paint.over); $('fillOver').classList.toggle('on', st.paint.over);
+  setLen('brD', st.paint.r * 2); setVal('spDen', Math.round(st.paint.density * 100)); setLen('spDot', st.paint.dot);
+  const P = st.pattern; setVal('ptType', P.type); setLen('ptSize', P.size); setVal('ptAng', P.angle); setVal('ptN', String(P.slots.length));
+  const key = JSON.stringify([P, doc.palette]);
+  if (key !== patKey) {
+    patKey = key;
+    $('ptCols').innerHTML = P.slots.map((s, i) => `<select class="inp" id="ptC${i}" aria-label="Pattern colour ${i + 1}" style="background:${doc.palette[s]};color:#fff;text-shadow:0 0 3px #000">${slotOpts()}</select>`).join('');
+    P.slots.forEach((s, i) => { $('ptC' + i).value = String(s); $('ptC' + i).onchange = e => { st.pattern = { ...st.pattern, slots: st.pattern.slots.map((x, j) => j === i ? +e.target.value : x) }; syncPanel(); }; });
+    drawPattern($('ptPrev'), P);
+  }
+  const sk = JSON.stringify([doc.patterns, doc.palette]);
+  if (sk !== savedKey) {
+    savedKey = sk; const cv = document.createElement('canvas'); cv.width = 64; cv.height = 30;
+    $('ptSaved').innerHTML = (doc.patterns || []).map((q, i) => { drawPattern(cv, q); return `<button class="ptsav" data-i="${i}" title="${q.type}, ${fmtLenU(q.size)}" style="background-image:url(${cv.toDataURL()})"><b data-del="${i}" title="Delete">×</b></button>`; }).join('');
+    $('ptSaved').querySelectorAll('.ptsav').forEach(b => b.onclick = e => {
+      if (e.target.dataset.del !== undefined) return ops.deletePattern(+e.target.dataset.del);
+      st.pattern = JSON.parse(JSON.stringify(doc.patterns[+b.dataset.i])); syncPanel();
+    });
+  }
 }
 
 /* floating coordinate box beside the move gizmo: ref = the world point it shows (the selection's minimum corner,
@@ -231,6 +268,18 @@ export function bindPanel() {
     input: hex => { previewSlot(st.active, hex); $('hexIn').value = hex; document.querySelectorAll(`#pal .sw[data-i="${st.active}"], #palList .sw[data-i="${st.active}"]`).forEach(b => { b.style.background = hex; }); },
     change: hex => setHex(hex)
   });
+  // paint tools
+  $('fillOnly').onclick = () => { st.paint.over = false; syncPanel(); };
+  $('fillOver').onclick = () => { st.paint.over = true; syncPanel(); };
+  $('brD').onchange = () => { const v = lenField('brD', st.paint.r * 2); if (v > 0) st.paint.r = Math.max(0.2, v / 2); syncPanel(); };
+  $('spDen').onchange = () => { const v = num('spDen'); if (v > 0 && v <= 100) st.paint.density = v / 100; syncPanel(); };
+  $('spDot').onchange = () => { const v = lenField('spDot', st.paint.dot); if (v >= 0.2) st.paint.dot = v; syncPanel(); };
+  $('ptType').innerHTML = PATTERNS.map(t => `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join('');
+  $('ptType').onchange = e => { st.pattern = { ...st.pattern, type: e.target.value }; syncPanel(); };
+  $('ptSize').onchange = () => { const v = lenField('ptSize', st.pattern.size); if (v >= 0.5) st.pattern = { ...st.pattern, size: v }; syncPanel(); };
+  $('ptAng').onchange = () => { const v = num('ptAng'); if (v !== null) st.pattern = { ...st.pattern, angle: v }; syncPanel(); };
+  $('ptN').onchange = e => { const n = +e.target.value, s = st.pattern.slots.slice(0, n); while (s.length < n) s.push((s.at(-1) + 1) % doc.palette.length); st.pattern = { ...st.pattern, slots: s }; syncPanel(); };
+  $('ptSave').onclick = () => { ops.savePattern(st.pattern); toast('Pattern saved with the model'); };
   $('pkSolid').onclick = () => { if (st.sel) ops.setKind(st.sel, 'solid'); };
   $('pkHole').onclick = () => { if (st.sel) ops.setKind(st.sel, 'hole'); };
   // move the selection so its minimum corner (printer coordinates) lands on x, y, z
