@@ -9,13 +9,16 @@ export const st = {
   held: null, measure: [], cursorMode: false, aim: null,
   shape: 'box', // active shape inside the Shape tool
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
+  comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
+  boxSel: null,      // box select in progress: [x0, y0, x1, y1] canvas pixels
   drag: null,        // gizmo drag in progress: { ids, before, orig, axis }
   sym: { x: false, y: false, c: [0, 0] } // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c
 };
 
 /* selection */
-export function selectOnly(id) { st.selSet = new Set(id != null ? [id] : []); st.sel = id != null ? id : null; }
+export function selectOnly(id) { st.selSet = new Set(id != null ? [id] : []); st.sel = id != null ? id : null; st.comps = []; }
 export function toggleSelect(id) {
+  st.comps = [];
   if (st.selSet.has(id)) { st.selSet.delete(id); if (st.sel === id) st.sel = [...st.selSet].at(-1) ?? null; }
   else { st.selSet.add(id); st.sel = id; }
 }
@@ -25,6 +28,12 @@ export function pruneSelection(keep) {
   for (const id of [...st.selSet]) if (!keep(id)) st.selSet.delete(id);
   if (st.sel != null && !st.selSet.has(st.sel)) st.sel = [...st.selSet].at(-1) ?? null;
 }
+
+// components: compKey names one; selecting components clears the part selection
+export const compKey = c => c.pid + c.k + (Array.isArray(c.i) ? c.i.join('-') : c.i);
+export function selectComps(list) { st.selSet = new Set(); st.sel = null; st.comps = list; }
+export function toggleComp(c) { const k = compKey(c), had = st.comps.some(x => compKey(x) === k); selectComps(had ? st.comps.filter(x => compKey(x) !== k) : [...st.comps, c]); }
+export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = st.comps.filter(keep); }
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
 export const DEFAULT_HOTBAR = ['select', 'shape', null, null, 'push', 'drill', null, 'paint', 'measure'];

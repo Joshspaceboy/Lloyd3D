@@ -1,10 +1,11 @@
 // push/pull tool: moves the aimed face out (left click) or in (right click) by one grid step.
-import { bbox, AX } from '../model.js';
+import { bbox, AX, compPts } from '../model.js';
 import { st } from '../state.js';
 import { axisIdx, curGrid } from '../grid.js';
 import { fmtLenU } from '../units.js';
-import { setGhost, ghostBox } from '../view.js';
+import { setGhost, ghostBox, ghostComp } from '../view.js';
 import { pushPull } from '../ops.js';
+import { castComp } from '../aim.js';
 import { partName, ACCENT } from './shared.js';
 
 export default {
@@ -16,6 +17,12 @@ export default {
     if (!target) { setGhost('', null); return []; }
     if (target.locked) { setGhost('', null); return [partName(target)]; }
     const k = axisIdx(hit.n), sg = Math.sign(hit.n.getComponent(k)), bb = bbox(target), step = st.snap ? curGrid() : 1;
+    if (target.type === 'poly') { // an editable solid: the aimed face moves along its own normal
+      const { comp } = castComp({ holes: true }, true), q = comp && compPts(target, comp); if (!q) { setGhost('', null); return []; }
+      st.aim = { pid: target.id, k, sg, comp, n: q.n };
+      setGhost('push' + JSON.stringify(q.pts), g => ghostComp(g, q, ACCENT));
+      return [`${partName(target)}: pull face +${fmtLenU(step)}`, 'right click pushes in'];
+    }
     const min = bb.min.slice(), max = bb.max.slice();
     if (sg > 0) { min[k] = bb.max[k]; max[k] = bb.max[k] + step; } else { max[k] = bb.min[k]; min[k] = bb.min[k] - step; }
     if (target.type !== 'box' && target.axis !== AX[k]) for (let i = 0; i < 3; i++) if (i !== k && AX[i] !== target.axis) { min[i] -= step; max[i] += step; }

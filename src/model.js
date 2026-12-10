@@ -17,7 +17,7 @@ export function replaceDoc(d) { doc = normalizeDoc(d); }
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && (p.type === 'box' ? Array.isArray(p.s) : ROUND.includes(p.type)));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && (p.type === 'box' ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : ROUND.includes(p.type)));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -30,11 +30,12 @@ export const kids = id => doc.parts.filter(p => p.parent === id);
 // extent of a part along x, y, z (world), in mm
 // part types with a diameter d, height h and axis (cylinder, and n-sided prism with sides)
 export const ROUND = ['cyl', 'prism'];
-export const typeName = p => ({ box: 'Box', cyl: 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism` })[p.type] || 'Part';
+export const typeName = p => ({ box: 'Box', cyl: 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 export function ext(p) {
   if (p.type === 'box') return p.s.slice();
+  if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
   const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
 }
@@ -44,6 +45,61 @@ export function groupBox(ids) {
   const bs = ids.map(partById).filter(Boolean).map(bbox); if (!bs.length) return null;
   return { min: [0, 1, 2].map(i => Math.min(...bs.map(b => b.min[i]))), max: [0, 1, 2].map(i => Math.max(...bs.map(b => b.max[i]))) };
 }
+
+/* editable solids and components. An editable solid (type poly) has corners v (each [x, y, z] relative to p.p,
+   which stays the centre of their bounding box) and faces f (corner index loops, counter-clockwise seen from outside).
+   A component is a face, edge or corner of a part: { pid, k: 'f' | 'e' | 'v', i } where i is a face index,
+   a sorted corner pair [a, b], or a corner index. Boxes and prisms use the same numbering as the solid they become. */
+// box corner i = -/+x (bit 1), -/+y (bit 2), -/+z (bit 4); faces -x, +x, -y, +y, -z, +z (face 2k + 1 is the + side of axis k)
+const BOX_FACES = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+// a round part's local frame has its axis along y; this turns a local point to the part's axis
+export const axisRot = (axis, w) => axis === 'x' ? [-w[1], w[0], w[2]] : axis === 'z' ? [w[0], -w[2], w[1]] : w.slice();
+// corners and faces of a box, prism or editable solid; null for a cylinder.
+// Prism: corners 0..n-1 at the low end, n..2n-1 at the high end; face 0 = low cap, 1 = high cap, then the sides.
+export function polyOf(p) {
+  if (p.type === 'poly') return { v: p.v, f: p.f };
+  if (p.type === 'box') {
+    const v = []; for (let i = 0; i < 8; i++) v.push([(i & 1 ? 1 : -1) * p.s[0] / 2, (i & 2 ? 1 : -1) * p.s[1] / 2, (i & 4 ? 1 : -1) * p.s[2] / 2]);
+    return { v, f: BOX_FACES.map(f => f.slice()) };
+  }
+  if (p.type === 'prism') {
+    const n = p.sides, r = p.d / 2, v = [];
+    for (const y of [-p.h / 2, p.h / 2]) for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; v.push(axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)])); }
+    const ring = [...Array(n).keys()], f = [ring.slice().reverse(), ring.map(i => n + i)];
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; f.push([i, j, n + j, n + i]); }
+    return { v, f };
+  }
+  return null;
+}
+// outward unit normal of a face loop (Newell's method, so it also works for faces that are not quite flat)
+export function faceNormal(v, loop) {
+  let x = 0, y = 0, z = 0;
+  loop.forEach((ai, j) => { const a = v[ai], b = v[loop[(j + 1) % loop.length]]; x += (a[1] - b[1]) * (a[2] + b[2]); y += (a[2] - b[2]) * (a[0] + b[0]); z += (a[0] - b[0]) * (a[1] + b[1]); });
+  const L = Math.hypot(x, y, z) || 1; return [x / L, y / L, z / L];
+}
+// world points of a component: { pts, n (face normal or null), loop (pts form a face outline), idx (corner indices), side }
+// Cylinders have faces only: 0 = low cap, 1 = high cap, 2 = the curved side. Returns null when c doesn't exist on p.
+export function compPts(p, c) {
+  if (!p) return null;
+  const W = w => w.map((x, j) => x + p.p[j]);
+  if (p.type === 'cyl') {
+    if (c.k !== 'f' || !(c.i >= 0 && c.i <= 2)) return null;
+    const r = p.d / 2, ring = y => { const out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)]))); } return out; };
+    if (c.i === 2) return { pts: [...ring(-p.h / 2), ...ring(p.h / 2)], n: null, side: true };
+    return { pts: ring(c.i ? p.h / 2 : -p.h / 2), n: axisRot(p.axis, [0, c.i ? 1 : -1, 0]), loop: true };
+  }
+  const P = polyOf(p); if (!P) return null;
+  if (c.k === 'f') { const f = P.f[c.i]; return f ? { pts: f.map(i => W(P.v[i])), n: faceNormal(P.v, f), loop: true, idx: f.slice() } : null; }
+  const idx = c.k === 'e' ? c.i : [c.i]; if (!Array.isArray(idx) || !idx.every(i => P.v[i])) return null;
+  return { pts: idx.map(i => W(P.v[i])), n: null, idx };
+}
+// centre of several components (a cylinder side counts as the part's centre)
+export function compsCentre(comps) {
+  const pts = comps.flatMap(c => { const p = partById(c.pid), q = compPts(p, c); return !q ? [] : q.side ? [p.p] : q.pts; });
+  return pts.length ? [0, 1, 2].map(i => pts.reduce((s, w) => s + w[i], 0) / pts.length) : null;
+}
+export const compName = c => { const p = partById(c.pid), n = p ? (p.kind === 'hole' ? 'hole' : typeName(p).toLowerCase()) + ' ' + p.id : '?';
+  return (c.k === 'v' ? 'Corner' : c.k === 'e' ? 'Edge' : p && p.type === 'cyl' ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
 export function overlap(a, b) { for (let i = 0; i < 3; i++) if (a.max[i] < b.min[i] || a.min[i] > b.max[i]) return false; return true; }
 
 export function sample() {

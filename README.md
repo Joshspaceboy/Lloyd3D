@@ -15,15 +15,21 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | W A S D | Fly |
 | Space / Shift | Up / down |
 | Scroll | Shrink or grow yourself |
-| 1–9 | Hotbar tools (drag to rearrange). Default: Move, Shape, –, –, Push/pull, Drill, –, Paint, Measure |
+| 1–9 | Hotbar tools (drag to rearrange). Default: Select/Move, Shape, –, –, Push/pull, Drill, –, Paint, Measure |
+| Press or hold 1 | Switch between Select and Move |
 | Q | Switch between mouse-look and a free cursor |
-| Press or hold 2 | Change shape (box, cylinder) |
-| Alt + scroll | Resize the shape before placing it, or resize the selection or carried part |
+| Press or hold 2 | Change shape (box, cylinder, prism) |
+| Alt + scroll | Resize the shape before placing it, or the selection or carried part; with faces selected, taper them |
 | Left click | Use tool |
 | Right click | Remove, push in, cancel |
-| Shift + click | Add to the selection |
+| Click (Select) | Pick a face, edge or corner |
+| Drag (Select, cursor mode or flat views) | Box select whole parts |
+| Shift + click / Shift + drag (Select) | Pick the whole part / carry it |
+| Ctrl + click (Select) | Add to or remove from the selection |
+| E | Extrude the selected faces one grid step |
+| Shift + click (Move) | Add to the selection |
 | Middle click | Pick colour and size from a part |
-| Arrows on the selection | Drag to move along X, Y or Z |
+| Arrows on the selection | Drag to move parts, faces, edges or corners along X, Y or Z |
 | Delete / J / Shift+J / L | Delete, hide, show all, lock the selection |
 | X | Delete what you aim at |
 | M / Shift + M | Mirror X / Y on or off (placed parts get linked mirrored twins) |
@@ -38,9 +44,9 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | Esc | Cancel a move, or clear the selection |
 | Ctrl + S / Ctrl + O | Save / open a project file (.lloyd3d.json); you can also drop one on the window |
 
-## What works now (v0.2)
+## What works now (v0.3)
 
-Fly camera with player scale and a Q cursor toggle, a rearrangeable 9-slot hotbar, one Shape tool (box, cylinder) with a shape wheel, snap grid plus snapping to part corners, edges, face and hole centres, holes (drill presets M2–M6, heat-set, self-tap), push/pull, move with XYZ arrows and a coordinate box, multi-select, hide and lock, paint with 8 filament slots, measure, top/front/right views, editable bed size, mm or inches, background and plate colours, overhang check, and export to a zip holding a 3MF (colours per slot) and an STL.
+A Select tool that picks faces, edges and corners (with box select, Shift to take the whole part and Ctrl to add), editable solids (moving an edge or corner, extruding with E or tapering a face turns a box or prism into one), fly camera with player scale and a Q cursor toggle, a rearrangeable 9-slot hotbar, one Shape tool (box, cylinder, n-sided prism) with a shape wheel, live mirror symmetry, project files, snap grid plus snapping to part corners, edges, face and hole centres, holes (drill presets M2–M6, heat-set, self-tap), push/pull, move with XYZ arrows and a coordinate box, multi-select, hide and lock, paint with 8 filament slots, measure, top/front/right views, editable bed size, mm or inches, background and plate colours, overhang check, and export to a zip holding a 3MF (colours per slot) and an STL.
 
 Coming next: more shapes, smooth blend, text, STL/OBJ import, Line and Modeling tools (Catmull-Rom, Bezier, rows), gears and screw holes, split with pegs, lamp hollowing.
 

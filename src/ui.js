@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, ROUND } from './model.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR } from './state.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
@@ -7,7 +7,7 @@ import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel } fro
 import { canvas, overhangCount, invalidateGrid, matFor } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
-import { TOOLS, toolById, setTool, slotOf } from './tools/index.js';
+import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead } from './tools/index.js';
 import * as ops from './ops.js';
 import { exportFiles, saveProject, parseProject } from './io.js';
 import { emit } from './events.js';
@@ -75,22 +75,34 @@ function dropOnSlot(i, data) {
 }
 function hotbarChanged() { buildBar(); syncPanel(); emit('prefs'); }
 
-/* shape wheel: opened by holding the Shape tool's key; the mouse direction picks a shape */
-let wheelVec = null;
-export function openWheel() {
-  wheelVec = { x: 0, y: 0 };
-  const n = SHAPES.length;
-  $('wheel').innerHTML = SHAPES.map((s, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return `<div class="wi" data-s="${s.id}" style="left:${50 + 38 * Math.cos(a)}%;top:${50 + 38 * Math.sin(a)}%"><svg viewBox="0 0 24 24">${s.icon}</svg><span>${s.name}</span></div>`; }).join('');
+/* wheel: opened by holding the key of the Shape tool (its shapes) or of a tool group (its tools);
+   the mouse direction picks one */
+let wheelVec = null, wheelHead = 'shape', wheelItems = SHAPES;
+const wheelCur = () => wheelHead === 'shape' ? st.shape : st.tool;
+export function openWheel(head = 'shape') {
+  wheelVec = { x: 0, y: 0 }; wheelHead = head; wheelItems = head === 'shape' ? SHAPES : GROUPS[head].map(toolById);
+  const n = wheelItems.length;
+  $('wheel').innerHTML = wheelItems.map((s, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return `<div class="wi" data-s="${s.id}" style="left:${50 + 38 * Math.cos(a)}%;top:${50 + 38 * Math.sin(a)}%"><svg viewBox="0 0 24 24">${s.icon}</svg><span>${s.name}</span></div>`; }).join('');
   $('wheel').hidden = false; wheelHighlight();
 }
 function wheelPick() {
   if (!wheelVec || Math.hypot(wheelVec.x, wheelVec.y) < 18) return null;
-  const n = SHAPES.length, a = Math.atan2(wheelVec.y, wheelVec.x) + Math.PI / 2;
-  return SHAPES[((Math.round(a / (2 * Math.PI / n)) % n) + n) % n].id;
+  const n = wheelItems.length, a = Math.atan2(wheelVec.y, wheelVec.x) + Math.PI / 2;
+  return wheelItems[((Math.round(a / (2 * Math.PI / n)) % n) + n) % n].id;
 }
-function wheelHighlight() { const p = wheelPick() || st.shape; $('wheel').querySelectorAll('.wi').forEach(w => w.classList.toggle('on', w.dataset.s === p)); }
+function wheelHighlight() { const p = wheelPick() || wheelCur(); $('wheel').querySelectorAll('.wi').forEach(w => w.classList.toggle('on', w.dataset.s === p)); }
 export function moveWheel(dx, dy) { if (!wheelVec) return; wheelVec.x += dx; wheelVec.y += dy; const m = Math.hypot(wheelVec.x, wheelVec.y); if (m > 80) { wheelVec.x *= 80 / m; wheelVec.y *= 80 / m; } wheelHighlight(); }
-export function closeWheel() { const p = wheelPick(); $('wheel').hidden = true; wheelVec = null; if (p) setShape(p); if (st.tool !== 'shape') setTool('shape'); }
+export function closeWheel() {
+  const p = wheelPick(); $('wheel').hidden = true; wheelVec = null;
+  if (wheelHead === 'shape') { if (p) setShape(p); if (st.tool !== 'shape') setTool('shape'); }
+  else if (p) setTool(p); else if (groupHead(st.tool) !== wheelHead) setTool(wheelHead);
+}
+/* box select rectangle (canvas pixels), or null to hide it */
+export function showBoxSel(r) {
+  const b = $('boxSel'); if (!r) { b.hidden = true; return; }
+  const cr = canvas.getBoundingClientRect(); b.hidden = false;
+  Object.assign(b.style, { left: cr.left + Math.min(r[0], r[2]) + 'px', top: cr.top + Math.min(r[1], r[3]) + 'px', width: Math.abs(r[2] - r[0]) + 'px', height: Math.abs(r[3] - r[1]) + 'px' });
+}
 export function buildPalette() {
   $('pal').innerHTML = doc.palette.map((c, i) => `<button class="sw" data-i="${i}" title="Slot ${i + 1}" aria-label="Filament slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
   $('pal').querySelectorAll('.sw').forEach(b => b.onclick = () => { st.active = +b.dataset.i; syncPanel(); });
@@ -116,6 +128,10 @@ export function syncPanel() {
   $('shapePick').innerHTML = SHAPES.map(s => `<button class="shp${s.id === st.shape ? ' on' : ''}" data-s="${s.id}" title="${s.name}" aria-label="${s.name}"><svg viewBox="0 0 24 24">${s.icon}</svg>${s.name}</button>`).join('');
   $('shapePick').querySelectorAll('.shp').forEach(b => b.onclick = () => setShape(b.dataset.s));
   const ss = $('bar').querySelector('.slot[data-t="shape"] svg'); if (ss) ss.innerHTML = toolById('shape').icon;
+  // a group's slot shows its active tool (unless that tool also has a slot of its own)
+  for (const h of Object.keys(GROUPS)) { const gs = $('bar').querySelector(`.slot[data-t="${h}"] svg`), cur = GROUPS[h].includes(st.tool) && !prefs.hotbar.includes(st.tool) ? st.tool : h; if (gs) gs.innerHTML = toolById(cur).icon; }
+  const ci = $('compInfo'); ci.hidden = !st.comps.length;
+  if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} faces, edges or corners`) + ' selected. Drag the arrows to move, E extrudes faces, Alt+scroll tapers.';
   document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
   const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
   setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
@@ -125,7 +141,7 @@ export function syncPanel() {
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
   $('symX').checked = st.sym.x; $('symY').checked = st.sym.y; $('symAt').textContent = `through X ${fmtLen(st.sym.c[0])}, Y ${fmtLen(-st.sym.c[1])} ${unitLabel()}`;
   setVal('units', prefs.units); setVal('bgCol', prefs.bg || '#15171b'); setVal('plateCol', prefs.plateColor); $('showPlate').checked = prefs.showPlate;
-  $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool));
+  $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool || (b.dataset.t === groupHead(st.tool) && !prefs.hotbar.includes(st.tool))));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
@@ -137,10 +153,10 @@ export function syncPanel() {
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
-    $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || p.type === 'box'; $('pSidesF').hidden = multi || p.type !== 'prism';
+    $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || !ROUND.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
     if (p.type === 'prism') setVal('psides', p.sides);
     if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
-    else { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
+    else if (ROUND.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
@@ -162,14 +178,16 @@ export function syncWarn() {
   $('showHidden').hidden = !nh; $('showHidden').textContent = `Show ${nh} hidden part${nh === 1 ? '' : 's'}`;
 }
 
-/* floating coordinate box beside the move gizmo: minimum corner of the selection, in printer coordinates */
-export function showCoordBox(bb, scr) {
-  const box = $('coord'); if (!bb) { box.hidden = true; return; }
+/* floating coordinate box beside the move gizmo: ref = the world point it shows (the selection's minimum corner,
+   or the selected components' centre), what = its label */
+export function showCoordBox(ref, scr, what) {
+  const box = $('coord'); if (!ref) { box.hidden = true; return; }
+  $('coordWhat').textContent = what;
   box.hidden = false;
   // below and right of the gizmo centre, where no arrow points
   box.style.left = Math.max(8, Math.min(scr[0] + 30, window.innerWidth - box.offsetWidth - 8)) + 'px';
   box.style.top = Math.max(8, Math.min(scr[1] + 56, window.innerHeight - box.offsetHeight - 160)) + 'px';
-  const mn = [bb.min[0], -bb.max[2], bb.min[1]]; setLen('cx', mn[0]); setLen('cy', mn[1]); setLen('cz', mn[2]);
+  const P = toPrinter(ref); setLen('cx', P[0]); setLen('cy', P[1]); setLen('cz', P[2]);
 }
 
 // open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back)
@@ -210,7 +228,13 @@ export function bindPanel() {
     const bb = groupBox(ids); ops.moveParts(ids, [x - bb.min[0], z - bb.min[1], -(y + bb.max[2])]);
   };
   ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => { const m = selMin(); moveSelTo(lenField('px', m[0]), lenField('py', m[1]), lenField('pz', m[2])); });
-  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => { const m = selMin(); moveSelTo(lenField('cx', m[0]), lenField('cy', m[1]), lenField('cz', m[2])); });
+  ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => {
+    if (!st.comps.length) { const m = selMin(); return moveSelTo(lenField('cx', m[0]), lenField('cy', m[1]), lenField('cz', m[2])); }
+    // components: move them so their centre lands on the typed point
+    const c = compsCentre(st.comps); if (!c) return; const P = toPrinter(c), x = lenField('cx', P[0]), y = lenField('cy', P[1]), z = lenField('cz', P[2]);
+    if (x === null || y === null || z === null) return syncPanel();
+    const d = [x - c[0], z - c[1], -y - c[2]]; if (d.some(v => Math.abs(v) > 1e-9)) ops.moveComps(st.comps, d); else syncPanel();
+  });
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
     if (p.type === 'box') { const s = sizePrinter(p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }

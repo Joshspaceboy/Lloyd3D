@@ -1,13 +1,13 @@
 // input: keyboard, mouse and pointer lock. Routes clicks to the active tool; holds no tool logic.
 import * as THREE from 'three';
 import { st, prefs, selIds, selectOnly } from './state.js';
-import { kids, groupBox, twinIds } from './model.js';
+import { kids, groupBox, twinIds, compsCentre } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
-import { toolById, setTool, pick } from './tools/index.js';
+import { toolById, setTool, pick, GROUPS } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById } from './model.js';
 import { on, emit } from './events.js';
@@ -25,21 +25,27 @@ export function act(btn, e) {
   if (btn === 0) tool.primary(e || {}); else tool.secondary(e || {});
 }
 
-// gizmo drag: grab an arrow with the Move tool, drag along its axis in grid steps (one undo step)
-let gdrag = null; // { dir, origin, t0 }
+// gizmo drag: grab an arrow (Select or Move tool), drag along its axis in grid steps (one undo step).
+// Moves the selected parts, or the selected components (faces, edges, corners).
+let gdrag = null; // { dir, origin, t0, comps }
 function startGizmoDrag() {
-  if (st.tool !== 'select' || st.held || !st.selSet.size) return false;
+  if (!toolById(st.tool).gizmo || st.held || !(st.selSet.size || st.comps.length)) return false;
   const g = castGizmo(); if (!g) return false;
   if (g.kind === 'rot') { rotateParts(selIds(), g.axis); return true; } // rotate plate: a quarter turn, no drag
-  const bb = groupBox(selIds()); if (!bb) return false;
-  const origin = new THREE.Vector3(...bb.min.map((v, i) => (v + bb.max[i]) / 2)), t0 = aimAlong(origin, g.dir);
-  if (t0 === null || !beginDrag(selIds())) return false;
-  gdrag = { dir: g.dir, origin, t0 }; return true;
+  const comps = st.comps.length > 0, bb = comps ? null : groupBox(selIds()), c = comps ? compsCentre(st.comps) : bb && bb.min.map((v, i) => (v + bb.max[i]) / 2);
+  if (!c) return false;
+  const origin = new THREE.Vector3(...c), t0 = aimAlong(origin, g.dir);
+  if (t0 === null || !(comps ? beginCompDrag(st.comps) : beginDrag(selIds()))) return false;
+  gdrag = { dir: g.dir, origin, t0, comps }; return true;
 }
 function moveGizmoDrag() {
   const t = aimAlong(gdrag.origin, gdrag.dir); if (t === null) return;
-  const s = sn(t - gdrag.t0); dragTo(gdrag.dir.toArray().map(v => (Math.abs(v) < 1e-9 ? 0 : v * s)));
+  const s = sn(t - gdrag.t0), d = gdrag.dir.toArray().map(v => (Math.abs(v) < 1e-9 ? 0 : v * s));
+  if (gdrag.comps) compDragTo(d); else dragTo(d);
 }
+// press-drag-release gestures for tools with down/drag/up (the Select tool's click, box select and carry)
+let gest = null; // { T, g, dist, x, y }
+function endGesture(e) { const G = gest; gest = null; G.T.up(G.g, G.dist > 5, e || {}); }
 function endGizmoDrag() { gdrag = null; endDrag(); }
 
 // Q: switch between mouse-look and a free cursor (fly view only)
@@ -52,17 +58,18 @@ export function toggleCursor() {
 
 // hotbar key handling. Holding the Shape tool's key opens the shape wheel.
 let wheel = null; // { code, timer, open }
+// Groups of tools (GROUPS in tools/index.js) work the same: press again for the next tool, hold for the wheel.
 function hotbarDown(e, slot) {
   const id = prefs.hotbar[slot]; if (!id) return;
-  if (id !== 'shape') return setTool(id);
-  wheel = { code: e.code, open: false, timer: setTimeout(() => { if (wheel) { wheel.open = true; emit('wheel:open'); } }, 250) };
+  if (id !== 'shape' && !GROUPS[id]) return setTool(id);
+  wheel = { code: e.code, id, open: false, timer: setTimeout(() => { if (wheel) { wheel.open = true; emit('wheel:open', wheel.id); } }, 250) };
 }
 function hotbarUp(e) {
   if (!wheel || e.code !== wheel.code) return;
   clearTimeout(wheel.timer);
   if (wheel.open) emit('wheel:close');
-  else if (st.tool === 'shape') cycleShape(1);
-  else setTool('shape');
+  else if (wheel.id === 'shape') { if (st.tool === 'shape') cycleShape(1); else setTool('shape'); }
+  else { const g = GROUPS[wheel.id], i = g.indexOf(st.tool); setTool(i >= 0 ? g[(i + 1) % g.length] : wheel.id); }
   wheel = null;
 }
 // options for the aim ray this frame: the tool's own, minus the held part and its holes
@@ -91,6 +98,14 @@ export function bindInput() {
   canvas.addEventListener('pointerdown', e => {
     canvas.focus();
     if (e.button === 0 && startGizmoDrag()) { e.preventDefault(); if (!pointer.locked) try { canvas.setPointerCapture(e.pointerId); } catch (_) {} return; }
+    // tools with press/drag/release (Select): in mouse-look, cursor mode and the flat views, not touch
+    const T = toolById(st.tool);
+    if (e.button === 0 && T.down && e.pointerType !== 'touch' && (pointer.locked || st.view !== 'fly' || st.cursorMode || !pointer.lockOk)) {
+      e.preventDefault(); gest = { T, g: T.down(e), dist: 0, x: e.clientX, y: e.clientY };
+      if (e.shiftKey) { keys.delete('ShiftLeft'); keys.delete('ShiftRight'); } // Shift+drag carries; don't fly down meanwhile
+      if (!pointer.locked) try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      return;
+    }
     if (pointer.locked) { e.preventDefault(); act(e.button, e); return; }
     down = { b: e.button, x: e.clientX, y: e.clientY, drag: false, touch: e.pointerType === 'touch' };
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -99,8 +114,9 @@ export function bindInput() {
   canvas.addEventListener('pointermove', e => {
     const r = canvas.getBoundingClientRect(); pointer.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
     if (wheel && wheel.open) { emit('wheel:move', e.movementX || 0, e.movementY || 0); return; }
-    if (pointer.locked) { look(e.movementX, e.movementY, 0.0022); if (gdrag) moveGizmoDrag(); return; }
+    if (pointer.locked) { look(e.movementX, e.movementY, 0.0022); if (gdrag) moveGizmoDrag(); if (gest) { gest.dist += Math.hypot(e.movementX || 0, e.movementY || 0); gest.T.drag(gest.g, gest.dist); } return; }
     if (gdrag) { moveGizmoDrag(); return; }
+    if (gest) { gest.dist = Math.max(gest.dist, Math.hypot(e.clientX - gest.x, e.clientY - gest.y)); gest.T.drag(gest.g, gest.dist); return; }
     if (!down) return;
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
     if (!down.drag && Math.hypot(dx, dy) > 4 && (down.b === 2 || down.touch)) down.drag = true;
@@ -111,6 +127,7 @@ export function bindInput() {
   });
   canvas.addEventListener('pointerup', e => {
     if (gdrag) { endGizmoDrag(); return; }
+    if (gest && e.button === 0) { endGesture(e); return; }
     if (pointer.locked || !down) return; const d = down; down = null;
     if (d.drag) return;
     if (st.view === 'fly' && !st.cursorMode && pointer.lockOk && d.b === 0 && !d.touch) { requestLock(); return; }
@@ -135,7 +152,7 @@ export function bindInput() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (['tab', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
-    keys.add(e.code);
+    if (!(gest && e.key === 'Shift')) keys.add(e.code);
     if (e.repeat) return;
     const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit) hotbarDown(e, +digit[1] - 1);
@@ -156,10 +173,15 @@ export function bindInput() {
     else if (k === 'y') redo();
     else if (k === 'f') frame();
     else if (k === 'm') { if (e.shiftKey) st.sym.y = !st.sym.y; else st.sym.x = !st.sym.x; emit('ui'); emit('toast', `Symmetry ${[st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean).join(' + ') || 'off'}`); }
-    else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); }
+    else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); else if (st.comps.length) emit('toast', 'Shift+click to select the whole part, then Delete removes it'); }
+    else if (k === 'e') { if (st.comps.length) { st.comps = st.comps.filter(c => c.k === 'f'); extrudeFaces(st.comps, st.snap ? curGrid() : 1); } else emit('toast', 'Pick a face with the Select tool, then E extrudes it'); }
     else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
     else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }
-    else if (k === 'escape') { if (gdrag) { gdrag = null; cancelDrag(); } else if (st.held) cancelHold(); else if (st.selSet.size) { selectOnly(null); emit('ui'); } }
+    else if (k === 'escape') {
+      if (gdrag) { gdrag = null; cancelDrag(); }
+      else if (gest) { gest = null; if (st.held) cancelHold(); st.boxSel = null; emit('boxsel', null); }
+      else if (st.held) cancelHold(); else if (st.selSet.size || st.comps.length) { selectOnly(null); emit('ui'); }
+    }
   });
   window.addEventListener('keyup', e => { keys.delete(e.code); hotbarUp(e); });
   window.addEventListener('blur', () => keys.clear());

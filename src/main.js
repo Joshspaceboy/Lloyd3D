@@ -1,7 +1,7 @@
 // main: wires the modules together, runs the frame loop and boots the app.
 import * as THREE from 'three';
-import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox } from './model.js';
-import { st, prefs, oc, selIds, pruneSelection } from './state.js';
+import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox, compPts, compsCentre } from './model.js';
+import { st, prefs, oc, selIds, pruneSelection, pruneComps } from './state.js';
 import * as view from './view.js';
 import * as camera from './camera.js';
 import { cast } from './aim.js';
@@ -15,12 +15,17 @@ import { cancelHold } from './ops.js';
 import { on } from './events.js';
 
 /* event wiring */
-function refresh() { view.rebuild(); pruneSelection(id => { const p = partById(id); return p && !p.hidden; }); ui.syncPanel(); ui.syncWarn(); io.save(); }
+function refresh() {
+  view.rebuild(); pruneSelection(id => { const p = partById(id); return p && !p.hidden; });
+  pruneComps(c => { const p = partById(c.pid); return !!(p && !p.hidden && compPts(p, c)); });
+  ui.syncPanel(); ui.syncWarn(); io.save();
+}
 on('changed', refresh);
 on('redraw', refresh);
 on('loaded', () => { ui.buildPalette(); ui.syncPanel(); });
 on('ui', ui.syncPanel);
 on('toast', ui.toast);
+on('boxsel', ui.showBoxSel);
 on('beforeview', () => { if (st.held) cancelHold(); });
 on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
 on('prefs', io.savePrefs);
@@ -51,16 +56,20 @@ function tick() {
 // screen position (page pixels) of a world point
 function screenOf(p) { const c = camera.cam(); c.updateMatrixWorld(); const v = new THREE.Vector3(...p).project(c), r = view.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
 
-// selection outlines, the move gizmo (Move tool) and the floating coordinate box
+// selection outlines (parts or components), the move gizmo (tools with gizmo: Select, Move) and the coordinate box
 const V3 = THREE.Vector3;
 function showSelectionAndGizmo() {
   const ids = selIds(), bb = ids.length ? groupBox(ids) : null;
   view.showSelection(ids.map(id => bbox(partById(id))), JSON.stringify([ids, bb]));
-  const on = bb && st.tool === 'select' && !st.held;
-  const center = bb ? bb.min.map((v, i) => (v + bb.max[i]) / 2) : null;
+  const cq = st.comps.map(c => compPts(partById(c.pid), c)).filter(Boolean);
+  view.showComps(cq, JSON.stringify(cq.map(q => q.pts)));
+  const cc = cq.length ? compsCentre(st.comps) : null;
+  const on = (bb || cc) && toolById(st.tool).gizmo && !st.held;
+  const center = cc || (bb ? bb.min.map((v, i) => (v + bb.max[i]) / 2) : null);
   const size = !on ? 0 : st.view === 'fly' ? Math.max(1e-3, camera.cam().position.distanceTo(new V3(...center)) * 0.22) : oc.mpp * 110;
-  view.placeGizmo(on ? center : null, size);
-  ui.showCoordBox(on ? bb : null, on ? screenOf(center) : null);
+  view.placeGizmo(on ? center : null, size, !cc);
+  const single = st.comps.length === 1 && st.comps[0].k === 'v';
+  ui.showCoordBox(!on ? null : cc || [bb.min[0], bb.min[1], bb.max[2]], on ? screenOf(center) : null, cc ? (single ? 'Corner' : 'Centre') : 'Min corner');
 }
 
 let last = performance.now();

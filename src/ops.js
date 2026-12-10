@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot } from './model.js';
 import { st, selectOnly } from './state.js';
 import { curGrid } from './grid.js';
 import { r3 } from './units.js';
@@ -23,11 +23,13 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'v', 'f', 'kind', 'color', 'hidden', 'locked'];
 const mirrorP = (p, f, c) => [f[0] < 0 ? r3(2 * c[0] - p[0]) : p[0], p[1], f[1] < 0 ? r3(2 * c[1] - p[2]) : p[2]];
 function copyShape(t, s, f, c) {
   for (const k of SHAPE_FIELDS) { if (s[k] === undefined) delete t[k]; else t[k] = JSON.parse(JSON.stringify(s[k])); }
   t.p = mirrorP(s.p, f, c);
+  // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
+  if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
 }
 // the active mirror flips other than [1, 1]: one for each plane, plus both together
 function activeFlips() { const f = []; if (st.sym.x) f.push([-1, 1]); if (st.sym.y) f.push([1, -1]); if (st.sym.x && st.sym.y) f.push([-1, -1]); return f; }
@@ -90,6 +92,7 @@ function rotate90(p, a, pivot, dir = 1) {
   const [u, v] = UV[a];
   if (pivot) { const du = p.p[u] - pivot[u], dv = p.p[v] - pivot[v], np = p.p.slice(); np[u] = r3(pivot[u] - dir * dv); np[v] = r3(pivot[v] + dir * du); p.p = np; }
   if (p.type === 'box') { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
+  else if (p.type === 'poly') p.v = p.v.map(w => { const n = w.slice(); n[u] = r3(-dir * w[v]); n[v] = r3(dir * w[u]); return n; });
   else { const ai = AX.indexOf(p.axis); if (ai === u) p.axis = AX[v]; else if (ai === v) p.axis = AX[u]; }
 }
 // R key: quarter turn about the vertical axis
@@ -107,6 +110,7 @@ export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p)
 export function pushPull(aim, dir) {
   const p = partById(aim.pid); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
   const step = st.snap ? curGrid() : 1, { k, sg } = aim;
+  if (aim.comp) return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step))); // an editable solid's face moves along its normal
   commit(() => {
     if (p.type === 'box' || p.axis === AX[k]) {
       const cur = p.type === 'box' ? p.s[k] : p.h, nv = r3(cur + dir * step); if (nv < 0.1) return;
@@ -146,7 +150,7 @@ export function movePartMin(id, x, y, z) {
 }
 // box: { w, d, h } printer size; cylinder: { dia, h, axis }. Keeps the minimum corner in place.
 export function resizePart(id, v) {
-  const p = partById(id); if (!p) return; const bb = bbox(p);
+  const p = partById(id); if (!p || p.type === 'poly') return; const bb = bbox(p);
   if (p.type === 'box') commit(() => { p.s = [v.w, v.h, v.d]; p.p = [r3(bb.min[0] + v.w / 2), r3(bb.min[1] + v.h / 2), r3(bb.max[2] - v.d / 2)]; });
   else commit(() => { p.d = v.dia; p.h = v.h; p.axis = v.axis; if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
 }
@@ -202,6 +206,7 @@ export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc
 function scalePart(p, f, pivot) {
   p.p = p.p.map((v, i) => r3(pivot[i] + (v - pivot[i]) * f));
   if (p.type === 'box') p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
+  else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
   else { p.d = r3(Math.max(0.1, p.d * f)); p.h = r3(Math.max(0.1, p.h * f)); }
 }
 const bottomCentre = bb => [(bb.min[0] + bb.max[0]) / 2, bb.min[1], (bb.min[2] + bb.max[2]) / 2];
@@ -215,4 +220,100 @@ export function scaleParts(ids, f) {
 export function scaleHeld(f) {
   const hp = partById(st.held.id); if (!hp) return; const pivot = bottomCentre(bbox(hp));
   [hp, ...kids(hp.id)].forEach(p => scalePart(p, f, pivot)); syncFrom([hp.id, ...kids(hp.id).map(k => k.id)]); changed();
+}
+
+/* components (faces, edges, corners; see model.js). Sliding a box face straight along its normal keeps the box,
+   and sliding a prism or cylinder cap along its axis keeps the shape; any other edit turns the part into an
+   editable solid (type poly) with the same corner and face numbering. Cylinders can't become editable solids yet. */
+function toPoly(p) {
+  if (p.type === 'poly') return; const P = polyOf(p);
+  p.v = P.v.map(w => w.map(r3)); p.f = P.f; p.type = 'poly'; ['s', 'd', 'h', 'axis', 'sides'].forEach(k => delete p[k]);
+}
+// drop unused corners (renumbering faces) and keep p.p at the centre of the corners' bounding box
+function tidyPoly(p) {
+  const used = [...new Set(p.f.flat())].sort((a, b) => a - b), map = new Map(used.map((o, i) => [o, i]));
+  const W = used.map(i => p.v[i].map((x, j) => r3(x + p.p[j])));
+  const c = [0, 1, 2].map(j => r3((Math.min(...W.map(w => w[j])) + Math.max(...W.map(w => w[j]))) / 2));
+  p.v = W.map(w => w.map((x, j) => r3(x - c[j]))); p.f = p.f.map(l => l.map(i => map.get(i))); p.p = c;
+}
+// d, if delta points along unit vector n (d = signed length), else null
+const along = (delta, n) => { const L = Math.hypot(...delta), d = delta[0] * n[0] + delta[1] * n[1] + delta[2] * n[2]; return Math.abs(Math.abs(d) - L) < 1e-6 ? d : null; };
+// corner indices a component covers
+const compIdx = (p, c) => c.k === 'f' ? polyOf(p).f[c.i] : c.k === 'e' ? c.i : [c.i];
+// move the components cs of part p by delta (world mm); p is edited in place
+function editComps(p, cs, delta) {
+  if (cs.length === 1 && cs[0].k === 'f' && p.type !== 'poly') {
+    const c = cs[0], n = p.type === 'box' ? [0, 1, 2].map(k => k === c.i >> 1 ? (c.i & 1 ? 1 : -1) : 0) : c.i < 2 ? axisRot(p.axis, [0, c.i ? 1 : -1, 0]) : null;
+    const d = n && along(delta, n);
+    if (d !== null && d !== undefined) {
+      const k = p.type === 'box' ? c.i >> 1 : -1, cur = k >= 0 ? p.s[k] : p.h, nv = r3(cur + d); if (nv < 0.1) return;
+      if (k >= 0) p.s[k] = nv; else p.h = nv;
+      p.p = p.p.map((v, j) => r3(v + n[j] * d / 2)); return;
+    }
+  }
+  if (p.type === 'cyl') return;
+  toPoly(p);
+  const idx = new Set(cs.flatMap(c => compIdx(p, c) || []));
+  idx.forEach(i => { p.v[i] = p.v[i].map((x, j) => r3(x + delta[j])); });
+  tidyPoly(p);
+}
+const compParts = comps => [...new Set(comps.map(c => c.pid))].filter(id => { const p = partById(id); return p && !p.locked; });
+// component drag (the arrows): beginCompDrag, any number of compDragTo calls, then endDrag (one undo step) or cancelDrag
+export function beginCompDrag(comps) {
+  const ids = compParts(comps); if (!ids.length) { emit('toast', 'That part is locked'); return false; }
+  st.drag = { ids, comps: comps.filter(c => ids.includes(c.pid)), before: snapshot(), orig: Object.fromEntries(ids.map(id => [id, JSON.stringify(partById(id))])), delta: [0, 0, 0] };
+  return true;
+}
+export function compDragTo(delta) {
+  const d = st.drag; if (!d || !d.comps || delta.every((v, i) => v === d.delta[i])) return;
+  d.delta = delta;
+  for (const id of d.ids) {
+    const i = doc.parts.findIndex(p => p.id === id); if (i < 0) continue;
+    const p = JSON.parse(d.orig[id]); if (delta.some(v => v)) editComps(p, d.comps.filter(c => c.pid === id), delta); doc.parts[i] = p;
+  }
+  syncFrom(d.ids.slice()); changed();
+}
+// move components by delta in one step (typed coordinates, push/pull on an editable solid)
+export function moveComps(comps, delta) { if (beginCompDrag(comps)) { compDragTo(delta); endDrag(); } }
+
+// E: extrude the selected faces by dist along their normals. Faces that share an edge move out together and
+// new side faces join them to the rest; the selection stays on the moved faces. A cylinder cap grows the height,
+// its side the radius.
+function extrudeRegion(p, sel, dist) {
+  const S = [...new Set(sel)], norms = new Map();
+  for (const fi of S) { const n = faceNormal(p.v, p.f[fi]); for (const vi of p.f[fi]) { const l = norms.get(vi) || []; if (!l.some(m => m[0] * n[0] + m[1] * n[1] + m[2] * n[2] > 0.999)) l.push(n); norms.set(vi, l); } }
+  // each corner moves so every selected face it touches moves dist along its own normal: u / |u|^2 of the average normal u
+  const copy = new Map();
+  for (const [vi, l] of norms) {
+    const u = [0, 1, 2].map(j => l.reduce((s, n) => s + n[j], 0) / l.length), uu = Math.max(0.2, u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    copy.set(vi, p.v.length); p.v.push(p.v[vi].map((x, j) => r3(x + u[j] / uu * dist)));
+  }
+  const dirEdges = new Set(); S.forEach(fi => p.f[fi].forEach((a, j, L) => dirEdges.add(a + ',' + L[(j + 1) % L.length])));
+  const walls = [];
+  S.forEach(fi => p.f[fi].forEach((a, j, L) => { const b = L[(j + 1) % L.length]; if (!dirEdges.has(b + ',' + a)) walls.push([a, b, copy.get(b), copy.get(a)]); }));
+  S.forEach(fi => { p.f[fi] = p.f[fi].map(vi => copy.get(vi)); });
+  p.f.push(...walls);
+}
+export function extrudeFaces(comps, dist) {
+  const faces = comps.filter(c => c.k === 'f'); if (!faces.length) return emit('toast', 'Pick a face first, then E extrudes it');
+  const ids = compParts(faces); if (!ids.length) return emit('toast', 'That part is locked');
+  commit(() => ids.forEach(id => {
+    const p = partById(id), sel = faces.filter(c => c.pid === id).map(c => c.i);
+    if (p.type === 'cyl') { sel.forEach(i => { if (i === 2) p.d = r3(p.d + 2 * dist); else { const n = axisRot(p.axis, [0, i ? 1 : -1, 0]); p.h = r3(p.h + dist); p.p = p.p.map((v, j) => r3(v + n[j] * dist / 2)); } }); return; }
+    toPoly(p); extrudeRegion(p, sel, dist); tidyPoly(p);
+  }));
+}
+// Alt+scroll on components: taper (scale) their corners about their centre by f; a cylinder side changes the radius
+export function taperComps(comps, f) {
+  const ids = compParts(comps); if (!ids.length) return emit('toast', 'That part is locked');
+  if (comps.every(c => c.k === 'v')) return emit('toast', 'Taper needs a face or an edge');
+  const cylCap = ids.some(id => partById(id).type === 'cyl' && comps.some(c => c.pid === id && c.i !== 2));
+  if (cylCap) return emit('toast', 'Tapering a cylinder cap makes a cone, which comes with the new shapes');
+  commitMerged('taper:' + comps.map(c => c.pid + c.k + c.i).join(), () => ids.forEach(id => {
+    const p = partById(id), cs = comps.filter(c => c.pid === id);
+    if (p.type === 'cyl') { p.d = r3(Math.max(0.1, p.d * f)); return; }
+    toPoly(p); const idx = [...new Set(cs.flatMap(c => compIdx(p, c)))];
+    const c = [0, 1, 2].map(j => idx.reduce((s, i) => s + p.v[i][j], 0) / idx.length);
+    idx.forEach(i => { p.v[i] = p.v[i].map((x, j) => r3(c[j] + (x - c[j]) * f)); }); tidyPoly(p);
+  }));
 }

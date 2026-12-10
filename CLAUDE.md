@@ -24,7 +24,7 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 | `view.js` | three.js scene from the model: plate, parts, ghosts, cursor, grid patch | Change the model |
 | `camera.js` | Fly camera, ortho views, player scale, framing | Change the model |
 | `aim.js` | Pointer state and `cast()`, the aim ray | Contain tool logic |
-| `tools/<name>.js` | One tool each: `castOpts`, `aim`, `primary`, `secondary` (see `tools/shared.js`) | Call another tool's code |
+| `tools/<name>.js` | One tool each: `castOpts`, `aim`, `primary`, `secondary`, optional `scroll`, `gizmo`, `down`/`drag`/`up` (see `tools/shared.js`). Tools sharing a hotbar slot are listed in `GROUPS` in `tools/index.js` | Call another tool's code (shared helpers go in `shared.js`) |
 | `input.js` | Keys, mouse, pointer lock; routes clicks to the active tool | Contain tool logic |
 | `ui.js` | HUD, hotbar, inspector, palette, tooltip, toasts | Change the model except through `ops` |
 | `io.js` | Autosave, load, export (zip with 3MF + STL) | Depend on the scene |
@@ -33,7 +33,7 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 
 ## Terms
 
-Part, type (`box`, `cyl`, …), kind (`solid` or `hole`), hidden and locked (optional part flags), sym / mir / symc (mirror-twin link: group id, [sx, sz] flips, plane centre; twins are rewritten as mirrors of the edited part after every commit), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
+Part, type (`box`, `cyl`, `prism`, `poly` = editable solid: corners `v` relative to `p` plus faces `f`, …), component (a face, edge or corner: `{ pid, k: 'f'|'e'|'v', i }`; parts or components are selected, never both), kind (`solid` or `hole`), hidden and locked (optional part flags), sym / mir / symc (mirror-twin link: group id, [sx, sz] flips, plane centre; twins are rewritten as mirrors of the edited part after every commit), bed (`doc.bed`, the model's build boundary), parent (the part a hole moves with), point (`[x, y, z]` in mm), slot (filament colour 0–7), hit (where the aim ray lands), aim (what the tool would do; shown as the ghost), commit (one undo step), grid step, fit (printer clearance). Use these words exactly.
 
 ## Units and coordinates
 

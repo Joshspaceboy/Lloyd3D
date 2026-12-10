@@ -1,49 +1,80 @@
-// select/move tool: left click picks a part up and drops it; right click selects or cancels.
-import { partById, ext, bbox, groupBox } from '../model.js';
-import { st, selectOnly, toggleSelect, selIds } from '../state.js';
-import { fmtLen, unitLabel, toPrinter } from '../units.js';
-import { placeCenter } from '../grid.js';
-import { setGhost, ghostBox, highlightGizmo } from '../view.js';
-import { pickUp, drop, cancelHold, moveHeld, scaleParts, scaleHeld } from '../ops.js';
-import { cast, castGizmo } from '../aim.js';
+// select tool: click picks a face, edge or corner; dragging draws a box that selects the whole parts inside it.
+// Shift+click picks the whole part and Shift+drag carries it; Ctrl+click adds or removes. Shares hotbar slot 1 with Move.
+// Selected parts and components get the move arrows; E extrudes selected faces; Alt+scroll tapers them.
+import { doc, partById, ext, bbox, groupBox, compPts, compName } from '../model.js';
+import { st, selectOnly, toggleSelect, selIds, selectComps, toggleComp, compKey } from '../state.js';
+import { setGhost, ghostBox, ghostComp } from '../view.js';
+import { pickUp, drop, cancelHold, scaleParts, scaleHeld, taperComps } from '../ops.js';
+import { castComp, aimPx, toScreen, pointer } from '../aim.js';
 import { emit } from '../events.js';
-import { partName, ACCENT, scaleFactor } from './shared.js';
+import { partName, ACCENT, scaleFactor, gizmoTip, carryAim } from './shared.js';
+
+// largest extent of the selected components' points
+function compsSize() {
+  const pts = st.comps.flatMap(c => { const q = compPts(partById(c.pid), c); return q ? q.pts : []; }); if (pts.length < 2) return 0;
+  return Math.max(...[0, 1, 2].map(i => Math.max(...pts.map(w => w[i])) - Math.min(...pts.map(w => w[i]))));
+}
+// parts whose whole bounding box lies inside the screen rectangle r = [x0, y0, x1, y1] (canvas pixels)
+function partsInside(r) {
+  const [x0, x1] = [Math.min(r[0], r[2]), Math.max(r[0], r[2])], [y0, y1] = [Math.min(r[1], r[3]), Math.max(r[1], r[3])];
+  return doc.parts.filter(p => {
+    if (p.hidden) return false; const b = bbox(p);
+    for (let i = 0; i < 8; i++) {
+      const s = toScreen([i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]]);
+      if (!(s[2] < 1 && s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1)) return false;
+    }
+    return true;
+  }).map(p => p.id);
+}
 
 export default {
-  id: 'select', name: 'Move',
-  hint: 'Left click a part to pick it up, left click again to drop it. Right click selects. Shift+click adds to the selection. Drag the coloured arrows to move the selection along one axis. Alt+scroll resizes the selection or the part you carry.',
-  icon: '<path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+  id: 'select', name: 'Select', gizmo: true,
+  hint: 'Click picks a face, edge or corner. Drag a box to select whole parts. Shift+click picks the whole part; Shift+drag carries it. Ctrl+click adds or removes. Drag the arrows to move what is selected, E extrudes selected faces, Alt+scroll tapers faces or resizes parts. Press 1 again for Move.',
+  icon: '<path d="M5 3l13 7-6 1.5L9.5 18z"/><path d="M14 14l5 5" opacity=".6"/><path d="M3 21h4M3 17v4" opacity=".6"/>',
   castOpts: () => ({ holes: true }),
-  aim(hit, target) {
-    if (st.drag) { const P = toPrinter(st.drag.delta); setGhost('', null); return [`Moving ΔX ${fmtLen(P[0])} ΔY ${fmtLen(P[1])} ΔZ ${fmtLen(P[2])} ${unitLabel()}`]; }
-    const g = !st.held && st.selSet.size ? castGizmo() : null; highlightGizmo(g && g.key);
-    if (g) { setGhost('', null); return [g.kind === 'rot' ? `Click to turn 90° about ${g.key.slice(1).toUpperCase()}` : `Drag to move along ${g.key.toUpperCase()}`]; }
-    if (st.held) {
-      const hp = partById(st.held.id);
-      if (hit && hp) moveHeld(placeCenter(hit, ext(hp), hp.kind === 'hole' && !hit.floor), hit.pid);
-      setGhost('held' + st.held.id + (hp ? hp.p.join() : ''), hp ? g => ghostBox(g, bbox(hp), 0xffffff) : null);
-      return ['Click to drop', 'R rotates · right click cancels'];
+  aim(hit) {
+    const gt = gizmoTip(); if (gt) return gt;
+    if (st.held) return carryAim(hit, 'Release to drop');
+    if (st.boxSel) { setGhost('', null); return ['Release to select the parts inside', 'Ctrl adds to the selection']; }
+    const { comp } = castComp({ holes: true }), p = comp && partById(comp.pid);
+    if (!p) { setGhost('', null); return []; }
+    if (p.locked) { setGhost('', null); return [partName(p)]; }
+    const q = compPts(p, comp);
+    setGhost('sc' + compKey(comp) + JSON.stringify(q && q.pts), g => { if (q) ghostComp(g, q, ACCENT); });
+    return [compName(comp), 'click selects · Shift+click the whole part'];
+  },
+  // press: remember what was under the aim; a drag decides between carrying (Shift on a part) and box select
+  down(e) { return { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, at: aimPx(), pick: castComp({ holes: true }), mode: null }; },
+  drag(g, dist) {
+    if (!g.mode && dist > 5) {
+      const p = g.pick.comp && partById(g.pick.comp.pid);
+      if (g.shift && p) { if (p.locked) { g.mode = 'none'; return emit('toast', 'That part is locked'); } pickUp(p.id); g.mode = 'carry'; emit('ui'); }
+      else g.mode = !pointer.locked && g.at ? 'box' : 'none'; // in mouse-look a plain drag just turns the view
     }
-    if (target) { setGhost('sel' + target.id + JSON.stringify(target.p), g => ghostBox(g, bbox(target), ACCENT)); return [partName(target), 'click to pick up']; }
-    setGhost('', null); return [];
+    if (g.mode === 'box') { const m = aimPx(); if (m) { st.boxSel = [g.at[0], g.at[1], m[0], m[1]]; emit('boxsel', st.boxSel); } }
   },
-  primary(e) {
-    if (st.held) return drop();
-    const h = cast({ holes: true }); const p = h && h.pid ? partById(h.pid) : null;
-    if (e.shiftKey) { if (p) { toggleSelect(p.id); emit('ui'); } return; }
-    if (p && p.locked) { selectOnly(p.id); emit('ui'); return emit('toast', 'That part is locked'); }
-    if (p) pickUp(p.id); else { selectOnly(null); emit('ui'); }
+  up(g, moved) {
+    if (g.mode === 'carry') { if (st.held) drop(); return; }
+    if (g.mode === 'box') {
+      const ids = st.boxSel ? partsInside(st.boxSel) : []; st.boxSel = null; emit('boxsel', null);
+      if (g.ctrl) ids.forEach(id => { if (!st.selSet.has(id)) toggleSelect(id); }); else { selectOnly(null); ids.forEach(id => toggleSelect(id)); }
+      emit('ui'); if (ids.length) emit('toast', `${ids.length} part${ids.length === 1 ? '' : 's'} selected`); return;
+    }
+    if (g.mode === 'none' || moved) return;
+    const c = g.pick.comp, p = c && partById(c.pid);
+    if (!p) { if (!g.ctrl) selectOnly(null); }
+    else if (g.shift) { if (g.ctrl) toggleSelect(p.id); else selectOnly(p.id); }
+    else if (g.ctrl) { if (st.selSet.size) toggleSelect(p.id); else toggleComp(c); }
+    else selectComps([c]);
+    emit('ui');
   },
-  // Alt+scroll: resize the carried part, or the selection about its bottom centre
+  primary(e) { const g = this.down(e); this.up(g, false); }, // a tap with no press/release tracking (touch)
+  secondary() { if (st.held) return cancelHold(); selectOnly(null); emit('ui'); },
+  // Alt+scroll: taper the selected components, or resize the carried part or the selected parts
   scroll(dir) {
     if (st.held) { const hp = partById(st.held.id); if (hp) scaleHeld(scaleFactor(Math.max(...ext(hp)), dir)); return; }
-    const ids = selIds(); if (!ids.length) return emit('toast', 'Select parts first, then Alt+scroll to resize');
+    if (st.comps.length) { const L = compsSize(); return L > 0 ? taperComps(st.comps, scaleFactor(L, dir)) : emit('toast', 'Taper needs a face or an edge'); }
+    const ids = selIds(); if (!ids.length) return emit('toast', 'Select something first, then Alt+scroll');
     const bb = groupBox(ids); scaleParts(ids, scaleFactor(Math.max(...bb.max.map((v, i) => v - bb.min[i])), dir));
-  },
-  secondary(e) {
-    if (st.held) return cancelHold();
-    const h = cast({ holes: true }); const p = h && h.pid ? partById(h.pid) : null;
-    if (e.shiftKey) { if (p) toggleSelect(p.id); } else selectOnly(p ? p.id : null);
-    emit('ui');
   }
 };

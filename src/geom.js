@@ -7,7 +7,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { bbox, overlap } from './model.js';
+import { bbox, overlap, polyOf } from './model.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -15,7 +15,8 @@ const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
 // geometry of one primitive part, in world space; grow enlarges it slightly (used for cutters)
 export function geoOf(p, grow = 0) {
   let g;
-  if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
+  if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
+  else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else {
     // prisms: an n-sided cylinder with flat faces; cylinders: smooth with enough segments for printing
     g = new THREE.CylinderGeometry(p.d / 2 + grow / 2, p.d / 2 + grow / 2, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
@@ -23,6 +24,27 @@ export function geoOf(p, grow = 0) {
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
   g.translate(p.p[0], p.p[1], p.p[2]); return g;
+}
+
+// an editable solid's faces as flat-shaded triangles (each face fanned from its first corner), around the origin;
+// grow enlarges it slightly about its centre
+function polyGeo(v, f, grow = 0) {
+  const m = Math.max(1e-6, ...v.flat().map(Math.abs)), s = 1 + grow / (2 * m), pos = [];
+  for (const loop of f) for (let i = 1; i + 1 < loop.length; i++) for (const j of [loop[0], loop[i], loop[i + 1]]) pos.push(v[j][0] * s, v[j][1] * s, v[j][2] * s);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
+}
+// geometry for picking components: the uncut part's triangles, and faceOf[triangle] = the face it belongs to
+// (cylinders: 0 low cap, 1 high cap, 2 side)
+export function pickGeo(p) {
+  if (p.type === 'cyl') {
+    const g = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)), faceOf = new Int32Array(g.index.count / 3);
+    for (const gr of g.groups) for (let t = gr.start / 3; t < (gr.start + gr.count) / 3; t++) faceOf[t] = [2, 1, 0][gr.materialIndex];
+    if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
+    g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
+  }
+  const P = polyOf(p), g = polyGeo(P.v, P.f), faceOf = [];
+  P.f.forEach((loop, fi) => { for (let i = 1; i + 1 < loop.length; i++) faceOf.push(fi); });
+  g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
 }
 
 const ev = new Evaluator(); ev.useGroups = false;
@@ -76,7 +98,7 @@ export function unionGeometries(geos) {
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), hs = holes.filter(h => overlap(bb, bbox(h)));
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.h, q.axis, q.sides];
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.h, q.axis, q.sides, q.v, q.f];
   const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   let geo = null;

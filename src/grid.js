@@ -40,6 +40,7 @@ function featureNear(p, k) {
       const holeMouth = part.kind === 'hole' && part.type !== 'box' && mids === 2 && [a, b, c]['xyz'.indexOf(part.axis)] !== 1;
       consider(pt, holeMouth ? 'hole centre' : FEATURE[mids]);
     }
+    if (part.type === 'poly') part.v.forEach(w => consider(w.map((x, i) => x + part.p[i]), 'corner')); // an editable solid's own corners
   }
   if (k === 1) { const b = bedWorld(), x = b.w / 2, z = b.d / 2; consider([0, 0, 0], 'bed centre'); [[-x, -z], [x, -z], [-x, z], [x, z]].forEach(([a, c]) => consider([a, 0, c], 'bed corner')); }
   return best;

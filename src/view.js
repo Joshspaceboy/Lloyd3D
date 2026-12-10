@@ -122,6 +122,23 @@ export function ghostBox(g, bb, color) {
   geo.translate(...bb.min.map((v, i) => (v + bb.max[i]) / 2));
   g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }))); geo.dispose();
 }
+// a component (from compPts): a face is filled and outlined with its corners as dots, an edge is a line,
+// a corner a dot, a cylinder side two rings
+export function ghostComp(g, q, color) {
+  const V = q.pts.map(w => new V3(...w)), lineMat = () => new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
+  const dots = pts => { const o = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), new THREE.PointsMaterial({ color, size: 9, sizeAttenuation: false, depthTest: false, transparent: true })); o.renderOrder = 12; g.add(o); };
+  if (q.side) { const h = V.length / 2; [V.slice(0, h), V.slice(h)].forEach(r => { const o = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(r), lineMat()); o.renderOrder = 12; g.add(o); }); return; }
+  if (q.loop) {
+    const pos = []; for (let i = 1; i + 1 < V.length; i++) [V[0], V[i], V[i + 1]].forEach(v => pos.push(v.x, v.y, v.z));
+    const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const fill = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    fill.renderOrder = 11; g.add(fill);
+    const o = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(V), lineMat()); o.renderOrder = 12; g.add(o);
+    if (V.length <= 16) dots(V); return;
+  }
+  if (V.length === 2) { const o = new THREE.Line(new THREE.BufferGeometry().setFromPoints(V), lineMat()); o.renderOrder = 12; g.add(o); }
+  dots(V);
+}
 export function ghostEdges(g, edges, color) { g.add(new THREE.LineSegments(edges.clone(), new THREE.LineBasicMaterial({ color, depthTest: false }))); }
 
 /* cursor ring and local snap-grid patch on the aimed face */
@@ -159,6 +176,14 @@ export function showSelection(boxes, key) {
   for (const o of [...selGroup.children]) { selGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
   boxes.forEach(bb => ghostBox(selGroup, bb, 0xffb070));
 }
+// selected components (list of compPts results)
+const compGroup = new THREE.Group(); scene.add(compGroup);
+let compKeyNow = '';
+export function showComps(list, key) {
+  if (key === compKeyNow) return; compKeyNow = key;
+  for (const o of [...compGroup.children]) { compGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  list.forEach(q => ghostComp(compGroup, q, 0xffb070));
+}
 
 /* gizmo: three arrows along printer X (red), Y (green) and Z (blue). handle.userData.dir = world direction. */
 export const gizmo = new THREE.Group(); gizmo.visible = false; scene.add(gizmo);
@@ -182,8 +207,9 @@ const gizmoPick = [];
   plate.userData = { key, dir, mat, color, kind: 'rot', axis: a, gizmo: plate };
   gizmo.add(plate); gizmoPick.push(plate);
 });
-export const gizmoPickables = () => gizmo.visible ? gizmoPick : [];
-export function placeGizmo(center, size) { if (!center) { gizmo.visible = false; return; } gizmo.visible = true; gizmo.position.set(...center); gizmo.scale.setScalar(size); gizmo.updateMatrixWorld(true); }
+export const gizmoPickables = () => gizmo.visible ? gizmoPick.filter(m => m.visible) : [];
+// rot = show the rotate plates (parts only; components just move)
+export function placeGizmo(center, size, rot = true) { if (!center) { gizmo.visible = false; return; } gizmo.visible = true; gizmo.children.forEach(h => { if (h.userData.kind === 'rot') h.visible = rot; }); gizmo.position.set(...center); gizmo.scale.setScalar(size); gizmo.updateMatrixWorld(true); }
 export function highlightGizmo(key) { gizmo.children.forEach(h => h.userData.mat.color.set(h.userData.key === key ? 0xffffff : h.userData.color)); }
 
 /* symmetry lines: a line across the bed and a faint wall for each active mirror plane */

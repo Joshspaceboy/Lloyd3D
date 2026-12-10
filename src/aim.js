@@ -4,6 +4,8 @@ import { st } from './state.js';
 import { canvas, pickables, gizmoPickables } from './view.js';
 import { cam, reach } from './camera.js';
 import { axisN } from './grid.js';
+import { partById, polyOf } from './model.js';
+import { pickGeo } from './geom.js';
 
 const V3 = THREE.Vector3;
 // locked = mouse-look active; lockOk = browser allows it; mouse = cursor position on the canvas, or null
@@ -44,4 +46,29 @@ export function aimAlong(origin, dir) {
   const R = ray.ray, w0 = origin.clone().sub(R.origin), b = dir.dot(R.direction), d = dir.dot(w0), e = R.direction.dot(w0), den = 1 - b * b;
   if (Math.abs(den) < 1e-6) return null;
   return (b * e - d) / den;
+}
+
+// canvas pixel position [x, y, depth] of a world point (depth > 1 = behind the camera), and of the aim (the cursor, or the centre in mouse-look)
+export function toScreen(w) { const v = new THREE.Vector3(...w).project(cam()); return [(v.x + 1) / 2 * canvas.clientWidth, (1 - v.y) / 2 * canvas.clientHeight, v.z]; }
+export const aimPx = () => pointer.locked ? [canvas.clientWidth / 2, canvas.clientHeight / 2] : pointer.mouse ? [pointer.mouse.x, pointer.mouse.y] : null;
+// distance from screen point m to the segment a-b
+function segDist(m, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / L)) : 0; return Math.hypot(m[0] - a[0] - t * dx, m[1] - a[1] - t * dy); }
+// the component under the aim: { hit, comp } (comp null when the aim isn't on a part). The face under the aim wins
+// unless one of its corners (10 px) or edges (7 px) is right under the cursor (facesOnly: always the face).
+const pickMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+let pickKey = '', pickFaces = [];
+export function castComp(opts = {}, facesOnly = false) {
+  const hit = cast(opts), p = hit && hit.pid ? partById(hit.pid) : null; if (!p) return { hit, comp: null };
+  const key = JSON.stringify(p);
+  if (key !== pickKey) { pickKey = key; pickMesh.geometry.dispose(); const g = pickGeo(p); pickMesh.geometry = g.geo; pickFaces = g.faceOf; }
+  const h = ray.intersectObject(pickMesh, false)[0]; if (!h) return { hit, comp: null };
+  const fi = pickFaces[h.faceIndex], m = aimPx();
+  if (p.type !== 'cyl' && m && !facesOnly) {
+    const P = polyOf(p), loop = P.f[fi], scr = loop.map(i => toScreen(P.v[i].map((x, j) => x + p.p[j])));
+    let best = null, bd = 10;
+    loop.forEach((vi, j) => { const d = Math.hypot(scr[j][0] - m[0], scr[j][1] - m[1]); if (d < bd) { bd = d; best = { pid: p.id, k: 'v', i: vi }; } });
+    if (!best) { bd = 7; loop.forEach((vi, j) => { const j2 = (j + 1) % loop.length, d = segDist(m, scr[j], scr[j2]); if (d < bd) { bd = d; best = { pid: p.id, k: 'e', i: [vi, loop[j2]].sort((a, b) => a - b) }; } }); }
+    if (best) return { hit, comp: best };
+  }
+  return { hit, comp: { pid: p.id, k: 'f', i: fi } };
 }
