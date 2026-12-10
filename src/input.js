@@ -7,7 +7,7 @@ import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById } from './model.js';
 import { on, emit } from './events.js';
@@ -29,6 +29,7 @@ let gdrag = null; // { dir, origin, t0 }
 function startGizmoDrag() {
   if (st.tool !== 'select' || st.held || !st.selSet.size) return false;
   const g = castGizmo(); if (!g) return false;
+  if (g.kind === 'rot') { rotateParts(selIds(), g.axis); return true; } // rotate plate: a quarter turn, no drag
   const bb = groupBox(selIds()); if (!bb) return false;
   const origin = new THREE.Vector3(...bb.min.map((v, i) => (v + bb.max[i]) / 2)), t0 = aimAlong(origin, g.dir);
   if (t0 === null || !beginDrag(selIds())) return false;
@@ -143,7 +144,7 @@ export function bindInput() {
     else if (k === 'r') {
       if (st.held) rotateHeld();
       else if (st.tool === 'shape' && st.shape === 'box') { st.box = [st.box[2], st.box[1], st.box[0]]; emit('ui'); }
-      else if (st.tool === 'shape' && st.shape === 'cyl') { st.cyl.axis = { y: 'x', x: 'z', z: 'y' }[st.cyl.axis]; emit('ui'); }
+      else if (st.tool === 'shape' && st.shape !== 'box') { const c = st[st.shape]; c.axis = { y: 'x', x: 'z', z: 'y' }[c.axis]; emit('ui'); }
       else if (st.sel) rotateSelected();
     }
     else if (k === 'x') { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); }

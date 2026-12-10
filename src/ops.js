@@ -31,12 +31,24 @@ export function deleteParts(ids) {
   commit(() => { doc.parts = doc.parts.filter(q => !del.has(q.id) && !del.has(q.parent)); });
 }
 
-function rotatePart(p, about) {
-  if (p.type === 'box') p.s = [p.s[2], p.s[1], p.s[0]]; else if (p.axis !== 'y') p.axis = p.axis === 'x' ? 'z' : 'x';
-  if (about) { const dx = p.p[0] - about[0], dz = p.p[2] - about[2]; p.p = [r3(about[0] - dz), p.p[1], r3(about[2] + dx)]; }
+// quarter turn of a part about world axis a (0 x, 1 y, 2 z), around pivot (or in place); dir = +1 or -1
+const UV = [[1, 2], [2, 0], [0, 1]];
+function rotate90(p, a, pivot, dir = 1) {
+  const [u, v] = UV[a];
+  if (pivot) { const du = p.p[u] - pivot[u], dv = p.p[v] - pivot[v], np = p.p.slice(); np[u] = r3(pivot[u] - dir * dv); np[v] = r3(pivot[v] + dir * du); p.p = np; }
+  if (p.type === 'box') { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
+  else { const ai = AX.indexOf(p.axis); if (ai === u) p.axis = AX[v]; else if (ai === v) p.axis = AX[u]; }
 }
+// R key: quarter turn about the vertical axis
+function rotatePart(p, about) { rotate90(p, 1, about, -1); }
 function rotateWithKids(p) { rotatePart(p); kids(p.id).forEach(k => rotatePart(k, p.p)); }
 export function rotateSelected() { const p = partById(st.sel); if (p) commit(() => rotateWithKids(p)); }
+// rotate plates: quarter turn of the selection (and its holes) about world axis a, around the selection's centre
+export function rotateParts(ids, a) {
+  const m = moveSet(ids); if (!m.length) return emit('toast', 'That part is locked');
+  const bb = groupBox(m), c = bb.min.map((v, i) => (v + bb.max[i]) / 2);
+  commit(() => m.forEach(id => rotate90(partById(id), a, c, 1)));
+}
 export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p); changed(); }
 
 export function pushPull(aim, dir) {
@@ -83,7 +95,7 @@ export function movePartMin(id, x, y, z) {
 export function resizePart(id, v) {
   const p = partById(id); if (!p) return; const bb = bbox(p);
   if (p.type === 'box') commit(() => { p.s = [v.w, v.h, v.d]; p.p = [r3(bb.min[0] + v.w / 2), r3(bb.min[1] + v.h / 2), r3(bb.max[2] - v.d / 2)]; });
-  else commit(() => { p.d = v.dia; p.h = v.h; p.axis = v.axis; const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
+  else commit(() => { p.d = v.dia; p.h = v.h; p.axis = v.axis; if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
 }
 export function duplicatePart(id) {
   const p = partById(id); if (!p) return;

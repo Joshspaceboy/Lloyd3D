@@ -12,7 +12,9 @@ export function geoOf(p, grow = 0) {
   let g;
   if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else {
-    g = new THREE.CylinderGeometry(p.d / 2 + grow / 2, p.d / 2 + grow / 2, p.h + grow, segs(p.d));
+    // prisms: an n-sided cylinder with flat faces; cylinders: smooth with enough segments for printing
+    g = new THREE.CylinderGeometry(p.d / 2 + grow / 2, p.d / 2 + grow / 2, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
+    if (p.type === 'prism') { g = g.toNonIndexed(); g.computeVertexNormals(); }
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
   g.translate(p.p[0], p.p[1], p.p[2]); return g;

@@ -8,7 +8,7 @@ import push from './push.js';
 import paint from './paint.js';
 import measure from './measure.js';
 import erase from './erase.js';
-import { partById } from '../model.js';
+import { partById, typeName } from '../model.js';
 import { st, prefs } from '../state.js';
 import { cancelHold } from '../ops.js';
 import { invalidateGhost } from '../view.js';
@@ -26,7 +26,7 @@ export function setTool(id) { if (st.held) cancelHold(); st.tool = id; st.measur
 export function pick() {
   const h = cast({ holes: true }); const p = h && h.pid ? partById(h.pid) : null; if (!p) return;
   if (p.kind === 'solid') st.active = p.color;
-  if (p.type === 'box') st.box = p.s.slice(); else st.cyl = { d: p.d, h: p.h, axis: p.axis };
+  if (p.type === 'box') st.box = p.s.slice(); else if (p.type === 'prism') st.prism = { d: p.d, h: p.h, axis: p.axis, sides: p.sides }; else st.cyl = { d: p.d, h: p.h, axis: p.axis };
   setShape(p.type); if (st.tool !== 'shape') setTool('shape');
-  st.hole = p.kind === 'hole'; emit('ui'); emit('toast', `Picked ${p.type === 'box' ? 'box' : 'cylinder'} size and slot ${st.active + 1}`);
+  st.hole = p.kind === 'hole'; emit('ui'); emit('toast', `Picked ${typeName(p).toLowerCase()} size and slot ${st.active + 1}`);
 }

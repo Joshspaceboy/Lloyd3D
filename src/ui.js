@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName } from './model.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR } from './state.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
@@ -118,6 +118,7 @@ export function syncPanel() {
   document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
   const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
   setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
+  setLen('xd', st.prism.d); setLen('xh', st.prism.h); setVal('xs', st.prism.sides); setVal('xax', st.prism.axis);
   $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
@@ -127,13 +128,14 @@ export function syncPanel() {
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
     const ids = selIds(), multi = ids.length > 1, allLocked = ids.every(id => (partById(id) || {}).locked);
-    $('partTitle').textContent = multi ? `${ids.length} parts selected` : (p.kind === 'hole' ? 'Hole ' : p.type === 'box' ? 'Box ' : 'Cylinder ') + p.id + (p.locked ? ' (locked)' : '');
+    $('partTitle').textContent = multi ? `${ids.length} parts selected` : (p.kind === 'hole' ? 'Hole' : typeName(p)) + ' ' + p.id + (p.locked ? ' (locked)' : '');
     $('pkRow').hidden = multi; $('pDup').hidden = multi; $('pRot').hidden = multi;
     $('pLock').textContent = allLocked ? 'Unlock' : 'Lock';
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
-    $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || p.type !== 'cyl';
+    $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || p.type === 'box'; $('pSidesF').hidden = multi || p.type !== 'prism';
+    if (p.type === 'prism') setVal('psides', p.sides);
     if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
     $('pcol').hidden = !multi && p.kind === 'hole';
@@ -175,6 +177,8 @@ export function bindPanel() {
   ['bw', 'bd', 'bh'].forEach(id => $(id).onchange = boxIn);
   const cylIn = () => { const d = numLen('cd'), h = numLen('ch'); if (d > 0 && h > 0) st.cyl = { d, h, axis: $('cax').value }; syncPanel(); };
   ['cd', 'ch', 'cax'].forEach(id => $(id).onchange = cylIn);
+  const prismIn = () => { const d = numLen('xd'), h = numLen('xh'), s = Math.round(num('xs')); if (d > 0 && h > 0 && s >= 3 && s <= 64) st.prism = { d, h, sides: s, axis: $('xax').value }; syncPanel(); };
+  ['xd', 'xh', 'xs', 'xax'].forEach(id => $(id).onchange = prismIn);
   $('holeMode').onchange = e => { st.hole = e.target.checked; syncPanel(); };
   $('snapCk').onchange = e => { st.snap = e.target.checked; invalidateGrid(); syncPanel(); };
   $('snapPartsCk').onchange = e => { st.snapParts = e.target.checked; syncPanel(); };
@@ -196,9 +200,9 @@ export function bindPanel() {
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
     if (p.type === 'box') { const w = numLen('pw'), d = numLen('pd'), h = numLen('ph'); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
-    else { const dia = numLen('pdia'), h = numLen('phh'); if (!(dia > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value }); }
+    else { const dia = numLen('pdia'), h = numLen('phh'), sides = p.type === 'prism' ? Math.round(num('psides')) : 0; if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64))) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides }); }
   };
-  ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax'].forEach(id => $(id).onchange = sizeIn);
+  ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides'].forEach(id => $(id).onchange = sizeIn);
   $('pDup').onclick = () => { if (st.sel) ops.duplicatePart(st.sel); };
   $('pRot').onclick = () => ops.rotateSelected();
   $('pBed').onclick = () => { const ids = selIds(); if (ids.length === 1) ops.dropToBed(ids[0]); else if (ids.length) ops.moveParts(ids, [0, -groupBox(ids).min[1], 0]); };

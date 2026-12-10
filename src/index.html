@@ -142,6 +142,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cyl">
       <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     </div>
+    <div data-for="shape-prism">
+      <div class="f3"><label class="fl"><span>Ø corners <span class="u">mm</span></span><input class="inp" id="xd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="xh" type="number" step="any" min="0.1"></label><label class="fl">Sides<input class="inp" id="xs" type="number" step="1" min="3" max="64"></label></div>
+      <label class="fl" style="margin-bottom:8px">Axis<select class="inp" id="xax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label>
+    </div>
     <div data-for="shape"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
     <div data-for="drill">
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
@@ -158,6 +162,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3"><label class="fl">X min<input class="inp" id="px" type="number" step="any"></label><label class="fl">Y min<input class="inp" id="py" type="number" step="any"></label><label class="fl">Z min<input class="inp" id="pz" type="number" step="any"></label></div>
     <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
     <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
     <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button></div>
     <p class="hint">Shift+click adds parts to the selection. Drag the coloured arrows to move along one axis. Delete removes, J hides, L locks.</p>

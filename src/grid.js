@@ -37,7 +37,7 @@ function featureNear(p, k) {
     for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) for (let c = 0; c < 3; c++) {
       const mids = (a === 1) + (b === 1) + (c === 1); if (mids === 3) continue;
       const pt = [vals[0][a], vals[1][b], vals[2][c]];
-      const holeMouth = part.kind === 'hole' && part.type === 'cyl' && mids === 2 && [a, b, c]['xyz'.indexOf(part.axis)] !== 1;
+      const holeMouth = part.kind === 'hole' && part.type !== 'box' && mids === 2 && [a, b, c]['xyz'.indexOf(part.axis)] !== 1;
       consider(pt, holeMouth ? 'hole centre' : FEATURE[mids]);
     }
   }

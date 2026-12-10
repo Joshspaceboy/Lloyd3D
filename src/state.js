@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 export const st = {
   tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
-  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, drill: { i: 1, d: 3.4, depth: 0 },
+  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0 },
   scale: 1, view: 'fly', sel: null, overhang: false, active: 0,
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
   held: null, measure: [], cursorMode: false, aim: null,

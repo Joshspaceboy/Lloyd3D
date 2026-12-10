@@ -35,7 +35,7 @@ export function castGizmo() {
   const list = gizmoPickables(); if (!list.length || !aimNDC()) return null;
   ray.setFromCamera(ndc, cam());
   const hits = ray.intersectObjects(list, false); if (!hits.length) return null;
-  const h = hits[0].object.userData.gizmo; return { key: h.userData.key, dir: h.userData.dir.clone() };
+  const h = hits[0].object.userData.gizmo; return { key: h.userData.key, dir: h.userData.dir.clone(), kind: h.userData.kind || 'move', axis: h.userData.axis };
 }
 // position along a line (origin, unit dir) closest to the aim ray; null when they are parallel
 export function aimAlong(origin, dir) {

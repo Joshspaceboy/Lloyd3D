@@ -9,7 +9,8 @@
 import { st } from '../state.js';
 import { curGrid } from '../grid.js';
 
-export const partName = p => (p.kind === 'hole' ? 'Hole' : p.type === 'box' ? 'Box' : 'Cylinder') + ' ' + p.id + (p.locked ? ' (locked)' : '');
+import { typeName } from '../model.js';
+export const partName = p => (p.kind === 'hole' ? 'Hole' : typeName(p)) + ' ' + p.id + (p.locked ? ' (locked)' : '');
 export const HOLE_RED = 0xff5a4e;
 // resize factor that changes the largest dimension L by one grid step (keeps proportions)
 export function scaleFactor(L, dir) { const step = st.snap ? curGrid() : 1; return Math.max(step, L + dir * step) / L; }

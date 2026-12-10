@@ -17,7 +17,7 @@ export default {
   aim(hit, target) {
     if (st.drag) { const P = toPrinter(st.drag.delta); setGhost('', null); return [`Moving ΔX ${fmtLen(P[0])} ΔY ${fmtLen(P[1])} ΔZ ${fmtLen(P[2])} ${unitLabel()}`]; }
     const g = !st.held && st.selSet.size ? castGizmo() : null; highlightGizmo(g && g.key);
-    if (g) { setGhost('', null); return [`Drag to move along ${g.key.toUpperCase()}`]; }
+    if (g) { setGhost('', null); return [g.kind === 'rot' ? `Click to turn 90° about ${g.key.slice(1).toUpperCase()}` : `Drag to move along ${g.key.toUpperCase()}`]; }
     if (st.held) {
       const hp = partById(st.held.id);
       if (hit && hp) moveHeld(placeCenter(hit, ext(hp), hp.kind === 'hole' && !hit.floor), hit.pid);

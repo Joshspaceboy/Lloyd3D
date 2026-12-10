@@ -173,6 +173,15 @@ const gizmoPick = [];
   h.quaternion.copy(q); h.userData = { key, dir, mat, color }; pick.userData = { gizmo: h };
   gizmo.add(h); gizmoPick.push(pick);
 });
+// rotate plates: one flat square per axis, sitting between the other two arrows; click = quarter turn
+[['rx', 0, [0, 0.5, -0.5], 0xe5533d], ['rz', 1, [0.5, 0, -0.5], 0x4a8cff], ['ry', 2, [0.5, 0.5, 0], 0x4fbf6a]].forEach(([key, a, pos, color]) => {
+  const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.75, side: THREE.DoubleSide });
+  const geo = new THREE.PlaneGeometry(0.2, 0.2); if (a === 0) geo.rotateY(Math.PI / 2); else if (a === 1) geo.rotateX(-Math.PI / 2);
+  const plate = new THREE.Mesh(geo, mat); plate.position.set(...pos); plate.renderOrder = 21;
+  const dir = new V3(); dir.setComponent(a, 1);
+  plate.userData = { key, dir, mat, color, kind: 'rot', axis: a, gizmo: plate };
+  gizmo.add(plate); gizmoPick.push(plate);
+});
 export const gizmoPickables = () => gizmo.visible ? gizmoPick : [];
 export function placeGizmo(center, size) { if (!center) { gizmo.visible = false; return; } gizmo.visible = true; gizmo.position.set(...center); gizmo.scale.setScalar(size); gizmo.updateMatrixWorld(true); }
 export function highlightGizmo(key) { gizmo.children.forEach(h => h.userData.mat.color.set(h.userData.key === key ? 0xffffff : h.userData.color)); }

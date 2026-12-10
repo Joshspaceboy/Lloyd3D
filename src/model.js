@@ -15,7 +15,7 @@ export function replaceDoc(d) {
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && (p.type === 'box' ? Array.isArray(p.s) : p.type === 'cyl'));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && (p.type === 'box' ? Array.isArray(p.s) : ROUND.includes(p.type)));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -24,7 +24,16 @@ export const partById = id => doc.parts.find(p => p.id === id);
 export const kids = id => doc.parts.filter(p => p.parent === id);
 
 // extent of a part along x, y, z (world), in mm
-export function ext(p) { if (p.type === 'box') return p.s.slice(); const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e; }
+// part types with a diameter d, height h and axis (cylinder, and n-sided prism with sides)
+export const ROUND = ['cyl', 'prism'];
+export const typeName = p => ({ box: 'Box', cyl: 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism` })[p.type] || 'Part';
+// width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
+function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
+export function ext(p) {
+  if (p.type === 'box') return p.s.slice();
+  if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
+  const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
+}
 export function bbox(p) { const e = ext(p); return { min: p.p.map((v, i) => v - e[i] / 2), max: p.p.map((v, i) => v + e[i] / 2) }; }
 // bounding box around several parts (ids), or null
 export function groupBox(ids) {
