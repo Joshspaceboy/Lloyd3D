@@ -10,12 +10,12 @@ export default {
   id: 'erase', name: 'Delete',
   hint: 'Left click deletes the part or hole you aim at. Holes go with their part.',
   icon: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/>',
-  castOpts: () => ({ holes: st.showHoles }),
+  castOpts: () => ({ holes: true }),
   aim(hit, target) {
     if (!target) { setGhost('', null); return []; }
     setGhost('er' + target.id, g => ghostBox(g, bbox(target), HOLE_RED));
     return [`Delete ${partName(target)}`];
   },
-  primary() { const h = cast({ holes: st.showHoles }); if (h && h.pid) delPart(h.pid); },
+  primary() { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); },
   secondary() {}
 };

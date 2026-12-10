@@ -35,6 +35,8 @@ function tick() {
   const sp = view.showAimMarker(hit); if (sp) ui.showPos(sp);
   const target = hit && hit.pid ? partById(hit.pid) : null;
   showSelectionAndGizmo();
+  // hole outlines: the aimed hole and selected holes
+  const reveal = new Set(selIds()); if (target && target.kind === 'hole') reveal.add(target.id); view.revealHoles(reveal);
   const tip = tool.aim(hit, target) || [];
   if (hit && lastSnap && !st.drag) tip.push('snap: ' + lastSnap);
   if (st.tool !== 'measure') view.measLine.visible = false;
@@ -78,6 +80,6 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, doc: () => doc, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf
 };

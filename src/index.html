@@ -140,12 +140,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl">Width X<input class="inp" id="bw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="bd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="bh" type="number" step="any" min="0.1"></label></div>
     </div>
     <div data-for="shape-cyl">
-      <div class="f3"><label class="fl">Ø <span class="u">mm</span><input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+      <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     </div>
     <div data-for="shape"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
     <div data-for="drill">
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
-      <div class="f2"><label class="fl">Ø <span class="u">mm</span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
+      <div class="f2"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
     </div>
     <p class="hint" id="toolHint"></p>
     <div class="f2"><label class="ck"><input type="checkbox" id="snapCk"> Snap <span class="m">G</span></label><label class="ck"><input type="checkbox" id="snapPartsCk"> Snap to parts</label></div>
@@ -157,7 +157,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="seg" id="pkRow"><button id="pkSolid">Solid</button><button id="pkHole" class="h">Hole</button></div>
     <div class="f3"><label class="fl">X min<input class="inp" id="px" type="number" step="any"></label><label class="fl">Y min<input class="inp" id="py" type="number" step="any"></label><label class="fl">Z min<input class="inp" id="pz" type="number" step="any"></label></div>
     <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
-    <div class="f3" id="pCylF"><label class="fl">Ø <span class="u">mm</span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
     <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button></div>
     <p class="hint">Shift+click adds parts to the selection. Drag the coloured arrows to move along one axis. Delete removes, J hides, L locks.</p>
@@ -184,7 +184,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   <section>
     <h2>Print</h2>
     <label class="ck"><input type="checkbox" id="ovh"> Show overhangs over 45°</label>
-    <label class="ck"><input type="checkbox" id="shH" checked> Show hole ghosts</label>
+    <label class="ck"><input type="checkbox" id="shH"> Always show hole outlines</label>
     <p id="warn"></p>
     <div class="btns"><button class="btn" id="showHidden" hidden>Show hidden parts</button></div>
     <div class="btns"><button class="btn pri" id="exp">Download print files (.zip)</button><button class="btn" id="sample">Load sample</button><button class="btn warn" id="clear">Clear all</button></div>
@@ -234,7 +234,8 @@ kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;b
     <div class="keys">
       <div><kbd>W A S D</kbd> fly</div><div><kbd>Space</kbd> / <kbd>Shift</kbd> up / down</div>
       <div><kbd>Scroll</kbd> shrink or grow yourself</div><div><kbd>1</kbd>–<kbd>9</kbd> hotbar tools</div>
-      <div><kbd>Q</kbd> mouse-look or cursor</div><div>Hold <kbd>2</kbd> or <kbd>Alt</kbd>+<kbd>Scroll</kbd> change shape</div>
+      <div><kbd>Q</kbd> mouse-look or cursor</div><div>Press or hold <kbd>2</kbd> change shape</div>
+      <div><kbd>Alt</kbd>+<kbd>Scroll</kbd> resize the shape or selection</div><div><kbd>Shift</kbd>+click add to selection</div>
       <div><kbd>Left click</kbd> use tool</div><div><kbd>Right click</kbd> remove / push in / cancel</div>
       <div><kbd>Middle click</kbd> pick colour + size</div><div><kbd>R</kbd> rotate 90°</div>
       <div><kbd>G</kbd> snap · <kbd>[</kbd> <kbd>]</kbd> grid</div><div><kbd>H</kbd> hole mode · <kbd>C</kbd> next colour</div>

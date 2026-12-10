@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, snapshot, partById, kids, ext, bbox, sample, AX } from './model.js';
+import { doc, replaceDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX } from './model.js';
 import { st, selectOnly } from './state.js';
 import { curGrid } from './grid.js';
 import { r3 } from './units.js';
@@ -9,8 +9,15 @@ import { emit } from './events.js';
 const undoS = [], redoS = [];
 const changed = () => emit('changed');
 
-export function commit(fn) { undoS.push(snapshot()); if (undoS.length > 200) undoS.shift(); redoS.length = 0; fn(); changed(); }
-export function loadDoc(json) { const d = typeof json === 'string' ? JSON.parse(json) : json; replaceDoc(d); emit('loaded'); changed(); }
+let mergeKey = null, mergeAt = 0;
+export function commit(fn) { mergeKey = null; undoS.push(snapshot()); if (undoS.length > 200) undoS.shift(); redoS.length = 0; fn(); changed(); }
+// like commit, but repeated calls with the same key within 800 ms join one undo step (scroll-resizing)
+export function commitMerged(key, fn) {
+  const now = performance.now();
+  if (key === mergeKey && now - mergeAt < 800) { mergeAt = now; fn(); changed(); return; }
+  commit(fn); mergeKey = key; mergeAt = now;
+}
+export function loadDoc(json) { mergeKey = null; const d = typeof json === 'string' ? JSON.parse(json) : json; replaceDoc(d); emit('loaded'); changed(); }
 export function undo() { if (st.held) return; if (!undoS.length) return emit('toast', 'Nothing to undo'); redoS.push(snapshot()); loadDoc(undoS.pop()); }
 export function redo() { if (st.held) return; if (!redoS.length) return emit('toast', 'Nothing to redo'); undoS.push(snapshot()); loadDoc(redoS.pop()); }
 
@@ -119,3 +126,22 @@ export function dragTo(delta) {
 }
 export function endDrag() { const d = st.drag; st.drag = null; if (d && d.delta.some(v => v)) { undoS.push(d.before); redoS.length = 0; } changed(); }
 export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc(d.before); }
+
+// resizing: scale parts (and their holes) by f about a pivot; sizes never go below 0.1 mm
+function scalePart(p, f, pivot) {
+  p.p = p.p.map((v, i) => r3(pivot[i] + (v - pivot[i]) * f));
+  if (p.type === 'box') p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
+  else { p.d = r3(Math.max(0.1, p.d * f)); p.h = r3(Math.max(0.1, p.h * f)); }
+}
+const bottomCentre = bb => [(bb.min[0] + bb.max[0]) / 2, bb.min[1], (bb.min[2] + bb.max[2]) / 2];
+// scale the selection about the bottom centre of its bounding box, so it stays on the bed
+export function scaleParts(ids, f) {
+  const m = moveSet(ids); if (!m.length) return emit('toast', 'That part is locked');
+  const pivot = bottomCentre(groupBox(m));
+  commitMerged('scale:' + [...ids].sort().join(','), () => m.forEach(id => scalePart(partById(id), f, pivot)));
+}
+// scale the part being carried (recorded with the move when it is dropped)
+export function scaleHeld(f) {
+  const hp = partById(st.held.id); if (!hp) return; const pivot = bottomCentre(bbox(hp));
+  [hp, ...kids(hp.id)].forEach(p => scalePart(p, f, pivot)); changed();
+}

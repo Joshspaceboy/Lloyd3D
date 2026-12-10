@@ -30,6 +30,11 @@ check('boots with the sample bracket', (await parts()) === 6);
 
 await L("__lloyd.setView('top')"); await wait(300);
 check('top view', (await L('__lloyd.st.view')) === 'top');
+check('hole outlines are hidden by default', !(await L('__lloyd.holeOutlineVisible(3)')));
+await L("__lloyd.setTool('select')"); await at([-20, 5, 3]); await wait(150);
+check('aiming at a hole shows its outline', await L('__lloyd.holeOutlineVisible(3)'));
+await page.mouse.move(640, 760); await wait(150);
+check('the outline hides again when you look away', !(await L('__lloyd.holeOutlineVisible(3)')));
 
 check('hotbar has 9 slots with Shape in slot 2', (await L('__lloyd.prefs.hotbar.length')) === 9 && (await L('__lloyd.prefs.hotbar[1]')) === 'shape');
 await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'box'");
@@ -40,8 +45,12 @@ check('box tool places a box on the plate', (await parts()) === 7 && nb.type ===
 await at([-60, 0, -30]);
 await page.keyboard.press('Digit2'); await wait(150);
 check('pressing the Shape key again swaps to cylinder', (await L('__lloyd.st.shape')) === 'cyl');
-await page.mouse.move(400, 300); await page.keyboard.down('Alt'); await page.mouse.wheel(0, 100); await page.keyboard.up('Alt'); await wait(150);
-check('Alt+scroll swaps the shape back', (await L('__lloyd.st.shape')) === 'box');
+await page.keyboard.press('Digit2'); await wait(150);
+check('pressing it again swaps back to box', (await L('__lloyd.st.shape')) === 'box');
+await page.mouse.move(400, 300); await page.keyboard.down('Alt'); await page.mouse.wheel(0, -100); await page.keyboard.up('Alt'); await wait(150);
+check('Alt+scroll up grows the shape by one grid step, keeping proportions', JSON.stringify(await L('__lloyd.st.box')) === JSON.stringify([21, 10.5, 21]), JSON.stringify(await L('__lloyd.st.box')));
+await page.keyboard.down('Alt'); await page.mouse.wheel(0, 100); await page.keyboard.up('Alt'); await wait(150);
+check('Alt+scroll down shrinks it back', JSON.stringify(await L('__lloyd.st.box')) === JSON.stringify([20, 10, 20]), JSON.stringify(await L('__lloyd.st.box')));
 await page.keyboard.down('Digit2'); await wait(400);
 check('holding the Shape key opens the wheel', (await L("!document.getElementById('wheel').hidden")));
 await page.mouse.move(400, 300); await page.mouse.move(470, 300); await wait(100);
@@ -110,6 +119,11 @@ const p1b = await part(1), p6b = await part(6), h3b = await part(3), dx = p1b.p[
 check('dragging the X arrow moves the whole selection along X', dx > 0 && Number.isInteger(dx) && p6b.p[0] - p6.p[0] === dx && h3b.p[0] - h3.p[0] === dx && p1b.p[1] === p1.p[1] && p1b.p[2] === p1.p[2], JSON.stringify([p1.p, p1b.p, p6b.p]));
 await page.keyboard.press('z'); await wait(200);
 check('one undo reverts the whole drag', (await part(1)).p[0] === p1.p[0] && (await part(6)).p[0] === p6.p[0]);
+await page.mouse.move(300, 560); await page.keyboard.down('Alt'); await page.mouse.wheel(0, -100); await wait(60); await page.mouse.wheel(0, -100); await page.keyboard.up('Alt'); await wait(150);
+const s1 = await part(1), s6 = await part(6), s3 = await part(3);
+check('Alt+scroll resizes the selection, holes included, staying on the bed', s1.s[0] > 60 && s6.s[0] > 20 && s3.d > 4.5 && Math.abs((s1.p[1] - s1.s[1] / 2)) < 0.002, JSON.stringify([s1.s, s1.p, s6.s, s3.d]));
+await page.keyboard.press('z'); await wait(200);
+check('one undo reverts several resize notches', (await part(1)).s[0] === 60 && (await part(6)).s[0] === 20 && (await part(3)).d === 4.5);
 await page.fill('#cx', '100'); await page.press('#cx', 'Enter'); await wait(200);
 check('typing in the coordinate box moves the selection', Math.abs(Math.min((await part(1)).p[0] - 30, (await part(6)).p[0] - 10) - 100) < 1e-6, JSON.stringify([(await part(1)).p, (await part(6)).p]));
 await page.keyboard.press('z'); await wait(200);

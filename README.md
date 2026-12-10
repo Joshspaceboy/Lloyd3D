@@ -17,7 +17,8 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | Scroll | Shrink or grow yourself |
 | 1–9 | Hotbar tools (drag to rearrange). Default: Move, Shape, –, –, Push/pull, Drill, –, Paint, Measure |
 | Q | Switch between mouse-look and a free cursor |
-| Hold 2, or Alt + scroll | Change shape (box, cylinder) |
+| Press or hold 2 | Change shape (box, cylinder) |
+| Alt + scroll | Resize the shape before placing it, or resize the selection or carried part |
 | Left click | Use tool |
 | Right click | Remove, push in, cancel |
 | Shift + click | Add to the selection |

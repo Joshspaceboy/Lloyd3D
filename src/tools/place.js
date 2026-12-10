@@ -26,6 +26,6 @@ export function makePlaceTool({ id, name, hint, icon, type }) {
       return [t === 'box' ? `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${unitLabel()}` : `Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${unitLabel()}, axis ${axisName(spec.axis)}`, st.hole ? 'hole' : ''];
     },
     primary() { if (st.aim) addPart(st.aim); },
-    secondary() { const h = cast({ holes: st.showHoles }); if (h && h.pid) delPart(h.pid); }
+    secondary() { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); }
   };
 }

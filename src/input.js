@@ -116,7 +116,7 @@ export function bindInput() {
   canvas.addEventListener('pointerleave', () => { if (!down) pointer.mouse = null; });
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
-    if (e.altKey) { if (st.tool === 'shape') cycleShape(Math.sign(e.deltaY) || 1); return; }
+    if (e.altKey) { const t = toolById(st.tool); if (t.scroll) t.scroll(e.deltaY < 0 ? 1 : -1); return; } // Alt+scroll: tool resize
     const f = Math.pow(1.12, Math.sign(e.deltaY));
     if (st.view === 'fly') { const h = cast({ holes: false }); setScale(st.scale * f, h ? h.point : null); }
     else zoomOrtho(f, pointer.mouse);
@@ -146,7 +146,7 @@ export function bindInput() {
       else if (st.tool === 'shape' && st.shape === 'cyl') { st.cyl.axis = { y: 'x', x: 'z', z: 'y' }[st.cyl.axis]; emit('ui'); }
       else if (st.sel) rotateSelected();
     }
-    else if (k === 'x') { const h = cast({ holes: st.showHoles }); if (h && h.pid) delPart(h.pid); }
+    else if (k === 'x') { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); }
     else if (k === 'z') undo();
     else if (k === 'y') redo();
     else if (k === 'f') frame();

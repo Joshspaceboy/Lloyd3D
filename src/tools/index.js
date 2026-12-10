@@ -24,7 +24,7 @@ export function setTool(id) { if (st.held) cancelHold(); st.tool = id; st.measur
 
 // middle click: copy the aimed part's slot and size into the matching tool
 export function pick() {
-  const h = cast({ holes: st.showHoles }); const p = h && h.pid ? partById(h.pid) : null; if (!p) return;
+  const h = cast({ holes: true }); const p = h && h.pid ? partById(h.pid) : null; if (!p) return;
   if (p.kind === 'solid') st.active = p.color;
   if (p.type === 'box') st.box = p.s.slice(); else st.cyl = { d: p.d, h: p.h, axis: p.axis };
   setShape(p.type); if (st.tool !== 'shape') setTool('shape');

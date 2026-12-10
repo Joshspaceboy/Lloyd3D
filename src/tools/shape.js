@@ -5,6 +5,8 @@ import { makePlaceTool } from './place.js';
 import { st } from '../state.js';
 import { invalidateGhost } from '../view.js';
 import { emit } from '../events.js';
+import { r3 } from '../units.js';
+import { scaleFactor } from './shared.js';
 
 export const SHAPES = [
   { id: 'box', name: 'Box', hint: 'Left click places a box on the face you aim at. Right click deletes the part you aim at. R turns it 90°.',
@@ -20,7 +22,13 @@ export function cycleShape(dir) { const i = SHAPES.findIndex(s => s.id === st.sh
 const shape = makePlaceTool({ id: 'shape', name: 'Shape', hint: '', icon: '', type: () => shapeById(st.shape).id });
 Object.defineProperties(shape, {
   sub: { get: () => shapeById(st.shape).name },
-  hint: { get: () => shapeById(st.shape).hint + ' Alt+scroll or hold the Shape key to change shape.' },
+  hint: { get: () => shapeById(st.shape).hint + ' Alt+scroll resizes it. Press or hold the Shape key to change shape.' },
   icon: { get: () => shapeById(st.shape).icon }
 });
+// Alt+scroll: resize the shape before placing it, keeping its proportions
+shape.scroll = dir => {
+  if (st.shape === 'box') { const f = scaleFactor(Math.max(...st.box), dir); st.box = st.box.map(v => r3(v * f)); }
+  else { const f = scaleFactor(Math.max(st.cyl.d, st.cyl.h), dir); st.cyl = { ...st.cyl, d: r3(st.cyl.d * f), h: r3(st.cyl.h * f) }; }
+  invalidateGhost(); emit('ui');
+};
 export default shape;

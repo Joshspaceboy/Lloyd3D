@@ -11,7 +11,7 @@ export default {
   id: 'push', name: 'Push / pull',
   hint: 'Left click pulls the face out one grid step, right click pushes it in. Works on holes too.',
   icon: '<path d="M4 20h16M7 17h10v-5H7zM12 12V3M9 6l3-3 3 3"/>',
-  castOpts: () => ({ holes: st.showHoles }),
+  castOpts: () => ({ holes: true }),
   aim(hit, target) {
     if (!target) { setGhost('', null); return []; }
     if (target.locked) { setGhost('', null); return [partName(target)]; }

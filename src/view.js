@@ -73,9 +73,17 @@ const ovhMat = new THREE.MeshBasicMaterial({ color: 0xff2e4d, transparent: true,
 const model = new THREE.Group(); scene.add(model);
 export let pickables = [];    // meshes the aim ray can hit; userData.pid = part id, userData.hole = true for hole ghosts
 export let overhangCount = 0; // red triangles when the overhang check is on
+const holeViews = new Map(); // hole id -> [mesh, outline]; meshes stay aimable while invisible
+let revealKey = null;
+// draw hole outlines: all of them when st.showHoles, otherwise only the ids given (aimed at or selected)
+export function revealHoles(ids) {
+  const key = st.showHoles ? 'all' : [...ids].sort().join(','); if (key === revealKey) return; revealKey = key;
+  holeViews.forEach((objs, id) => objs.forEach(o => { o.visible = st.showHoles || ids.has(id); }));
+}
+export const holeOutlineVisible = id => { const v = holeViews.get(id); return !!(v && v[0].visible); };
 export function rebuild() {
   for (const o of [...model.children]) { model.remove(o); if (o.userData.own) o.geometry.dispose(); }
-  pickables = []; overhangCount = 0;
+  pickables = []; overhangCount = 0; holeViews.clear(); revealKey = null;
   const holes = doc.parts.filter(p => p.kind === 'hole'), solidBoxes = doc.parts.filter(p => p.kind === 'solid').map(bbox);
   pruneCache(new Set(doc.parts.filter(p => p.kind === 'solid').map(p => p.id)));
   for (const p of doc.parts) {
@@ -85,9 +93,11 @@ export function rebuild() {
       const m = new THREE.Mesh(c.geo, matFor(p.color)); m.userData.pid = p.id; model.add(m); pickables.push(m);
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }
-    } else if (st.showHoles) {
+    } else {
+      // a hole only cuts; its outline is drawn when shown always, aimed at or selected (see revealHoles)
       const g = geoOf(p); const m = new THREE.Mesh(g, holeMat); m.userData = { pid: p.id, own: true, hole: true }; m.renderOrder = 2; model.add(m); pickables.push(m);
       const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), holeEdge); e.userData.own = true; e.raycast = () => {}; model.add(e);
+      holeViews.set(p.id, [m, e]);
     }
   }
   buildBed();

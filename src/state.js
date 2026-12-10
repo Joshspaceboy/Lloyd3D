@@ -4,7 +4,8 @@ import * as THREE from 'three';
 export const st = {
   tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
   box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, drill: { i: 1, d: 3.4, depth: 0 },
-  scale: 1, view: 'fly', sel: null, showHoles: true, overhang: false, active: 0,
+  scale: 1, view: 'fly', sel: null, overhang: false, active: 0,
+  showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
   held: null, measure: [], cursorMode: false, aim: null,
   shape: 'box', // active shape inside the Shape tool
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
