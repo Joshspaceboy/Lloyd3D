@@ -348,7 +348,7 @@ const proj = await L('__lloyd.projectJson()'), nBefore = await parts();
 await page.mouse.move(300, 560);
 const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
 check('Ctrl+S saves a project file', dl.suggestedFilename() === 'model.lloyd3d.json');
-await page.click('#clear'); await wait(150);
+await page.click('#fileBtn'); await page.click('#clear'); await wait(150);
 await page.setInputFiles('#openFile', { name: 'model.lloyd3d.json', mimeType: 'application/json', buffer: Buffer.from(proj) }); await wait(300);
 check('opening a project restores the model', (await parts()) === nBefore && (await L('__lloyd.projectJson()')) === proj);
 await page.mouse.move(300, 560); await page.keyboard.press('z'); await wait(200);
@@ -379,7 +379,7 @@ check('Q switches between cursor and mouse-look', (await L('__lloyd.st.cursorMod
 await L('document.pointerLockElement && document.exitPointerLock(); __lloyd.st.cursorMode = true'); await wait(200);
 check('fly view renders', (await L('__lloyd.st.view')) === 'fly');
 // paint tools: brush, spray, face, bucket (this colour only / over everything), pattern, colour picker, coloured export
-await L("__lloyd.setView('top'); __lloyd.st.selSet = new Set(); __lloyd.st.sel = null; __lloyd.st.comps = []"); await page.click('#sample'); await wait(300);
+await L("__lloyd.setView('top'); __lloyd.st.selSet = new Set(); __lloyd.st.sel = null; __lloyd.st.comps = []"); await page.click('#fileBtn'); await page.click('#sample'); await wait(300);
 await L("__lloyd.setTool('paint')"); await page.mouse.move(300, 560); await page.keyboard.press('Digit8'); await wait(100);
 check('pressing the Paint key again goes from Bucket to Face', (await L('__lloyd.st.tool')) === 'face');
 await L("__lloyd.setTool('brush'); __lloyd.st.active = 3; __lloyd.st.paint.r = 2");
@@ -420,7 +420,7 @@ check('Bucket "over everything" covers the paint', (await part(1)).color === 5 &
 await L("__lloyd.st.paint.over = false; __lloyd.st.active = 0; __lloyd.setView('fly')"); await wait(200);
 
 // walk mode: gravity, collision, step-up, double-tap Space to fly, growth blocked in tight spots, pop-out
-await page.click('#sample'); await wait(200); await page.mouse.move(640, 400);
+await page.click('#fileBtn'); await page.click('#sample'); await wait(200); await page.mouse.move(640, 400);
 await page.keyboard.press('v'); await wait(200);
 check('V turns on walk mode', (await L('__lloyd.walker.on')) && /Walk/.test(await L("document.getElementById('hMode').textContent")));
 await L('__lloyd.st.scale = 1; __lloyd.fly.pos.set(0, 30, 30); __lloyd.fly.yaw = 0; __lloyd.fly.pitch = 0; __lloyd.walker.vel.set(0, 0, 0)'); await wait(1500);
@@ -519,6 +519,31 @@ const coneP = await part(cylId);
 check('tapering a cylinder\'s top cap makes a cone', coneP.type === 'cone' && coneP.d2 < coneP.d && coneP.d === 20, JSON.stringify(coneP));
 check('the cone exports', await L('!!__lloyd.makeBundle()'));
 await L("__lloyd.st.comps = []; __lloyd.redraw()");
+
+// hotbar groups remember the tool you last picked until the page closes
+await L("__lloyd.setTool('spray')"); await L("__lloyd.setTool('measure')"); await page.keyboard.press('Digit8'); await wait(350);
+check('a group slot brings back the tool you last picked in it', (await L('__lloyd.st.tool')) === 'spray', await L('__lloyd.st.tool'));
+await L("__lloyd.setTool('shape')"); await page.click('#bar .slot[data-t="paint"]'); await wait(150);
+check('clicking the slot does the same', (await L('__lloyd.st.tool')) === 'spray');
+await L("__lloyd.setTool('shape')"); await wait(100);
+check('the slot keeps showing the remembered tool', (await L(`document.querySelector('#bar .slot[data-t="paint"] svg').innerHTML`)) === (await L(`(() => { const b = document.createElement('div'); b.innerHTML = '<svg>' + document.querySelector('#toolChips .chip-tool[data-t="spray"] svg').innerHTML + '</svg>'; return b.querySelector('svg').innerHTML; })()`)));
+
+// File menu (top left): opens and closes, and greys out the selection items when nothing is selected
+await L('__lloyd.st.selSet = new Set(); __lloyd.st.sel = null; __lloyd.st.comps = []; __lloyd.redraw()');
+await page.click('#fileBtn'); await wait(100);
+check('the File button opens the file menu', !(await L("document.getElementById('fileMenu').hidden")) && (await L("document.getElementById('saveSel').disabled")));
+await page.keyboard.press('Escape'); await wait(100);
+check('Esc closes it', await L("document.getElementById('fileMenu').hidden"));
+const fsel = await L('JSON.parse(__lloyd.selectionJson([1])).doc.parts.map(p => p.id)');
+const kids1 = await L('__lloyd.doc().parts.filter(p => p.parent === 1).map(p => p.id)');
+check('a saved selection holds the part and its holes only', fsel.includes(1) && fsel.length === 1 + kids1.length && kids1.every(id => fsel.includes(id)), JSON.stringify([fsel, kids1]));
+check('exporting a selection makes smaller print files than the whole model', (await L('__lloyd.makeBundle([1]).length')) < (await L('__lloyd.makeBundle().length')));
+const nImp = await parts(), selText = await L('__lloyd.selectionJson([1])'), firstNew = await L('__lloyd.doc().nextId'), src1 = JSON.parse(selText).doc.parts.find(q => q.id === 1);
+await page.setInputFiles('#importFile', { name: 'piece.lloyd3d.json', mimeType: 'application/json', buffer: Buffer.from(selText) }); await wait(400);
+const impNew = await L(`JSON.stringify(__lloyd.doc().parts.filter(p => p.id >= ${firstNew}))`).then(JSON.parse);
+check('Import adds a saved piece to this model where it was saved', (await parts()) === nImp + fsel.length && impNew.some(p => p.type === src1.type && JSON.stringify(p.p) === JSON.stringify(src1.p)), JSON.stringify(impNew));
+await page.keyboard.press('z'); await wait(150);
+check('one undo takes the import back out', (await parts()) === nImp);
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 
 check('no page errors', errors.length === 0, errors.join(' | '));

@@ -224,12 +224,13 @@ export function openDoc(d) {
 // Ctrl+V: paste copies of clipboard parts (from clipboardOf) as one step. With a hit they sit on the aimed face,
 // centred on the aim; otherwise beside the originals. Holes stay with their copied part, whole mirror groups stay
 // linked, and the pasted parts become the selection.
-export function pasteParts(list, hit) {
-  if (!list.length) return emit('toast', 'Nothing copied yet: select parts and press Ctrl+C');
+// paste copies of parts at the aim (hit), or beside the originals; keep = where they were (File > Import)
+export function pasteParts(list, hit, keep = false) {
+  if (!list.length) return emit('toast', keep ? 'That project has no parts' : 'Nothing copied yet: select parts and press Ctrl+C');
   const bs = list.map(bbox), mn = [0, 1, 2].map(i => Math.min(...bs.map(b => b.min[i]))), mx = [0, 1, 2].map(i => Math.max(...bs.map(b => b.max[i])));
   const size = mx.map((v, i) => v - mn[i]), c = mn.map((v, i) => (v + mx[i]) / 2);
   const at = hit ? placeCenter(hit, size, false) : [c[0] + Math.max(5, Math.round(size[0] + 5)), c[1], c[2]];
-  const delta = at.map((v, i) => r3(v - c[i]));
+  const delta = keep ? [0, 0, 0] : at.map((v, i) => r3(v - c[i]));
   commit(() => {
     const ids = new Map(list.map(p => [p.id, doc.nextId++])), top = [];
     for (const src of list) {
@@ -242,7 +243,7 @@ export function pasteParts(list, hit) {
     }
     selectOnly(null); top.forEach(toggleSelect);
   });
-  emit('toast', `Pasted ${list.length} part${list.length === 1 ? '' : 's'}`);
+  emit('toast', `${keep ? 'Added' : 'Pasted'} ${list.length} part${list.length === 1 ? '' : 's'}`);
 }
 // Make pocket: for each selected solid, a hole of the same shape, fit mm bigger all round, cut into the solids it
 // overlaps (attached to the one it overlaps most). The part itself stays and isn't cut (the hole spares it), so you

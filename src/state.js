@@ -8,6 +8,7 @@ export const st = {
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
   held: null, measure: [], cursorMode: false, aim: null,
   shape: 'box', // active shape inside the Shape tool
+  groupPick: {},     // tool groups: the tool last picked in each (group head -> tool id), kept until the page closes
   // sizes of the other shapes (part fields, model.js); turn = quarter turns about the vertical for shapes R can't swap
   dims: { sphere: { s: [20, 20, 20] }, cone: { d: 20, d2: 0, h: 20, axis: 'y' }, torus: { d: 30, t: 8, axis: 'y' }, wedge: { s: [20, 10, 20], turn: 0 },
     pyramid: { s: [20, 15, 20] }, tube: { d: 20, h: 20, axis: 'y', wall: 2 }, capsule: { d: 10, h: 30, axis: 'y' },

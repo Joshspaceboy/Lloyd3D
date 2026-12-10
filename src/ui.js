@@ -8,9 +8,9 @@ import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel, rotT
 import { canvas, overhangCount, invalidateGrid, matFor, previewSlot } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
-import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead } from './tools/index.js';
+import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles, saveProject, parseProject } from './io.js';
+import { exportFiles, saveProject, saveSelection, parseProject } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit } from './events.js';
@@ -56,7 +56,7 @@ export function buildBar() {
       : `<button class="slot empty" data-i="${i}" title="Empty slot ${i + 1}: drag a tool here from the Hotbar list" aria-label="Empty slot ${i + 1}"><i>${i + 1}</i></button>`;
   }).join('');
   $('bar').querySelectorAll('.slot').forEach(b => {
-    b.onclick = () => { if (b.dataset.t) setTool(b.dataset.t); };
+    b.onclick = () => { if (b.dataset.t) setTool(GROUPS[b.dataset.t] ? groupTool(b.dataset.t) : b.dataset.t); };
     b.ondragstart = e => e.dataTransfer.setData('text/plain', JSON.stringify({ from: +b.dataset.i }));
     b.ondragover = e => e.preventDefault();
     b.ondrop = e => { e.preventDefault(); dropOnSlot(+b.dataset.i, e.dataTransfer.getData('text/plain')); };
@@ -81,7 +81,7 @@ function hotbarChanged() { buildBar(); syncPanel(); emit('prefs'); }
 /* wheel: opened by holding the key of the Shape tool (its shapes) or of a tool group (its tools);
    the mouse direction picks one */
 let wheelVec = null, wheelHead = 'shape', wheelItems = SHAPES;
-const wheelCur = () => wheelHead === 'shape' ? st.shape : st.tool;
+const wheelCur = () => wheelHead === 'shape' ? st.shape : groupHead(st.tool) === wheelHead ? st.tool : groupTool(wheelHead);
 export function openWheel(head = 'shape') {
   wheelVec = { x: 0, y: 0 }; wheelHead = head; wheelItems = head === 'shape' ? SHAPES : GROUPS[head].map(toolById);
   const n = wheelItems.length;
@@ -99,7 +99,7 @@ export function moveWheel(dx, dy) { if (!wheelVec) return; wheelVec.x += dx; whe
 export function closeWheel() {
   const p = wheelPick(); $('wheel').hidden = true; wheelVec = null;
   if (wheelHead === 'shape') { if (p) setShape(p); if (st.tool !== 'shape') setTool('shape'); }
-  else if (p) setTool(p); else if (groupHead(st.tool) !== wheelHead) setTool(wheelHead);
+  else if (p) setTool(p); else if (groupHead(st.tool) !== wheelHead) setTool(groupTool(wheelHead));
 }
 /* box select rectangle (canvas pixels), or null to hide it */
 export function showBoxSel(r) {
@@ -128,7 +128,7 @@ export function syncPanel() {
   $('shapePick').querySelectorAll('.shp').forEach(b => b.onclick = () => setShape(b.dataset.s));
   const ss = $('bar').querySelector('.slot[data-t="shape"] svg'); if (ss) ss.innerHTML = toolById('shape').icon;
   // a group's slot shows its active tool (unless that tool also has a slot of its own)
-  for (const h of Object.keys(GROUPS)) { const gs = $('bar').querySelector(`.slot[data-t="${h}"] svg`), cur = GROUPS[h].includes(st.tool) && !prefs.hotbar.includes(st.tool) ? st.tool : h; if (gs) gs.innerHTML = toolById(cur).icon; }
+  for (const h of Object.keys(GROUPS)) { const gs = $('bar').querySelector(`.slot[data-t="${h}"] svg`), cur = GROUPS[h].includes(st.tool) && !prefs.hotbar.includes(st.tool) ? st.tool : groupTool(h); if (gs) gs.innerHTML = toolById(cur).icon; }
   const ci = $('compInfo'); ci.hidden = !st.comps.length;
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} faces, edges or corners`) + ' selected. Drag the arrows to move, E extrudes faces, Alt+scroll tapers.';
   document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
@@ -243,6 +243,39 @@ export function showCoordBox(ref, scr, what) {
   const P = toPrinter(ref); setLen('cx', P[0]); setLen('cy', P[1]); setLen('cz', P[2]);
 }
 
+/* File menu (top left): new, open, import, sample, save, save selection, export, export selection.
+   Each item closes the menu; Esc or a click elsewhere closes it too. */
+// the parts a "selection" command works on: the selected parts, or the parts of the selected faces, edges and corners
+export const selParts = () => st.selSet.size ? selIds() : [...new Set(st.comps.map(c => c.pid))];
+function openMenu(open) {
+  const m = $('fileMenu'), b = $('fileBtn'); m.hidden = !open; b.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const r = $('hud').getBoundingClientRect(), none = !selParts().length; m.style.top = r.bottom + 6 + 'px';
+  $('saveSel').disabled = none; $('expSel').disabled = none; // nothing selected: nothing to save or export on its own
+  m.querySelector('.mi').focus();
+}
+function bindFileMenu() {
+  $('fileBtn').onclick = e => { e.stopPropagation(); openMenu($('fileMenu').hidden); };
+  const item = (id, fn) => { $(id).onclick = () => { openMenu(false); fn(); }; };
+  item('clear', () => { ops.clearAll(); toast('New project. Undo brings the old model back'); });
+  item('openProj', () => $('openFile').click());
+  item('importProj', () => $('importFile').click());
+  item('sample', () => ops.loadSample());
+  item('saveProj', () => saveProject());
+  item('saveSel', () => saveSelection(selParts()));
+  item('exp', () => exportFiles());
+  item('expSel', () => exportFiles(selParts()));
+  $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
+  $('importFile').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
+  document.addEventListener('pointerdown', e => { if (!$('fileMenu').hidden && !$('fileMenu').contains(e.target) && e.target !== $('fileBtn')) openMenu(false); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('fileMenu').hidden) { e.stopPropagation(); openMenu(false); $('fileBtn').focus(); } }, true);
+}
+// File > Import: the parts of another Lloyd3D project join this model where they were saved (one undo step)
+export async function importFile(f) {
+  const d = parseProject(await f.text());
+  if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
+  ops.pasteParts(d.parts, null, true);
+}
 // open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back)
 export async function openFile(f) {
   const d = parseProject(await f.text());
@@ -372,12 +405,7 @@ export function bindPanel() {
   $('showPlate').onchange = e => { prefs.showPlate = e.target.checked; viewChanged(); };
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };
-  $('sample').onclick = () => ops.loadSample();
-  $('clear').onclick = () => ops.clearAll();
-  $('exp').onclick = exportFiles;
-  $('saveProj').onclick = saveProject;
-  $('openProj').onclick = () => $('openFile').click();
-  $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
+  bindFileMenu();
   VIEWS.forEach(v => $('v' + v).onclick = () => { if (v === 'fly') setWalk(false); setView(v); syncView(); syncHud(); });
   $('vwalk').onclick = () => { setWalk(true); syncView(); syncHud(); };
   $('undo').onclick = ops.undo; $('redo').onclick = ops.redo;

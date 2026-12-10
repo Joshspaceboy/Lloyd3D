@@ -1,6 +1,6 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
-import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf } from './model.js';
+import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, clipboardOf } from './model.js';
 import { solidGeo, unionGeometries, unionColoured } from './geom.js';
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
@@ -30,9 +30,10 @@ export function loadSaved() {
 }
 
 // every solid with its holes cut; painted parts carry a slot per triangle (slots)
-function solidsForExport() {
-  const holes = doc.parts.filter(p => p.kind === 'hole');
-  return doc.parts.filter(p => p.kind === 'solid').map(p => {
+// the solids to print (all of them, or only those in ids), each cut by every hole in the model
+function solidsForExport(ids) {
+  const holes = doc.parts.filter(p => p.kind === 'hole'), only = ids ? new Set(ids) : null;
+  return doc.parts.filter(p => p.kind === 'solid' && (!only || only.has(p.id))).map(p => {
     const geo = solidGeo(p, cuttersOf(p, holes)).geo;
     if (p.paint && p.paint.length) { const r = paintMesh(geo, p); return { slot: p.color, geo: r.geo, slots: r.slots }; }
     return { slot: p.color, geo };
@@ -145,8 +146,8 @@ function mergeBySlot(items) {
   const slots = [...new Set(items.map(i => i.slot))];
   return slots.flatMap(s => { const geos = items.filter(i => i.slot === s).map(i => i.geo), u = unionGeometries(geos); return u ? [{ slot: s, geo: u }] : geos.map(geo => ({ slot: s, geo })); });
 }
-export function makeBundle() {
-  const all = solidsForExport(); if (!all.length) return null;
+export function makeBundle(ids) {
+  const all = solidsForExport(ids); if (!all.length) return null;
   // with paint: everything joins into one shell that keeps each triangle's slot; without: one shell per slot
   const paintedModel = all.some(i => i.slots), items = paintedModel ? (u => u ? [u] : all.map(i => i.slots ? i : { ...i, slots: new Uint8Array(i.geo.attributes.position.count / 3).fill(i.slot) }))(unionColoured(all)) : mergeBySlot(all);
   const { obj, mtl } = buildObj(items);
@@ -155,14 +156,25 @@ export function makeBundle() {
     + 'part.obj + part.mtl are the same model with a colour per slot, for slicers that import colour OBJ (Bambu Studio, Orca, Creality Print) and match the colours to your filaments. part.stl is all solids in one file, no colour. Units: mm, Z up. Made with Lloyd3D.\n';
   return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.obj', data: obj }, { name: 'part.mtl', data: mtl }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode(readme) }]);
 }
-export async function exportFiles() {
-  const bytes = makeBundle(); if (!bytes) return emit('toast', 'Nothing to export yet');
-  saveFile('part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
+// ids: export only these parts (the selection); otherwise the whole model
+export async function exportFiles(ids) {
+  const bytes = makeBundle(ids); if (!bytes) return emit('toast', ids ? 'Select solid parts first, then export the selection' : 'Nothing to export yet');
+  saveFile(ids ? 'selection-print-files.zip' : 'part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
 }
 
 /* project files: the whole document as JSON (.lloyd3d.json) */
-export const projectJson = () => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: JSON.parse(snapshot()) }, null, 1);
+const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d }, null, 1);
+export const projectJson = () => wrapProject(JSON.parse(snapshot()));
 export function saveProject() { saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
+// a project file holding only the selected parts (with the holes attached to them), the palette, bed and patterns
+export function selectionJson(ids) {
+  const parts = clipboardOf(ids); if (!parts.length) return null;
+  const d = JSON.parse(snapshot()); d.parts = parts; d.nextId = Math.max(...parts.map(p => p.id)) + 1; return wrapProject(d);
+}
+export function saveSelection(ids) {
+  const j = selectionJson(ids); if (!j) return emit('toast', 'Select parts first, then save the selection');
+  saveFile('selection.lloyd3d.json', new Blob([j], { type: 'application/json' }));
+}
 // the document inside a project file's text, or null when it isn't a valid Lloyd3D project
 export function parseProject(text) {
   try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; return validDoc(d) ? d : null; } catch (e) { return null; }

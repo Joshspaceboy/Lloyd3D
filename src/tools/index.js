@@ -29,7 +29,9 @@ export const groupHead = id => Object.keys(GROUPS).find(h => GROUPS[h].includes(
 // hotbar slot (0-8) holding a tool, its own or its group's, or -1
 export const slotOf = id => { const i = prefs.hotbar.indexOf(id); return i >= 0 ? i : prefs.hotbar.indexOf(groupHead(id)); };
 
-export function setTool(id) { if (st.held) cancelHold(); st.tool = id; st.measure = []; invalidateGhost(); emit('ui'); }
+// the tool a group's slot stands for right now: the one last picked in that group, else the group's first tool
+export const groupTool = head => st.groupPick[head] || head;
+export function setTool(id) { if (st.held) cancelHold(); st.tool = id; if (groupHead(id) !== id || GROUPS[id]) st.groupPick[groupHead(id)] = id; st.measure = []; invalidateGhost(); emit('ui'); }
 
 // middle click: copy the aimed part's slot and size into the matching tool
 export function pick() {

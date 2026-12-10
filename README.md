@@ -52,6 +52,8 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | Enter | Done: clear the selection, drop a carried part, or (Line and Modeling tools, coming) finish the shape |
 | Esc | Cancel a move, or clear the selection |
 | Ctrl + S / Ctrl + O | Save / open a project file (.lloyd3d.json); you can also drop one on the window |
+| Ctrl + Shift + S | Save only the selected parts as a project file |
+| File (top left) | New project, open, import a saved piece into this model, load sample, save, save selection, export print files for the whole model or the selection |
 
 ## What works now (v0.3)
 

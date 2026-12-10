@@ -6,7 +6,7 @@ import { kids, groupBox, twinIds, compsCentre, clipboardOf, SLOTS } from './mode
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
-import { toolById, setTool, pick, GROUPS } from './tools/index.js';
+import { toolById, setTool, pick, GROUPS, groupTool } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
 import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop } from './ops.js';
 import { curGrid, sn } from './grid.js';
@@ -70,7 +70,7 @@ function hotbarUp(e) {
   clearTimeout(wheel.timer);
   if (wheel.open) emit('wheel:close');
   else if (wheel.id === 'shape') { if (st.tool === 'shape') cycleShape(1); else setTool('shape'); }
-  else { const g = GROUPS[wheel.id], i = g.indexOf(st.tool); setTool(i >= 0 ? g[(i + 1) % g.length] : wheel.id); }
+  else { const g = GROUPS[wheel.id], i = g.indexOf(st.tool); setTool(i >= 0 ? g[(i + 1) % g.length] : groupTool(wheel.id)); } // coming back: the tool you last used there
   wheel = null;
 }
 // options for the aim ray this frame: the tool's own, minus the held part and its holes
@@ -152,7 +152,7 @@ export function bindInput() {
     if (typing()) { if (e.key === 'Escape' || e.key === 'Enter') document.activeElement.blur(); return; }
     if (e.key === 'Alt') e.preventDefault();
     const k0 = e.key.toLowerCase(); // stops the browser menu taking focus (Alt+scroll swaps shapes)
-    if ((e.ctrlKey || e.metaKey) && (k0 === 's' || k0 === 'o')) { e.preventDefault(); emit(k0 === 's' ? 'saveProject' : 'openProject'); return; } // Ctrl+S, Ctrl+O
+    if ((e.ctrlKey || e.metaKey) && (k0 === 's' || k0 === 'o')) { e.preventDefault(); emit(k0 === 'o' ? 'openProject' : e.shiftKey ? 'saveSelection' : 'saveProject'); return; } // Ctrl+S, Ctrl+Shift+S, Ctrl+O
     // standard shortcuts: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+C copy, Ctrl+X cut, Ctrl+V paste (parts)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'c', 'x', 'v'].includes(k0)) {
       e.preventDefault(); if (e.repeat && k0 !== 'z' && k0 !== 'y') return;
