@@ -19,10 +19,24 @@ export function normalizeDoc(d) {
     patterns: Array.isArray(d.patterns) ? d.patterns : [] };
 }
 export function replaceDoc(d) { doc = normalizeDoc(d); }
+
+/* mesh library: the triangles of imported meshes, kept beside the document (not in it), so undo steps stay small.
+   Entries never change once added; parts point at them by key (a hash of the triangles), so copies share one.
+   { v: Float32Array (x, y, z per corner, centred, mm), i: Uint32Array (3 per triangle), name, tris, open } */
+export const meshes = new Map();
+const hashOf = (...arrs) => { let h = 0x811c9dc5; for (const a of arrs) { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let k = 0; k < u.length; k++) { h ^= u[k]; h = Math.imul(h, 16777619); } } return (h >>> 0).toString(36); };
+export function addMesh(m) { const key = 'm' + hashOf(m.v, m.i) + m.tris.toString(36); if (!meshes.has(key)) meshes.set(key, { v: m.v, i: m.i, name: m.name, tris: m.tris, open: m.open }); return key; }
+// keys of the meshes the parts use
+export const meshKeys = parts => [...new Set(parts.filter(p => p.type === 'mesh').map(p => p.mesh))];
+// meshes as plain JSON for a project file (base64 numbers), and back
+const b64 = a => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode.apply(null, u.subarray(k, k + 0x8000)); return btoa(s); };
+const unb64 = (s, T) => { const b = atob(s), u = new Uint8Array(b.length); for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k); return new T(u.buffer); };
+export function meshesJson(keys) { const o = {}; keys.forEach(k => { const m = meshes.get(k); if (m) o[k] = { name: m.name, tris: m.tris, open: m.open, v: b64(m.v), i: b64(m.i) }; }); return o; }
+export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!meshes.has(k) && m && m.v && m.i) meshes.set(k, { v: unb64(m.v, Float32Array), i: unb64(m.i, Uint32Array), name: m.name, tris: m.tris, open: m.open }); }
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : true));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : true));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -39,13 +53,15 @@ export const ROUND = ['cyl', 'prism'];
 // cone (d bottom, d2 top, h), torus (d across, t ring thickness), capsule (d, h end to end). Supersphere and
 // superellipse have a roundness e (1 round, smaller is boxier). Wedges and pyramids have corners and faces like a box.
 // Optional on any solid but an editable solid: wall (mm, hollow) and open ('top' or 'both' ends; otherwise closed).
+// An imported mesh (type mesh) is fixed triangles from the mesh library below: mesh = its key, ms = its size before
+// sc, name = the file it came from; sc is its scale along its own axes (negative = mirrored), and it can be turned.
 // Optional on a cone, torus or capsule: sc = [sx, sy, sz], a stretch along the part's own x, y, z (before rot), so an
 // oval ring or a flattened cone is exact. Sizes (d, d2, h, t) are before the stretch.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule'];
-export const TYPES = [...SIZED, ...AXIAL, 'poly'];
+export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
-  sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
+  mesh: 'Imported mesh', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 /* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning
@@ -80,9 +96,11 @@ export function ext(p) {
 }
 // a point or size in a part's own frame, stretched by its sc (if any)
 export const scl = (p, w) => p.sc ? w.map((v, i) => v * p.sc[i]) : w;
+const sclAbs = (p, w) => p.sc ? w.map((v, i) => v * Math.abs(p.sc[i])) : w;
 // extents before rot is applied
-function extSquare(p) {
+export function extSquare(p) {
   if (Array.isArray(p.s)) return p.s.slice();
+  if (p.type === 'mesh') return sclAbs(p, p.ms);
   if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }

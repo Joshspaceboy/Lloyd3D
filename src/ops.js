@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, addMesh } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -23,7 +23,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -52,6 +52,7 @@ function copyShape(t, s, f, c) {
   t.p = mirrorP(s.p, f, c);
   if (oneWay(s)) { const m = mirrorTurn(s, f), r = rotOf(m.T); if (r.every(v => Math.abs(v) < 1e-6)) delete t.rot; else t.rot = r; mapPaint(t, w => matVec(m.paint, w)); return; }
   if (t.rot) t.rot = mirrorRot(t.rot, f);
+  if (t.type === 'mesh') { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
   mapPaint(t, w => [w[0] * f[0], w[1], w[2] * f[1]]);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
   if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
@@ -145,6 +146,7 @@ export function pushPull(aim, dir) {
     return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step)));
   }
   commit(() => {
+    if (p.type === 'mesh') { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
     if (Array.isArray(p.s) || p.axis === AX[k]) {
       const lk = Array.isArray(p.s) ? 's' : p.type === 'torus' ? 't' : 'h', cur = lk === 's' ? p.s[k] : p[lk], nv = r3(cur + dir * step); if (nv < 0.1) return;
       if (lk === 's') p.s[k] = nv; else p[lk] = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
@@ -186,9 +188,22 @@ export function movePartMin(id, x, y, z) {
   const e = ext(p), np = [r3(x + e[0] / 2), r3(z + e[1] / 2), r3(-y - e[2] / 2)], d = np.map((v, i) => v - p.p[i]);
   commit(() => { p.p = np; kids(p.id).forEach(k => { k.p = k.p.map((v, i) => r3(v + d[i])); }); });
 }
+// File > Import of an STL, OBJ or 3MF: the repaired mesh (importer.js) goes into the mesh library and a part for it
+// is placed in the middle of the bed, resting on the plate, and selected (one undo step). Returns the part's id.
+export function importMesh(m, name) {
+  const key = addMesh({ ...m, name }); let id = null;
+  commit(() => { id = doc.nextId++; doc.parts.push({ id, type: 'mesh', mesh: key, ms: m.size.slice(), name, kind: 'solid', p: [0, r3(m.size[1] / 2), 0], color: st.active, parent: null }); selectOnly(id); });
+  return id;
+}
+// the inch fix for an imported mesh: 25.4 times bigger about its own bottom centre, with the holes attached to it
+export function fixInches(id) {
+  const p = partById(id); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
+  const pivot = bottomCentre(bbox(p)); commit(() => [p, ...kids(p.id)].forEach(q => scalePart(q, 25.4, pivot)));
+}
 // sized parts: { w, d, h } printer size (and e, roundness); round parts: { dia, h, axis } (and d2, a cone's top Ø;
 // a torus takes h as its ring thickness). Keeps the minimum corner in place; a turned part keeps its centre.
 function setSize(p, v) {
+  if (p.type === 'mesh') { const c = p.sc || [1, 1, 1], want = [v.w, v.h, v.d]; p.sc = c.map((s, i) => Math.sign(s || 1) * want[i] / p.ms[i]); return; }
   if (Array.isArray(p.s)) p.s = [v.w, v.h, v.d];
   else { p.d = v.dia; if (p.type === 'torus') p.t = Math.min(v.h, r3(v.dia / 2 - 0.05)); else p.h = v.h; if (v.axis) p.axis = v.axis; }
   if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides);
@@ -207,7 +222,7 @@ export function clearStretch(id) {
 }
 // hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
 export function setHollow(ids, wall, open) {
-  const ps = ids.map(partById).filter(p => p && p.type !== 'poly' && !p.locked); if (!ps.length) return;
+  const ps = ids.map(partById).filter(p => p && p.type !== 'poly' && p.type !== 'mesh' && !p.locked); if (!ps.length) return;
   commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
 }
 export function duplicatePart(id) {
@@ -256,6 +271,7 @@ export function pasteParts(list, hit, keep = false) {
 function grownBy(p, fit) {
   const q = JSON.parse(JSON.stringify(p)); delete q.wall; delete q.open; // the pocket is the whole outside shape
   if (Array.isArray(q.s)) q.s = q.s.map(v => r3(v + 2 * fit));
+  else if (q.type === 'mesh') { const sc = q.sc || [1, 1, 1]; q.sc = sc.map((v, i) => v * (q.ms[i] * Math.abs(v) + 2 * fit) / Math.max(1e-6, q.ms[i] * Math.abs(v))); }
   else if (q.type === 'poly') { const e = ext(p); q.v = q.v.map(w => w.map((x, i) => r3(x * (e[i] + 2 * fit) / (e[i] || 1)))); }
   else if (q.type === 'torus') { q.d = r3(q.d + 2 * fit); q.t = r3(q.t + 2 * fit); }
   else { q.d = r3(q.d + 2 * fit); q.h = r3(q.h + 2 * fit); if (q.type === 'cone') q.d2 = r3((q.d2 || 0) + 2 * fit); }
@@ -364,6 +380,7 @@ function stretchShape(p, u, f) {
   if (j < 0) return false; // not along one of the part's own axes (a turned part in a group)
   const pj = w => { const n = w.slice(); n[j] *= f; return n; };
   if (Array.isArray(p.s)) { p.s[j] = r3(Math.max(0.1, p.s[j] * f)); mapPaint(p, pj); return true; }
+  if (p.type === 'mesh') { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
   const ax = AX.indexOf(p.axis), stretchBy = () => { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => Math.abs(v - 1) < 1e-6)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; };
   // along the axis: a ring's tube goes oval, and so does a capsule pushed shorter than it is wide (or already squashed)
   if (j === ax && (p.type === 'torus' || (p.type === 'capsule' && ((p.sc && p.sc[j] !== 1) || Math.max(p.h, p.d) * f < p.d)))) return stretchBy();
@@ -422,6 +439,7 @@ function scalePart(p, f, pivot) {
   mapPaint(p, w => w.map(x => x * f), f);
   if (Array.isArray(p.s)) p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
   else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
+  else if (p.type === 'mesh') { p.sc = (p.sc || [1, 1, 1]).map(v => +(v * f).toFixed(6)); if (p.sc.every(v => v === 1)) delete p.sc; }
   else { p.d = r3(Math.max(0.1, p.d * f)); ['h', 't'].forEach(k => { if (p[k] !== undefined) p[k] = r3(Math.max(0.1, p[k] * f)); }); if (p.d2) p.d2 = r3(p.d2 * f); }
 }
 const bottomCentre = bb => [(bb.min[0] + bb.max[0]) / 2, bb.min[1], (bb.min[2] + bb.max[2]) / 2];

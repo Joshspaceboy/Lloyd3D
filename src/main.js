@@ -91,6 +91,7 @@ const ro = new ResizeObserver(camera.resize); ro.observe(view.canvas);
 async function start(hot) {
   await geomEngine.initEngine(); // load Manifold before the first rebuild
   const d = validDoc(hot) ? hot : io.loadSaved() || sample();
+  await io.loadSavedMeshes(d); // imported meshes come back from the browser's database before the first draw
   replaceDoc(d);
   io.loadPrefs(TOOLS.map(t => t.id));
   if (matchMedia('(pointer:coarse)').matches) { st.cursorMode = true; document.getElementById('coarse').hidden = false; }

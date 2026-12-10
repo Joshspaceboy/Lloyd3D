@@ -1,5 +1,6 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes } from './model.js';
+import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
@@ -169,17 +170,20 @@ export function syncPanel() {
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
     const sup = p.type === 'supersphere' || p.type === 'superellipse';
-    $('pBoxF').hidden = multi || !Array.isArray(p.s); $('pCylF').hidden = multi || !AXIAL.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
+    $('pBoxF').hidden = multi || !(Array.isArray(p.s) || p.type === 'mesh');
+    // an imported mesh: where it came from, how many triangles, whether it is closed, and the inch fix
+    $('pMeshF').hidden = multi || p.type !== 'mesh';
+    if (p.type === 'mesh') { const m = meshes.get(p.mesh); $('pMeshT').textContent = `${p.name || 'Imported mesh'}: ` + (m ? `${m.tris.toLocaleString()} triangles, ${m.open ? m.open + ' open edges' : 'watertight'}` : 'its triangles are missing (open the project file that has them)') + (p.sc && p.sc.some(v => v < 0) ? ', mirrored' : '') + '.'; } $('pCylF').hidden = multi || !AXIAL.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
     $('pMoreF').hidden = multi || !(sup || p.type === 'cone'); $('pd2L').hidden = p.type !== 'cone'; $('peL').hidden = !sup;
     if (p.type === 'cone') setLen('pd2', p.d2 || 0); if (sup) setVal('pe', p.e || 0.5);
     // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
     $('pStretchF').hidden = multi || !p.sc;
     if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
-    $('pHollowF').hidden = multi || p.type === 'poly' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
+    $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
     $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
-    if (Array.isArray(p.s)) { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
+    if (Array.isArray(p.s) || p.type === 'mesh') { const s = sizePrinter(p.type === 'mesh' ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     $('pcol').hidden = !multi && p.kind === 'hole';
@@ -278,14 +282,27 @@ function bindFileMenu() {
   document.addEventListener('pointerdown', e => { if (!$('fileMenu').hidden && !$('fileMenu').contains(e.target) && e.target !== $('fileBtn')) openMenu(false); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('fileMenu').hidden) { e.stopPropagation(); openMenu(false); $('fileBtn').focus(); } }, true);
 }
-// File > Import: the parts of another Lloyd3D project join this model where they were saved (one undo step)
+// File > Import: an STL, OBJ or 3MF comes in repaired as an imported mesh in the middle of the bed; the parts of
+// another Lloyd3D project join this model where they were saved (one undo step either way)
 export async function importFile(f) {
+  if (MESH_EXT.test(f.name)) return importMeshFile(f);
   const d = parseProject(await f.text());
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
   ops.pasteParts(d.parts, null, true);
 }
-// open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back)
+export async function importMeshFile(f) {
+  toast(`Reading ${f.name}…`);
+  let m; try { const r = await readMeshFile(f.name, await f.arrayBuffer()); m = repairMesh(r.soup, r.unit); } catch (e) { return toast(e && e.message ? e.message : `Couldn't read ${f.name}`); }
+  if (!m.tris) return toast(`${f.name} has no triangles`);
+  ops.importMesh(m, f.name);
+  const fx = m.fixed, did = [fx.dropped && `dropped ${fx.dropped} broken triangle${fx.dropped === 1 ? '' : 's'}`, fx.flipped && `turned ${fx.flipped} face${fx.flipped === 1 ? '' : 's'} the right way`, fx.filled && `filled ${fx.filled} gap${fx.filled === 1 ? '' : 's'}`].filter(Boolean);
+  const tiny = Math.max(...m.size) < 12 ? ' It is very small: if it was made in inches, use Was in inches in the part panel.' : '';
+  toast(`Imported ${f.name}: ${m.tris.toLocaleString()} triangles${did.length ? '; ' + did.join(', ') : ''}. ` + (m.open ? `${m.open} edges are still open, so holes may cut it oddly.` : 'Watertight.') + tiny);
+}
+// open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back); a dropped STL,
+// OBJ or 3MF is imported into the model
 export async function openFile(f) {
+  if (MESH_EXT.test(f.name)) return importMeshFile(f);
   const d = parseProject(await f.text());
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
   ops.openDoc(d); toast('Opened ' + f.name);
@@ -374,13 +391,14 @@ export function bindPanel() {
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
     const e = p.e ? Math.min(1, Math.max(0.1, num('pe') || p.e)) : 0;
-    if (Array.isArray(p.s)) { const s = sizePrinter(p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h, e }); }
+    if (Array.isArray(p.s) || p.type === 'mesh') { const s = sizePrinter(p.type === 'mesh' ? extSquare(p) : p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h, e }); }
     else {
       const dia = lenField('pdia', p.d), h = lenField('phh', p.type === 'torus' ? p.t : p.h), sides = p.type === 'prism' ? Math.round(num('psides')) : 0, d2 = p.type === 'cone' ? lenField('pd2', p.d2 || 0) : -1;
       if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64)) || d2 === null) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides, d2 });
     }
   };
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides', 'pd2', 'pe'].forEach(id => $(id).onchange = sizeIn);
+  $('pInch').onclick = () => { if (st.sel) ops.fixInches(st.sel); };
   $('pUnstretch').onclick = () => { if (st.sel) ops.clearStretch(st.sel); };
   const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, $('phop').value); };
   ['phw', 'phop'].forEach(id => $(id).onchange = hollowIn);

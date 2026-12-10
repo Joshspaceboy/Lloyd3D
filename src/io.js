@@ -1,6 +1,6 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
-import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, clipboardOf } from './model.js';
+import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson } from './model.js';
 import { solidGeo, unionGeometries, unionColoured } from './geom.js';
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
@@ -28,7 +28,27 @@ export function loadPrefs(knownTools) {
   if (typeof p.fit === 'number' && p.fit >= 0 && p.fit <= 2) prefs.fit = p.fit;
 }
 
-export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} }
+export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} saveMeshes(); }
+
+/* imported meshes are too big for localStorage: autosave keeps them in IndexedDB, one record per mesh key */
+const DB = 'lloyd3d', STORE = 'meshes';
+const openDb = () => new Promise((ok, no) => { if (!window.indexedDB) return no(new Error('no IndexedDB')); const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const stored = new Set(); let warnedDb = false;
+async function saveMeshes() {
+  const keys = meshKeys(doc.parts).filter(k => !stored.has(k) && meshes.has(k)); if (!keys.length) return;
+  keys.forEach(k => stored.add(k));
+  try { const db = await openDb(), tx = db.transaction(STORE, 'readwrite'); keys.forEach(k => tx.objectStore(STORE).put(meshes.get(k), k)); await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); }); db.close(); }
+  catch (e) { keys.forEach(k => stored.delete(k)); if (!warnedDb) { warnedDb = true; emit('toast', 'Imported meshes can\'t be kept in this browser between visits: use File > Save project to keep them'); } }
+}
+// boot: bring back the meshes the saved model uses, and drop any the model no longer uses
+export async function loadSavedMeshes(d) {
+  const want = new Set(meshKeys(d.parts)); if (!window.indexedDB) return;
+  try {
+    const db = await openDb(), tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
+    await new Promise(ok => { const r = st.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); if (want.has(c.key)) { if (!meshes.has(c.key)) meshes.set(c.key, c.value); stored.add(c.key); } else c.delete(); c.continue(); }; r.onerror = () => ok(); });
+    db.close();
+  } catch (e) {}
+}
 export function loadSaved() {
   for (const k of [KEY, ...OLD_KEYS]) { try { const s = JSON.parse(localStorage.getItem(k) || 'null'); if (validDoc(s)) return s; } catch (e) {} }
   return null;
@@ -168,7 +188,8 @@ export async function exportFiles(ids) {
 }
 
 /* project files: the whole document as JSON (.lloyd3d.json) */
-const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d }, null, 1);
+// a project file: the document plus the triangles of any imported meshes its parts use
+const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d, meshes: meshesJson(meshKeys(d.parts)) }, null, 1);
 export const projectJson = () => wrapProject(JSON.parse(snapshot()));
 export function saveProject() { saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
 // a project file holding only the selected parts (with the holes attached to them), the palette, bed and patterns
@@ -180,9 +201,9 @@ export function saveSelection(ids) {
   const j = selectionJson(ids); if (!j) return emit('toast', 'Select parts first, then save the selection');
   saveFile('selection.lloyd3d.json', new Blob([j], { type: 'application/json' }));
 }
-// the document inside a project file's text, or null when it isn't a valid Lloyd3D project
+// the document inside a project file's text, or null when it isn't a valid Lloyd3D project; its meshes join the library
 export function parseProject(text) {
-  try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; return validDoc(d) ? d : null; } catch (e) { return null; }
+  try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; if (!validDoc(d)) return null; if (j.meshes) loadMeshesJson(j.meshes); return d; } catch (e) { return null; }
 }
 
 // Saves through the Claude artifact downloads capability when present, otherwise a normal browser download.

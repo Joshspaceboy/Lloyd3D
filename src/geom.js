@@ -7,7 +7,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes } from './model.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -15,7 +15,8 @@ const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
 // geometry of one primitive part, in world space; grow enlarges it slightly (used for cutters)
 export function geoOf(p, grow = 0) {
   let g;
-  if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
+  if (p.type === 'mesh') g = meshGeo(p, grow);
+  else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
     g = shapeGeo(p);
@@ -29,6 +30,19 @@ export function geoOf(p, grow = 0) {
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
   turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return g;
+}
+
+// an imported mesh around the origin, scaled by its sc (a mirrored scale turns the triangles round so they still face
+// out); a box of its size stands in while its triangles are missing from the library
+const meshBase = new Map(); // key -> indexed geometry, built once
+function meshGeo(p, grow) {
+  const m = meshes.get(p.mesh); if (!m) return new THREE.BoxGeometry(...p.ms.map((v, i) => v * Math.abs(p.sc ? p.sc[i] : 1) + grow));
+  let base = meshBase.get(p.mesh);
+  if (!base) { base = new THREE.BufferGeometry(); base.setAttribute('position', new THREE.BufferAttribute(m.v, 3)); base.setIndex(new THREE.BufferAttribute(m.i, 1)); meshBase.set(p.mesh, base); }
+  const sc = p.sc || [1, 1, 1], g = base.clone();
+  if (grow) { const e = p.ms.map((v, i) => Math.max(1e-6, v * Math.abs(sc[i]))); g.scale(...sc.map((s, i) => s * (e[i] + grow) / e[i])); } else g.scale(...sc);
+  if (sc[0] * sc[1] * sc[2] < 0) { const ix = g.index.array.slice(); for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; } g.setIndex(new THREE.BufferAttribute(ix, 1)); }
+  const out = toCreasedNormals(g, Math.PI / 6); g.dispose(); return out;
 }
 
 /* the newer shapes, built around the origin (round ones along y). Smooth shapes are rings of points closed with a point
@@ -79,7 +93,7 @@ function shapeGeo(p) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || p.type === 'poly') return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || p.type === 'poly' || p.type === 'mesh') return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
@@ -194,7 +208,7 @@ export function unionColoured(items) {
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), inner = innerOf(p), hs = holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []);
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc];
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh)];
   const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   let geo = null;
