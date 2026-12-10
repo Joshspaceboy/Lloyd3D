@@ -295,27 +295,52 @@ export async function importFile(f) {
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
   ops.pasteParts(d.parts, null, true);
 }
-// several files at once (picked together or dropped): each STL, OBJ or 3MF comes in; an OBJ takes its colours from the
-// MTL file it names (or the one MTL file that came along); a lone project file opens or imports as usual
+// several files at once (picked together, dropped, or a dropped folder): each STL, OBJ or 3MF comes in; an OBJ takes
+// its colours from the MTL file it names (or the one MTL file that came along) and the texture pictures it uses;
+// a lone project file opens or imports as usual
+const PICTURE = /\.(png|jpe?g|bmp|gif|webp|tga)$/i;
 export async function importFiles(files, open = false) {
-  const list = [...files], mtls = list.filter(f => /\.mtl$/i.test(f.name)), meshFiles = list.filter(f => MESH_EXT.test(f.name));
-  if (!meshFiles.length) { const f = list.find(g => !/\.mtl$/i.test(g.name)); if (f) return open ? openFile(f) : importFile(f); return toast('An MTL file only holds colours: pick it together with its OBJ file'); }
-  for (const f of meshFiles) await importMeshFile(f, mtls);
+  const list = [...files], mtls = list.filter(f => /\.mtl$/i.test(f.name)), meshFiles = list.filter(f => MESH_EXT.test(f.name)), pics = list.filter(f => PICTURE.test(f.name));
+  if (!meshFiles.length) { const f = list.find(g => /\.json$/i.test(g.name)) || list.find(g => !/\.mtl$/i.test(g.name) && !PICTURE.test(g.name)); if (f) return open ? openFile(f) : importFile(f); return toast('MTL files and pictures only hold colours: pick them together with their OBJ file, or drop the whole export folder'); }
+  for (const f of meshFiles) await importMeshFile(f, mtls, pics);
 }
-export async function importMeshFile(f, mtls = []) {
+// the files in a drop, going into dropped folders (a Mineways export keeps its textures in a folder beside the OBJ)
+export async function droppedFiles(dt) {
+  const entries = [...(dt.items || [])].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return [...(dt.files || [])];
+  const out = [], walk = async e => {
+    if (e.isFile) out.push(await new Promise((ok, no) => e.file(ok, no)));
+    else if (e.isDirectory) { const r = e.createReader(); for (;;) { const batch = await new Promise((ok, no) => r.readEntries(ok, no)); if (!batch.length) break; for (const c of batch) await walk(c); } }
+  };
+  for (const e of entries) await walk(e);
+  return out;
+}
+// a picture's pixels: { w, h, data (RGBA bytes) }
+async function pixelsOf(f) {
+  const bmp = await createImageBitmap(f), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0); const d = g.getImageData(0, 0, bmp.width, bmp.height); bmp.close(); return { w: d.width, h: d.height, data: d.data };
+}
+export async function importMeshFile(f, mtls = [], pics = []) {
   toast(`Reading ${f.name}…`); await new Promise(r => setTimeout(r, 30)); // let the note show before the work starts
   let m, mtl = null;
   try {
-    const buf = await f.arrayBuffer();
-    if (/\.obj$/i.test(f.name) && mtls.length) { const want = /^\s*mtllib\s+(.+)$/m.exec(new TextDecoder().decode(buf.slice(0, 1 << 20))), file = mtls.find(g => want && g.name === want[1].trim()) || (mtls.length === 1 ? mtls[0] : null); if (file) mtl = await file.text(); }
-    m = repairMesh(await readMeshFile(f.name, buf, mtl));
+    const buf = await f.arrayBuffer(), images = new Map();
+    if (/\.obj$/i.test(f.name) && mtls.length) { const want = /^\s*mtllib\s+(.+)$/m.exec(new TextDecoder().decode(buf.slice(0, 1 << 20))), file = mtls.find(g => want && g.name.toLowerCase() === want[1].trim().replace(/\\/g, '/').split('/').pop().toLowerCase()) || (mtls.length === 1 ? mtls[0] : null); if (file) mtl = await file.text(); }
+    if (mtl) { // only the pictures its MTL file names
+      const want = new Set([...mtl.matchAll(/^\s*map_Kd\s+(.+)$/gm)].map(x => x[1].trim().split(/\s+/).pop().replace(/\\/g, '/').split('/').pop().toLowerCase()));
+      for (const p of pics) if (want.has(p.name.toLowerCase()) && !images.has(p.name.toLowerCase())) { try { images.set(p.name.toLowerCase(), await pixelsOf(p)); } catch (e) {} }
+    }
+    m = repairMesh(await readMeshFile(f.name, buf, mtl, images));
   } catch (e) { return toast(e && e.message ? e.message : `Couldn't read ${f.name}`); }
   if (!m.tris) return toast(`${f.name} has no triangles`);
   const id = ops.importMesh(m, f.name), part = partById(id);
   const fx = m.fixed, did = [fx.dropped && `dropped ${fx.dropped} broken triangle${fx.dropped === 1 ? '' : 's'}`, fx.flipped && `turned ${fx.flipped} face${fx.flipped === 1 ? '' : 's'} the right way`, fx.filled && `filled ${fx.filled} gap${fx.filled === 1 ? '' : 's'}`].filter(Boolean);
   const tiny = Math.max(...m.size) < 12 ? ' It is very small: if it was made in inches, use Was in inches in the part panel.' : '';
   const cols = m.cols && part && part.cmap ? ` ${m.cols.length} colour${m.cols.length === 1 ? '' : 's'}, printed in your nearest slot${m.cols.length === 1 ? '' : 's'} (${[...new Set(part.cmap)].map(s => s + 1).join(', ')}); Use the file's colours in the part panel prints them exactly.` : '';
-  toast(`Imported ${f.name}: ${m.tris.toLocaleString()} triangles${did.length ? '; ' + did.join(', ') : ''}. ` + (m.open ? `${m.open} edges are still open, so holes may cut it oddly.` : 'Watertight.') + cols + tiny);
+  // what was missing for its colours: the MTL file it names, or texture pictures its MTL file names
+  const need = m.mtllib ? ` No colours: they are in ${m.mtllib.replace(/\\/g, '/').split('/').pop()} (and its texture pictures). Import them together with the OBJ, or drop the whole export folder.`
+    : m.missingTex.length ? ` ${m.missingTex.length} texture picture${m.missingTex.length === 1 ? '' : 's'} it uses didn't come along (${m.missingTex.slice(0, 3).join(', ')}${m.missingTex.length > 3 ? ' …' : ''}), so those blocks use their plain MTL colour: drop the whole export folder to get them.` : '';
+  toast(`Imported ${f.name}: ${m.tris.toLocaleString()} triangles${did.length ? '; ' + did.join(', ') : ''}. ` + (m.open ? `${m.open} edges are still open, so holes may cut it oddly.` : 'Watertight.') + cols + need + tiny);
 }
 // open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back); a dropped STL,
 // OBJ or 3MF is imported into the model

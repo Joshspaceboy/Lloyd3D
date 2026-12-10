@@ -20,26 +20,72 @@ function readStl(buf) {
   if (!out.length || out.length % 9 || out.some(x => !isFinite(x))) throw new Error('This STL file has no triangles I can read');
   return new Float32Array(out);
 }
-// OBJ: v and f lines (polygons fanned into triangles, negative indices counted from the end); usemtl picks the
-// colour of the faces after it from the MTL file's Kd, when the MTL file came along
-function readObj(buf, mtlText) {
-  const lines = new TextDecoder().decode(buf).split(/\r?\n/), v = [], idx = [], tc = [], kd = {}, cols = [];
-  if (mtlText) { let cur = null; for (const l of mtlText.split(/\r?\n/)) { const w = l.trim().split(/\s+/); if (w[0] === 'newmtl') cur = w.slice(1).join(' '); else if (w[0] === 'Kd' && cur) kd[cur] = '#' + w.slice(1, 4).map(x => Math.round(Math.min(1, Math.max(0, +x)) * 255).toString(16).padStart(2, '0')).join(''); } }
-  let col = 255;
+/* OBJ: v and f lines (polygons fanned into triangles, negative indices counted from the end). Colours come from the
+   MTL file when it came along: usemtl picks the material of the faces after it; a material with a texture picture
+   (map_Kd) that came along too (as Mineways exports Minecraft blocks: one picture per block, or one sheet of them)
+   gives each triangle the average colour of the patch of picture it shows, see-through pixels left out; otherwise the
+   material's plain colour (Kd). images: lower-case file name -> { w, h, data (RGBA bytes) }.
+   Also says what was missing: mtllib (the MTL file it names, when none came along) and missingTex (pictures it uses
+   that didn't come along). */
+const baseName = s => s.replace(/\\/g, '/').split('/').pop().toLowerCase();
+function readObj(buf, mtlText, images = new Map()) {
+  const text = new TextDecoder().decode(buf), lines = text.split(/\r?\n/), v = [], vt = [], idx = [], tuv = [], tmat = [], mats = [], matIx = new Map();
+  const kd = {}, tex = {};
+  if (mtlText) {
+    let cur = null;
+    for (const l of mtlText.split(/\r?\n/)) {
+      const w = l.trim().split(/\s+/);
+      if (w[0] === 'newmtl') cur = w.slice(1).join(' ');
+      else if (w[0] === 'Kd' && cur) kd[cur] = w.slice(1, 4).map(x => Math.round(Math.min(1, Math.max(0, +x)) * 255));
+      else if (w[0] === 'map_Kd' && cur) tex[cur] = baseName(w[w.length - 1]); // options like -s come before the file name
+    }
+  }
+  let mat = -1;
   for (const line of lines) {
     const w = line.trim().split(/\s+/);
     if (w[0] === 'v') v.push(+w[1], +w[2], +w[3]);
-    else if (w[0] === 'usemtl') { const h = kd[w.slice(1).join(' ')]; if (!h) col = 255; else { let k = cols.indexOf(h); if (k < 0 && cols.length < 255) { k = cols.length; cols.push(h); } col = k < 0 ? 255 : k; } }
+    else if (w[0] === 'vt') vt.push(+w[1], +(w[2] || 0));
+    else if (w[0] === 'usemtl') { const name = w.slice(1).join(' '); if (!matIx.has(name)) { matIx.set(name, mats.length); mats.push(name); } mat = matIx.get(name); }
     else if (w[0] === 'f') {
-      const ix = w.slice(1).map(s => { const k = parseInt(s, 10); return k < 0 ? v.length / 3 + k : k - 1; });
-      if (ix.some(k => !(k >= 0 && k < v.length / 3))) throw new Error('This OBJ file points at a corner that is not there');
-      for (let j = 1; j + 1 < ix.length; j++) { idx.push(ix[0], ix[j], ix[j + 1]); tc.push(col); }
+      const cs = w.slice(1).map(s => { const p = s.split('/'), k = parseInt(p[0], 10), t = p[1] ? parseInt(p[1], 10) : NaN; return [k < 0 ? v.length / 3 + k : k - 1, isNaN(t) ? -1 : t < 0 ? vt.length / 2 + t : t - 1]; });
+      if (cs.some(c => !(c[0] >= 0 && c[0] < v.length / 3))) throw new Error('This OBJ file points at a corner that is not there');
+      for (let j = 1; j + 1 < cs.length; j++) { for (const c of [cs[0], cs[j], cs[j + 1]]) { idx.push(c[0]); tuv.push(c[1]); } tmat.push(mat); }
     }
   }
   if (!idx.length) throw new Error('This OBJ file has no faces');
+  // a colour per triangle: the picture patch's average, else the plain colour; near-equal colours share one entry
+  const cols = [], colIx = new Map(), patch = new Map(), missing = new Set();
+  const colourOf = rgb => {
+    const q = rgb.map(x => Math.min(255, Math.round(x / 8) * 8)), h = '#' + q.map(x => x.toString(16).padStart(2, '0')).join('');
+    let k = colIx.get(h); if (k !== undefined) return k;
+    if (cols.length < 255) { k = cols.length; cols.push(h); colIx.set(h, k); return k; }
+    let best = 0, bd = Infinity; cols.forEach((c, i) => { const d = [1, 3, 5].reduce((s, o, j) => s + (parseInt(c.slice(o, o + 2), 16) - q[j]) ** 2, 0); if (d < bd) { bd = d; best = i; } }); return best;
+  };
+  const average = (img, u0, v0, u1, v1) => { // the patch of the picture between two UV corners (v counts up from the bottom; wraps)
+    const fl = x => x - Math.floor(x), x0 = Math.floor(fl(u0) * img.w), y0 = Math.floor((1 - fl(v1 === 1 ? 0.999999 : v1)) * img.h), span = [Math.max(1, Math.round((u1 - u0) * img.w)), Math.max(1, Math.round((v1 - v0) * img.h))];
+    const key = img.key + ':' + x0 + ',' + y0 + ',' + span; let a = patch.get(key); if (a) return a;
+    let r = 0, g = 0, b = 0, wsum = 0;
+    for (let y = 0; y < Math.min(span[1], img.h); y++) for (let x = 0; x < Math.min(span[0], img.w); x++) {
+      const px = ((y0 + y) % img.h) * img.w + ((x0 + x) % img.w), al = img.data[px * 4 + 3] / 255; r += img.data[px * 4] * al; g += img.data[px * 4 + 1] * al; b += img.data[px * 4 + 2] * al; wsum += al;
+    }
+    a = wsum > 0 ? [r / wsum, g / wsum, b / wsum] : null; patch.set(key, a); return a;
+  };
+  const tc = new Uint8Array(tmat.length).fill(255); let any = false;
+  for (let t = 0; t < tmat.length; t++) {
+    const name = mats[tmat[t]]; if (name === undefined) continue;
+    let rgb = null;
+    if (tex[name]) {
+      const img = images.get(tex[name]);
+      if (!img) missing.add(tex[name]);
+      else if (tuv[t * 3] >= 0) { if (!img.key) img.key = tex[name]; const us = [0, 1, 2].map(j => vt[tuv[t * 3 + j] * 2]), vs = [0, 1, 2].map(j => vt[tuv[t * 3 + j] * 2 + 1]), u0 = Math.min(...us), v0 = Math.min(...vs); rgb = average(img, u0, v0, Math.max(...us), Math.max(...vs)); }
+    }
+    if (!rgb && kd[name]) rgb = kd[name];
+    if (rgb) { tc[t] = colourOf(rgb); any = true; }
+  }
   // OBJ files are usually Y up (Mineways, Blender's default export): turn them to printer Z up
   const pos = new Float32Array(v.length); for (let i = 0; i < v.length; i += 3) { pos[i] = v[i]; pos[i + 1] = -v[i + 2]; pos[i + 2] = v[i + 1]; }
-  return { pos, idx: Uint32Array.from(idx), tc: cols.length ? Uint8Array.from(tc) : null, cols: cols.length ? cols : null, unit: 1 };
+  const lib = /^\s*mtllib\s+(.+)$/m.exec(text);
+  return { pos, idx: Uint32Array.from(idx), tc: any ? tc : null, cols: any ? cols : null, unit: 1, mtllib: !mtlText && lib ? lib[1].trim() : null, missingTex: [...missing] };
 }
 // 3MF: a zip holding 3D/3dmodel.model (XML). Every build item is placed with its transform; components are followed.
 async function unzip(buf) {
@@ -155,11 +201,12 @@ async function read3mf(buf) {
   if (!idx.length) throw new Error('This 3MF file has no triangles I can read');
   return { pos: new Float32Array(pos), idx: Uint32Array.from(idx), tc: anyColour ? Uint8Array.from(tcs) : null, cols: anyColour ? cols : null, unit: R.unit };
 }
-// name = the file's name, buf = its bytes; mtl = the text of an OBJ's MTL file when it came along
-export async function readMeshFile(name, buf, mtl = null) {
+// name = the file's name, buf = its bytes; mtl = the text of an OBJ's MTL file and images its texture pictures
+// (lower-case file name -> { w, h, data }), when they came along
+export async function readMeshFile(name, buf, mtl = null, images) {
   const ext = name.toLowerCase().split('.').pop();
   if (ext === 'stl') return soupOf(readStl(buf));
-  if (ext === 'obj') return readObj(buf, mtl);
+  if (ext === 'obj') return readObj(buf, mtl, images);
   if (ext === '3mf') return read3mf(buf);
   throw new Error(`${name} isn't an STL, OBJ or 3MF file`);
 }
@@ -246,5 +293,5 @@ export function repairMesh(r) {
   const v = new Float32Array(nk * 3); for (let k = 0; k < used.length; k++) if (used[k]) for (let j = 0; j < 3; j++) v[re[k] * 3 + j] = pos[k * 3 + j] - ctr[j];
   const i = new Uint32Array(T.length); for (let k = 0; k < T.length; k++) i[k] = re[T[k]];
   const c = tcIn ? Uint8Array.from(TC) : null;
-  return { v, i, c, cols: c ? r.cols : null, size: mx.map((x, j) => +(x - mn[j]).toFixed(4)), tris: nt, open: bad, fixed: { welded, dropped, flipped, filled } };
+  return { v, i, c, cols: c ? r.cols : null, size: mx.map((x, j) => +(x - mn[j]).toFixed(4)), tris: nt, open: bad, fixed: { welded, dropped, flipped, filled }, mtllib: r.mtllib || null, missingTex: r.missingTex || [] };
 }
