@@ -573,7 +573,14 @@ check('a cylinder stretched sideways becomes an oval', ov.type === 'superellipse
 check('the oval exports', await L(`!!__lloyd.makeBundle([${ovId}])`));
 await L(`__lloyd.st.selSet = new Set([${ovId + 1}]); __lloyd.st.sel = ${ovId + 1}; __lloyd.redraw()`); await wait(100);
 await page.fill('#scX', '40'); await page.press('#scX', 'Enter'); await wait(200);
-check('a torus refuses to be squashed sideways', (await part(ovId + 1)).d === 24 && /can't stretch/.test(await L("document.getElementById('toast').textContent")));
+const trs = await part(ovId + 1);
+check('a torus squashed sideways becomes an exact oval ring', trs.type === 'torus' && trs.d === 24 && Math.abs(trs.sc[0] * 24 - 40) < 0.01 && trs.sc[1] === 1 && trs.sc[2] === 1 && Math.abs(trs.p[0] - (-32 + 20)) < 1e-6, JSON.stringify(trs));
+check('the oval ring exports', await L(`!!__lloyd.makeBundle([${ovId + 1}])`));
+await L(`__lloyd.setTool('move'); __lloyd.st.selSet = new Set([${ovId + 1}]); __lloyd.st.sel = ${ovId + 1}; __lloyd.redraw()`); await wait(150);
+check('the part panel says it is stretched', !(await L("document.getElementById('pStretchF').hidden")) && /×1\.667 along X/.test(await L("document.getElementById('pStretchT').textContent")), await L("document.getElementById('pStretchT').textContent"));
+await page.click('#pUnstretch'); await wait(200);
+check('Remove stretch makes it round again', !(await part(ovId + 1)).sc);
+await L("__lloyd.setTool('scale')");
 await L(`__lloyd.st.selSet = new Set([${ovId + 2}]); __lloyd.st.sel = ${ovId + 2}; __lloyd.redraw()`); await wait(100);
 check('a turned part shows its own sizes', (await L("document.getElementById('scX').value")) === '10' && /turned/.test(await L("document.getElementById('scNote').textContent")));
 await page.fill('#scX', '25'); await page.press('#scX', 'Enter'); await wait(200);

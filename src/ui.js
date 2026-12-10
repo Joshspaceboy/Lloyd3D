@@ -172,6 +172,9 @@ export function syncPanel() {
     $('pBoxF').hidden = multi || !Array.isArray(p.s); $('pCylF').hidden = multi || !AXIAL.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
     $('pMoreF').hidden = multi || !(sup || p.type === 'cone'); $('pd2L').hidden = p.type !== 'cone'; $('peL').hidden = !sup;
     if (p.type === 'cone') setLen('pd2', p.d2 || 0); if (sup) setVal('pe', p.e || 0.5);
+    // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
+    $('pStretchF').hidden = multi || !p.sc;
+    if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
     $('pHollowF').hidden = multi || p.type === 'poly' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
@@ -378,6 +381,7 @@ export function bindPanel() {
     }
   };
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides', 'pd2', 'pe'].forEach(id => $(id).onchange = sizeIn);
+  $('pUnstretch').onclick = () => { if (st.sel) ops.clearStretch(st.sel); };
   const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, $('phop').value); };
   ['phw', 'phop'].forEach(id => $(id).onchange = hollowIn);
   ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {

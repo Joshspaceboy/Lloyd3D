@@ -21,6 +21,7 @@ export function geoOf(p, grow = 0) {
     g = shapeGeo(p);
     if (grow) { g.computeBoundingBox(); const e = g.boundingBox.getSize(new THREE.Vector3()); g.scale(...e.toArray().map(v => (v + grow) / Math.max(v, 1e-6))); }
     if (AXIAL.includes(p.type)) { if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2); }
+    if (p.sc) g.scale(...p.sc); // stretched (model.js)
   } else {
     // prisms: an n-sided cylinder with flat faces; cylinders: smooth with enough segments for printing
     g = new THREE.CylinderGeometry(p.d / 2 + grow / 2, p.d / 2 + grow / 2, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
@@ -103,6 +104,7 @@ export function pickGeo(p) {
     const g = new THREE.CylinderGeometry(p.type === 'cone' ? (p.d2 || 0) / 2 : p.d / 2, p.d / 2, p.h, segs(p.d)), faceOf = new Int32Array(g.index.count / 3);
     for (const gr of g.groups) for (let t = gr.start / 3; t < (gr.start + gr.count) / 3; t++) faceOf[t] = [2, 1, 0][gr.materialIndex];
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
+    if (p.sc) g.scale(...p.sc);
     turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
   }
   const P = polyOf(p); if (!P) return null; // smooth shapes have no faces to pick
@@ -192,7 +194,7 @@ export function unionColoured(items) {
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), inner = innerOf(p), hs = holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []);
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open];
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc];
   const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   let geo = null;

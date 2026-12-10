@@ -23,7 +23,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -123,7 +123,7 @@ function rotate90(p, a, pivot, dir = 1) {
   if (p.rot || !swaps) { const Q = [0, 0, 0, 0, 0, 0, 0, 0, 0]; Q[a * 4] = 1; Q[u * 3 + v] = -dir; Q[v * 3 + u] = dir; p.rot = rotOf(matMul(Q, rotMat(p.rot))); }
   else if (Array.isArray(p.s)) { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
   else if (p.type === 'poly') p.v = p.v.map(w => { const n = w.slice(); n[u] = r3(-dir * w[v]); n[v] = r3(dir * w[u]); return n; });
-  else { const ai = AX.indexOf(p.axis); if (ai === u) p.axis = AX[v]; else if (ai === v) p.axis = AX[u]; }
+  else { const ai = AX.indexOf(p.axis); if (ai === u) p.axis = AX[v]; else if (ai === v) p.axis = AX[u]; if (p.sc) { const c = p.sc.slice(); [c[u], c[v]] = [c[v], c[u]]; p.sc = c; } }
 }
 // R key: quarter turn about the vertical axis
 function rotatePart(p, about) { rotate90(p, 1, about, -1); }
@@ -199,6 +199,11 @@ export function resizePart(id, v) {
   const p = partById(id); if (!p || p.type === 'poly') return; const bb = bbox(p);
   if (p.rot) return commit(() => { delete v.axis; setSize(p, v); });
   commit(() => { setSize(p, v); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
+}
+// take a part's stretch off (model.js sc): it goes back to the round shape its sizes describe
+export function clearStretch(id) {
+  const p = partById(id); if (!p || !p.sc) return; if (p.locked) return emit('toast', 'That part is locked');
+  commit(() => { const c = p.sc; mapPaint(p, w => w.map((v, i) => v / c[i])); delete p.sc; });
 }
 // hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
 export function setHollow(ids, wall, open) {
@@ -350,23 +355,21 @@ const T3 = m => [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => m[i]);
 const ID3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 // stretch point w (in a part's own frame) by f along unit direction u of that frame
 const along3 = (w, u, f) => { const d = (f - 1) * (w[0] * u[0] + w[1] * u[1] + w[2] * u[2]); return w.map((x, i) => x + d * u[i]); };
-// change a part's own shape for a stretch by f along world direction u; false when the shape can't take it
-// (a torus, cone or capsule squashed sideways, a capsule shorter than it is wide)
+// change a part's own shape for a stretch by f along world direction u; false when the shape can't take it (a turned
+// part in a group, stretched across its own sides). A torus, cone or capsule that no size can describe keeps a stretch
+// factor (sc, model.js): an oval ring, an oval cone, a flattened capsule.
 function stretchShape(p, u, f) {
   const Rp = p.rot ? rotMat(p.rot) : ID3, d = matVec(T3(Rp), u), j = d.findIndex(x => Math.abs(Math.abs(x) - 1) < 1e-6);
   if (p.type === 'poly') { p.v = p.v.map(w => along3(w, d, f).map(r3)); mapPaint(p, w => along3(w, d, f)); tidyPoly(p); return true; }
   if (j < 0) return false; // not along one of the part's own axes (a turned part in a group)
   const pj = w => { const n = w.slice(); n[j] *= f; return n; };
   if (Array.isArray(p.s)) { p.s[j] = r3(Math.max(0.1, p.s[j] * f)); mapPaint(p, pj); return true; }
-  const ax = AX.indexOf(p.axis);
-  if (j === ax) {
-    if (p.type === 'torus') return false;
-    if (p.type === 'capsule') { const h = r3(Math.max(p.h, p.d) * f); if (h < p.d) return false; p.h = h; }
-    else p.h = r3(Math.max(0.1, p.h * f));
-    mapPaint(p, pj); return true;
-  }
+  const ax = AX.indexOf(p.axis), stretchBy = () => { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => Math.abs(v - 1) < 1e-6)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; };
+  // along the axis: a ring's tube goes oval, and so does a capsule pushed shorter than it is wide (or already squashed)
+  if (j === ax && (p.type === 'torus' || (p.type === 'capsule' && ((p.sc && p.sc[j] !== 1) || Math.max(p.h, p.d) * f < p.d)))) return stretchBy();
+  if (j === ax) { p.h = r3(p.type === 'capsule' ? Math.max(p.h, p.d) * f : Math.max(0.1, p.h * f)); mapPaint(p, pj); return true; }
   if (p.type === 'prism') { toPoly(p); return stretchShape(p, u, f); }
-  if (p.type !== 'cyl') return false;
+  if (p.type !== 'cyl') return stretchBy();
   // a cylinder pulled sideways becomes an oval: a superellipse of roundness 1, standing along the cylinder's axis
   const A = axisMat(p.axis), R = matMul(Rp, A), jj = [0, 1, 2].find(i => Math.abs(Math.abs(matVec(A, [0, 1, 2].map(x => +(x === i)))[j]) - 1) < 1e-6);
   mapPaint(p, w => matVec(T3(A), w));

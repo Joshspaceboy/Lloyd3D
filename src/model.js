@@ -39,6 +39,8 @@ export const ROUND = ['cyl', 'prism'];
 // cone (d bottom, d2 top, h), torus (d across, t ring thickness), capsule (d, h end to end). Supersphere and
 // superellipse have a roundness e (1 round, smaller is boxier). Wedges and pyramids have corners and faces like a box.
 // Optional on any solid but an editable solid: wall (mm, hollow) and open ('top' or 'both' ends; otherwise closed).
+// Optional on a cone, torus or capsule: sc = [sx, sy, sz], a stretch along the part's own x, y, z (before rot), so an
+// oval ring or a flattened cone is exact. Sizes (d, d2, h, t) are before the stretch.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule'];
 export const TYPES = [...SIZED, ...AXIAL, 'poly'];
@@ -76,10 +78,12 @@ export function ext(p) {
   if (p.rot) { const e = extSquare(p), m = rotMat(p.rot); return [0, 1, 2].map(i => Math.abs(m[i * 3]) * e[0] + Math.abs(m[i * 3 + 1]) * e[1] + Math.abs(m[i * 3 + 2]) * e[2]); }
   return extSquare(p);
 }
+// a point or size in a part's own frame, stretched by its sc (if any)
+export const scl = (p, w) => p.sc ? w.map((v, i) => v * p.sc[i]) : w;
 // extents before rot is applied
 function extSquare(p) {
   if (Array.isArray(p.s)) return p.s.slice();
-  if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return e; }
+  if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
   const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
@@ -148,7 +152,7 @@ export function compPts(p, c) {
   if (CAPPED.includes(p.type)) {
     if (c.k !== 'f' || !(c.i >= 0 && c.i <= 2)) return null;
     const rOf = y => (y < 0 || p.type === 'cyl' ? p.d : p.d2 || 0) / 2;
-    const ring = y => { const r = rOf(y), out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(rotP(p, axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)])))); } return out; };
+    const ring = y => { const r = rOf(y), out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(rotP(p, scl(p, axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)]))))); } return out; };
     if (c.i === 2) return { pts: [...ring(-p.h / 2), ...ring(p.h / 2)], n: null, side: true };
     return { pts: ring(c.i ? p.h / 2 : -p.h / 2), n: rotP(p, axisRot(p.axis, [0, c.i ? 1 : -1, 0])), loop: true };
   }
