@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, ROUND } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL } from './model.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
@@ -86,6 +86,7 @@ export function openWheel(head = 'shape') {
   wheelVec = { x: 0, y: 0 }; wheelHead = head; wheelItems = head === 'shape' ? SHAPES : GROUPS[head].map(toolById);
   const n = wheelItems.length;
   $('wheel').innerHTML = wheelItems.map((s, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return `<div class="wi" data-s="${s.id}" style="left:${50 + 38 * Math.cos(a)}%;top:${50 + 38 * Math.sin(a)}%"><svg viewBox="0 0 24 24">${s.icon}</svg><span>${s.name}</span></div>`; }).join('');
+  $('wheel').classList.toggle('big', n > 6); // many shapes: a wider wheel so the names don't overlap
   $('wheel').hidden = false; wheelHighlight();
 }
 function wheelPick() {
@@ -134,6 +135,14 @@ export function syncPanel() {
   const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
   setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
   setLen('xd', st.prism.d); setLen('xh', st.prism.h); setVal('xs', st.prism.sides); setVal('xax', st.prism.axis);
+  const g = st.dims[st.shape]; // the newer shapes
+  if (g && g.s) { const s = sizePrinter(g.s); setLen('gw', s[0]); setLen('gd', s[1]); setLen('gh', s[2]); if (g.e) setVal('ge', g.e); }
+  if (g && g.d) {
+    setLen('ad', g.d); setLen('ah', st.shape === 'torus' ? g.t : g.h); setVal('aax', g.axis); $('ahL').textContent = { torus: 'Ring', capsule: 'Length' }[st.shape] || 'Height';
+    if (st.shape === 'cone') setLen('ad2', g.d2); if (st.shape === 'tube') setLen('aw', g.wall);
+  }
+  setLen('hw', st.hollow.wall); setVal('hop', st.hollow.open); $('hop').disabled = !(st.hollow.wall > 0);
+  $('pivBase').classList.toggle('on', st.pivot !== 'centre'); $('pivMid').classList.toggle('on', st.pivot === 'centre');
   $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
@@ -154,12 +163,16 @@ export function syncPanel() {
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
-    $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || !ROUND.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
+    const sup = p.type === 'supersphere' || p.type === 'superellipse';
+    $('pBoxF').hidden = multi || !Array.isArray(p.s); $('pCylF').hidden = multi || !AXIAL.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
+    $('pMoreF').hidden = multi || !(sup || p.type === 'cone'); $('pd2L').hidden = p.type !== 'cone'; $('peL').hidden = !sup;
+    if (p.type === 'cone') setLen('pd2', p.d2 || 0); if (sup) setVal('pe', p.e || 0.5);
+    $('pHollowF').hidden = multi || p.type === 'poly' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
     $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
-    if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
-    else if (ROUND.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
+    if (Array.isArray(p.s)) { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
+    else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
@@ -251,6 +264,23 @@ export function bindPanel() {
   ['cd', 'ch', 'cax'].forEach(id => $(id).onchange = cylIn);
   const prismIn = () => { const d = lenField('xd', st.prism.d), h = lenField('xh', st.prism.h), s = Math.round(num('xs')); if (d > 0 && h > 0 && s >= 3 && s <= 64) st.prism = { d, h, sides: s, axis: $('xax').value }; syncPanel(); };
   ['xd', 'xh', 'xs', 'xax'].forEach(id => $(id).onchange = prismIn);
+  // the newer shapes: sizes go straight into st.dims[shape]
+  const dimsIn = () => {
+    const g = st.dims[st.shape]; if (!g) return syncPanel();
+    if (g.s) { const s = sizePrinter(g.s), w = lenField('gw', s[0]), d = lenField('gd', s[1]), h = lenField('gh', s[2]); if (w > 0 && d > 0 && h > 0) g.s = [w, h, d]; if (g.e) { const e = num('ge'); if (e > 0) g.e = Math.min(1, Math.max(0.1, e)); } }
+    else {
+      const d = lenField('ad', g.d), hk = st.shape === 'torus' ? 't' : 'h', h = lenField('ah', g[hk]);
+      if (d > 0 && h > 0 && !(hk === 't' && 2 * h >= d)) { g.d = d; g[hk] = h; } g.axis = $('aax').value;
+      if (st.shape === 'cone') { const d2 = lenField('ad2', g.d2); if (d2 >= 0) g.d2 = d2; }
+      if (st.shape === 'tube') { const w = lenField('aw', g.wall); if (w > 0 && 2 * w < g.d) g.wall = w; }
+    }
+    syncPanel();
+  };
+  ['gw', 'gd', 'gh', 'ge', 'ad', 'ah', 'aax', 'ad2', 'aw'].forEach(id => $(id).onchange = dimsIn);
+  $('hw').onchange = () => { const w = lenField('hw', st.hollow.wall); if (w >= 0) st.hollow.wall = w; syncPanel(); };
+  $('hop').onchange = () => { st.hollow.open = $('hop').value; syncPanel(); };
+  $('pivBase').onclick = () => { st.pivot = 'base'; syncPanel(); };
+  $('pivMid').onclick = () => { st.pivot = 'centre'; syncPanel(); };
   $('addMode').onclick = () => { st.hole = false; syncPanel(); };
   $('carveMode').onclick = () => { st.hole = true; syncPanel(); };
   $('pfit').onchange = () => { const v = lenField('pfit', prefs.fit); if (v !== null && v >= 0 && v <= 2) { prefs.fit = v; emit('prefs'); } syncPanel(); };
@@ -302,10 +332,16 @@ export function bindPanel() {
   });
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
-    if (p.type === 'box') { const s = sizePrinter(p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h }); }
-    else { const dia = lenField('pdia', p.d), h = lenField('phh', p.h), sides = p.type === 'prism' ? Math.round(num('psides')) : 0; if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64))) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides }); }
+    const e = p.e ? Math.min(1, Math.max(0.1, num('pe') || p.e)) : 0;
+    if (Array.isArray(p.s)) { const s = sizePrinter(p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h, e }); }
+    else {
+      const dia = lenField('pdia', p.d), h = lenField('phh', p.type === 'torus' ? p.t : p.h), sides = p.type === 'prism' ? Math.round(num('psides')) : 0, d2 = p.type === 'cone' ? lenField('pd2', p.d2 || 0) : -1;
+      if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64)) || d2 === null) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides, d2 });
+    }
   };
-  ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides'].forEach(id => $(id).onchange = sizeIn);
+  ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides', 'pd2', 'pe'].forEach(id => $(id).onchange = sizeIn);
+  const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, $('phop').value); };
+  ['phw', 'phop'].forEach(id => $(id).onchange = hollowIn);
   ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {
     const p = partById(st.sel); if (!p) return; const a = ['prx', 'pry', 'prz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
     ops.turnPart(p.id, rotFromPrinter(a));

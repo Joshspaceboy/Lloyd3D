@@ -61,6 +61,10 @@ export function surfaceAt(hit, part) {
       return Math.max(...n.map(Math.abs)) > 0.9999 ? null : { pt, n, angle: Math.round(ang * 180 / Math.PI) };
     }
   }
+  if (part && part.type === 'sphere' && part.s.every(v => Math.abs(v - part.s[0]) < 1e-6)) { // a ball: straight out from its centre
+    const rel = hit.point.toArray().map((x, i) => x - part.p[i]), L = Math.hypot(...rel) || 1, n = rel.map(x => x / L);
+    return Math.max(...n.map(Math.abs)) > 0.9999 ? null : { pt: part.p.map((v, i) => r3(v + n[i] * part.s[0] / 2)), n };
+  }
   const n = hit.nn.toArray(); if (Math.max(...n.map(Math.abs)) > 0.9999) return null;
   return { pt: hit.point.toArray().map(r3), n };
 }

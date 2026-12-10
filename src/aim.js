@@ -4,7 +4,7 @@ import { st } from './state.js';
 import { canvas, pickables, gizmoPickables } from './view.js';
 import { cam, reach } from './camera.js';
 import { axisN } from './grid.js';
-import { partById, polyOf } from './model.js';
+import { partById, polyOf, CAPPED } from './model.js';
 import { pickGeo } from './geom.js';
 
 const V3 = THREE.Vector3;
@@ -60,10 +60,11 @@ let pickKey = '', pickFaces = [];
 export function castComp(opts = {}, facesOnly = false) {
   const hit = cast(opts), p = hit && hit.pid ? partById(hit.pid) : null; if (!p) return { hit, comp: null };
   const key = JSON.stringify(p, (k, v) => k === 'paint' ? undefined : v); // paint doesn't change faces (and can be large)
-  if (key !== pickKey) { pickKey = key; pickMesh.geometry.dispose(); const g = pickGeo(p); pickMesh.geometry = g.geo; pickFaces = g.faceOf; }
+  if (key !== pickKey) { pickKey = key; pickMesh.geometry.dispose(); const g = pickGeo(p); pickMesh.geometry = g ? g.geo : new THREE.BufferGeometry(); pickFaces = g ? g.faceOf : null; }
+  if (!pickFaces) return { hit, comp: null }; // a smooth shape: no faces, edges or corners to pick
   const h = ray.intersectObject(pickMesh, false)[0]; if (!h) return { hit, comp: null };
   const fi = pickFaces[h.faceIndex], m = aimPx();
-  if (p.type !== 'cyl' && m && !facesOnly) {
+  if (!CAPPED.includes(p.type) && m && !facesOnly) {
     const P = polyOf(p), loop = P.f[fi], scr = loop.map(i => toScreen(P.v[i].map((x, j) => x + p.p[j])));
     let best = null, bd = 10;
     loop.forEach((vi, j) => { const d = Math.hypot(scr[j][0] - m[0], scr[j][1] - m[1]); if (d < bd) { bd = d; best = { pid: p.id, k: 'v', i: vi }; } });

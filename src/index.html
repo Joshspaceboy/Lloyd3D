@@ -81,6 +81,9 @@ button,input,select{font:inherit;color:inherit}
 #wheel .wi{position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:2px;padding:8px 10px;border-radius:12px;font-size:13px;color:#cfd4da}
 #wheel .wi svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #wheel .wi.on{background:var(--acc);color:#1a0d02}
+#wheel.big{width:420px;height:420px;margin:-210px 0 0 -210px}
+#wheel.big .wi{padding:6px 8px;font-size:12px}
+#wheel.big .wi svg{width:26px;height:26px}
 #tip{position:absolute;pointer-events:none;padding:5px 9px;border-radius:8px;background:rgba(10,11,13,.86);border:1px solid var(--edge);font-size:13px;white-space:nowrap;display:none;transform:translate(16px,14px)}
 #toast{position:absolute;left:50%;top:70px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#f4f1ea;color:#15171a;font-weight:500;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px);text-align:center}
 #toast.show{opacity:1}
@@ -160,6 +163,17 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl"><span>Ø corners <span class="u">mm</span></span><input class="inp" id="xd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="xh" type="number" step="any" min="0.1"></label><label class="fl">Sides<input class="inp" id="xs" type="number" step="1" min="3" max="64"></label></div>
       <label class="fl" style="margin-bottom:8px">Axis<select class="inp" id="xax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label>
     </div>
+    <div data-for="shape-sphere shape-wedge shape-pyramid shape-supersphere shape-superellipse">
+      <div class="f3"><label class="fl">Width X<input class="inp" id="gw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="gd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="gh" type="number" step="any" min="0.1"></label></div>
+    </div>
+    <div data-for="shape-supersphere shape-superellipse" class="f2"><label class="fl" title="1 = round, lower = boxier">Roundness<input class="inp" id="ge" type="number" step="0.05" min="0.1" max="1"></label></div>
+    <div data-for="shape-cone shape-torus shape-capsule shape-tube">
+      <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="ad" type="number" step="any" min="0.1"></label><label class="fl"><span id="ahL">Height</span><input class="inp" id="ah" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="aax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    </div>
+    <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
+    <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
+    <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div data-for="shape" class="seg" id="pivotRow" title="Where the shape goes relative to the point you aim at"><button id="pivBase">Rest on surface</button><button id="pivMid">Centre on point</button></div>
     <div data-for="shape" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
     <div data-for="shape drill" id="placeTurn">
       <label class="ck"><input type="checkbox" id="followCk"> Follow curved and slanted surfaces</label>
@@ -192,8 +206,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="seg" id="pkRow"><button id="pkSolid">Solid</button><button id="pkHole" class="h">Hole</button></div>
     <div class="f3"><label class="fl">X min<input class="inp" id="px" type="number" step="any"></label><label class="fl">Y min<input class="inp" id="py" type="number" step="any"></label><label class="fl">Z min<input class="inp" id="pz" type="number" step="any"></label></div>
     <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
-    <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl"><span id="phhL">Height</span><input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="f3" id="pRotF"><label class="fl">Rotate X °<input class="inp" id="prx" type="number" step="5"></label><label class="fl">Rotate Y °<input class="inp" id="pry" type="number" step="5"></label><label class="fl">Rotate Z °<input class="inp" id="prz" type="number" step="5"></label></div>
+    <div class="f2" id="pMoreF"><label class="fl" id="pd2L"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="pd2" type="number" step="any" min="0"></label><label class="fl" id="peL" title="1 = round, lower = boxier">Roundness<input class="inp" id="pe" type="number" step="0.05" min="0.1" max="1"></label></div>
+    <div class="f2" id="pHollowF"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="phw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="phop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
     <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
     <div class="f2" id="pocketRow"><label class="fl"><span>Clearance <span class="u">mm</span></span><input class="inp" id="pfit" type="number" step="any" min="0" max="2"></label><button class="btn" id="pPocket" title="Cut a hole shaped like this part, a little bigger, into whatever it sits in">Make pocket</button></div>

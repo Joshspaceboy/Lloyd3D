@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -23,7 +23,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'v', 'f', 'rot', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -35,10 +35,22 @@ function mapPaint(p, fn, k = 1) {
 }
 // a part's rot seen in a mirror with flips f = [sx, sz] (the shapes are symmetric, so M·R·M turns the twin right)
 const mirrorRot = (rot, f) => { const M = [f[0], 0, 0, 0, 1, 0, 0, 0, f[1]]; return rotOf(matMul(matMul(M, rotMat(rot)), M)); };
+// shapes that a mirror turns end for end (a wedge's slope, a cone's narrow end, a hollow part's open end): the twin
+// gets the turn T = M·A·L·A⁻¹ (A = rot × axis turn, L = a flip the shape doesn't notice), and its paint is mapped by
+// Tᵀ·M·R. Other shapes keep the simpler M·R·M with paint mirrored by M.
+const oneWay = p => p.type === 'wedge' || (p.type === 'cone' && p.d !== p.d2) || p.open === 'top';
+const axisMat = axis => { const c = [0, 1, 2].map(j => axisRot(axis, [0, 1, 2].map(i => +(i === j)))); return [0, 1, 2].flatMap(i => c.map(col => col[i])); };
+function mirrorTurn(p, f) {
+  const M = [f[0], 0, 0, 0, 1, 0, 0, 0, f[1]], R = p.rot ? rotMat(p.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1], Ax = AXIAL.includes(p.type) ? axisMat(p.axis) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const L = p.type === 'wedge' ? [1, 0, 0, 0, 1, 0, 0, 0, -1] : [-1, 0, 0, 0, 1, 0, 0, 0, 1], AxT = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => Ax[i]);
+  const T = matMul(matMul(matMul(M, R), matMul(Ax, L)), AxT), Tt = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => T[i]);
+  return { T, paint: matMul(matMul(Tt, M), R) };
+}
 const mirrorP = (p, f, c) => [f[0] < 0 ? r3(2 * c[0] - p[0]) : p[0], p[1], f[1] < 0 ? r3(2 * c[1] - p[2]) : p[2]];
 function copyShape(t, s, f, c) {
   for (const k of SHAPE_FIELDS) { if (s[k] === undefined) delete t[k]; else t[k] = JSON.parse(JSON.stringify(s[k])); }
   t.p = mirrorP(s.p, f, c);
+  if (oneWay(s)) { const m = mirrorTurn(s, f), r = rotOf(m.T); if (r.every(v => Math.abs(v) < 1e-6)) delete t.rot; else t.rot = r; mapPaint(t, w => matVec(m.paint, w)); return; }
   if (t.rot) t.rot = mirrorRot(t.rot, f);
   mapPaint(t, w => [w[0] * f[0], w[1], w[2] * f[1]]);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
@@ -105,9 +117,11 @@ const UV = [[1, 2], [2, 0], [0, 1]];
 function rotate90(p, a, pivot, dir = 1) {
   const [u, v] = UV[a];
   if (pivot) { const du = p.p[u] - pivot[u], dv = p.p[v] - pivot[v], np = p.p.slice(); np[u] = r3(pivot[u] - dir * dv); np[v] = r3(pivot[v] + dir * du); p.p = np; }
-  if (!p.rot) mapPaint(p, w => { const n = w.slice(); n[u] = -dir * w[v]; n[v] = dir * w[u]; return n; });
-  if (p.rot) { const Q = [0, 0, 0, 0, 0, 0, 0, 0, 0]; Q[a * 4] = 1; Q[u * 3 + v] = -dir; Q[v * 3 + u] = dir; p.rot = rotOf(matMul(Q, rotMat(p.rot))); }
-  else if (p.type === 'box') { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
+  // shapes that look the same with their sizes swapped turn by swapping; the rest (and turned parts) turn by rot
+  const swaps = p.type === 'poly' || (p.open !== 'top' && ['box', 'sphere', 'supersphere', 'cyl', 'prism', 'torus', 'capsule'].includes(p.type));
+  if (!p.rot && swaps) mapPaint(p, w => { const n = w.slice(); n[u] = -dir * w[v]; n[v] = dir * w[u]; return n; });
+  if (p.rot || !swaps) { const Q = [0, 0, 0, 0, 0, 0, 0, 0, 0]; Q[a * 4] = 1; Q[u * 3 + v] = -dir; Q[v * 3 + u] = dir; p.rot = rotOf(matMul(Q, rotMat(p.rot))); }
+  else if (Array.isArray(p.s)) { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
   else if (p.type === 'poly') p.v = p.v.map(w => { const n = w.slice(); n[u] = r3(-dir * w[v]); n[v] = r3(dir * w[u]); return n; });
   else { const ai = AX.indexOf(p.axis); if (ai === u) p.axis = AX[v]; else if (ai === v) p.axis = AX[u]; }
 }
@@ -127,15 +141,20 @@ export function pushPull(aim, dir) {
   const p = partById(aim.pid); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
   const step = st.snap ? curGrid() : 1, { k, sg } = aim;
   if (aim.comp) { // an editable solid or a turned part: the face moves along its own normal (a cylinder side: the radius)
-    if (p.type === 'cyl' && aim.comp.i === 2) return commit(() => { p.d = r3(Math.max(0.1, p.d + dir * 2 * step)); });
+    if (CAPPED.includes(p.type) && aim.comp.i === 2) return commit(() => { widen(p, dir * 2 * step); });
     return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step)));
   }
   commit(() => {
-    if (p.type === 'box' || p.axis === AX[k]) {
-      const cur = p.type === 'box' ? p.s[k] : p.h, nv = r3(cur + dir * step); if (nv < 0.1) return;
-      if (p.type === 'box') p.s[k] = nv; else p.h = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
-    } else { const nd = r3(p.d + dir * 2 * step); if (nd >= 0.1) p.d = nd; }
+    if (Array.isArray(p.s) || p.axis === AX[k]) {
+      const lk = Array.isArray(p.s) ? 's' : p.type === 'torus' ? 't' : 'h', cur = lk === 's' ? p.s[k] : p[lk], nv = r3(cur + dir * step); if (nv < 0.1) return;
+      if (lk === 's') p.s[k] = nv; else p[lk] = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
+    } else widen(p, dir * 2 * step);
   });
+}
+// a round part's diameter grows by dd (a cone's two ends together, a torus keeps its ring thickness)
+function widen(p, dd) {
+  const nd = r3(p.d + dd); if (nd < 0.1 || (p.type === 'torus' && nd <= 2 * p.t)) return;
+  p.d = nd; if (p.type === 'cone') p.d2 = r3(Math.max(0, (p.d2 || 0) + dd));
 }
 
 // holding: pick a part up, move it with the aim, drop it (one undo step) or cancel
@@ -167,12 +186,24 @@ export function movePartMin(id, x, y, z) {
   const e = ext(p), np = [r3(x + e[0] / 2), r3(z + e[1] / 2), r3(-y - e[2] / 2)], d = np.map((v, i) => v - p.p[i]);
   commit(() => { p.p = np; kids(p.id).forEach(k => { k.p = k.p.map((v, i) => r3(v + d[i])); }); });
 }
-// box: { w, d, h } printer size; cylinder: { dia, h, axis }. Keeps the minimum corner in place.
+// sized parts: { w, d, h } printer size (and e, roundness); round parts: { dia, h, axis } (and d2, a cone's top Ø;
+// a torus takes h as its ring thickness). Keeps the minimum corner in place; a turned part keeps its centre.
+function setSize(p, v) {
+  if (Array.isArray(p.s)) p.s = [v.w, v.h, v.d];
+  else { p.d = v.dia; if (p.type === 'torus') p.t = Math.min(v.h, r3(v.dia / 2 - 0.05)); else p.h = v.h; if (v.axis) p.axis = v.axis; }
+  if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides);
+  if (p.type === 'cone' && v.d2 >= 0) p.d2 = v.d2;
+  if (v.e > 0 && (p.type === 'supersphere' || p.type === 'superellipse')) p.e = v.e;
+}
 export function resizePart(id, v) {
   const p = partById(id); if (!p || p.type === 'poly') return; const bb = bbox(p);
-  if (p.rot) return commit(() => { if (p.type === 'box') p.s = [v.w, v.h, v.d]; else { p.d = v.dia; p.h = v.h; if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides); } }); // a turned part keeps its centre
-  if (p.type === 'box') commit(() => { p.s = [v.w, v.h, v.d]; p.p = [r3(bb.min[0] + v.w / 2), r3(bb.min[1] + v.h / 2), r3(bb.max[2] - v.d / 2)]; });
-  else commit(() => { p.d = v.dia; p.h = v.h; p.axis = v.axis; if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
+  if (p.rot) return commit(() => { delete v.axis; setSize(p, v); });
+  commit(() => { setSize(p, v); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
+}
+// hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
+export function setHollow(ids, wall, open) {
+  const ps = ids.map(partById).filter(p => p && p.type !== 'poly' && !p.locked); if (!ps.length) return;
+  commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
 }
 export function duplicatePart(id) {
   const p = partById(id); if (!p) return;
@@ -217,10 +248,11 @@ export function pasteParts(list, hit) {
 // overlaps (attached to the one it overlaps most). The part itself stays and isn't cut (the hole spares it), so you
 // can see the fit, then hide or delete it.
 function grownBy(p, fit) {
-  const q = JSON.parse(JSON.stringify(p));
-  if (q.type === 'box') q.s = q.s.map(v => r3(v + 2 * fit));
+  const q = JSON.parse(JSON.stringify(p)); delete q.wall; delete q.open; // the pocket is the whole outside shape
+  if (Array.isArray(q.s)) q.s = q.s.map(v => r3(v + 2 * fit));
   else if (q.type === 'poly') { const e = ext(p); q.v = q.v.map(w => w.map((x, i) => r3(x * (e[i] + 2 * fit) / (e[i] || 1)))); }
-  else { q.d = r3(q.d + 2 * fit); q.h = r3(q.h + 2 * fit); }
+  else if (q.type === 'torus') { q.d = r3(q.d + 2 * fit); q.t = r3(q.t + 2 * fit); }
+  else { q.d = r3(q.d + 2 * fit); q.h = r3(q.h + 2 * fit); if (q.type === 'cone') q.d2 = r3((q.d2 || 0) + 2 * fit); }
   return q;
 }
 const overlapVol = (a, b) => [0, 1, 2].reduce((v, i) => v * Math.max(0, Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i])), 1);
@@ -313,9 +345,9 @@ export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc
 function scalePart(p, f, pivot) {
   p.p = p.p.map((v, i) => r3(pivot[i] + (v - pivot[i]) * f));
   mapPaint(p, w => w.map(x => x * f), f);
-  if (p.type === 'box') p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
+  if (Array.isArray(p.s)) p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
   else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
-  else { p.d = r3(Math.max(0.1, p.d * f)); p.h = r3(Math.max(0.1, p.h * f)); }
+  else { p.d = r3(Math.max(0.1, p.d * f)); ['h', 't'].forEach(k => { if (p[k] !== undefined) p[k] = r3(Math.max(0.1, p[k] * f)); }); if (p.d2) p.d2 = r3(p.d2 * f); }
 }
 const bottomCentre = bb => [(bb.min[0] + bb.max[0]) / 2, bb.min[1], (bb.min[2] + bb.max[2]) / 2];
 // scale the selection about the bottom centre of its bounding box, so it stays on the bed
@@ -336,7 +368,7 @@ export function scaleHeld(f) {
 function toPoly(p) {
   if (p.type === 'poly') return; const P = polyOf(p);
   if (p.rot) { const m = rotMat(p.rot); mapPaint(p, w => matVec(m, w)); } // the part frame becomes square to the axes
-  p.v = P.v.map(w => w.map(r3)); p.f = P.f; p.type = 'poly'; ['s', 'd', 'h', 'axis', 'sides', 'rot'].forEach(k => delete p[k]); // rot is baked into the corners
+  p.v = P.v.map(w => w.map(r3)); p.f = P.f; p.type = 'poly'; ['s', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'rot', 'wall', 'open'].forEach(k => delete p[k]); // rot is baked into the corners
 }
 // drop unused corners (renumbering faces) and keep p.p at the centre of the corners' bounding box
 function tidyPoly(p) {
@@ -352,7 +384,7 @@ const along = (delta, n) => { const L = Math.hypot(...delta), d = delta[0] * n[0
 const compIdx = (p, c) => c.k === 'f' ? polyOf(p).f[c.i] : c.k === 'e' ? c.i : [c.i];
 // move the components cs of part p by delta (world mm); p is edited in place
 function editComps(p, cs, delta) {
-  if (cs.length === 1 && cs[0].k === 'f' && p.type !== 'poly') {
+  if (cs.length === 1 && cs[0].k === 'f' && ['box', 'prism', 'cyl', 'cone'].includes(p.type)) {
     const c = cs[0], n0 = p.type === 'box' ? [0, 1, 2].map(k => k === c.i >> 1 ? (c.i & 1 ? 1 : -1) : 0) : c.i < 2 ? axisRot(p.axis, [0, c.i ? 1 : -1, 0]) : null, n = n0 && rotP(p, n0);
     const d = n && along(delta, n);
     if (d !== null && d !== undefined) {
@@ -361,7 +393,7 @@ function editComps(p, cs, delta) {
       p.p = p.p.map((v, j) => r3(v + n[j] * d / 2)); return;
     }
   }
-  if (p.type === 'cyl') return;
+  if (!polyOf(p)) return; // smooth shapes have no corners to move
   toPoly(p);
   const idx = new Set(cs.flatMap(c => compIdx(p, c) || []));
   idx.forEach(i => { p.v[i] = p.v[i].map((x, j) => r3(x + delta[j])); });
@@ -409,7 +441,7 @@ export function extrudeFaces(comps, dist) {
   const ids = compParts(faces); if (!ids.length) return emit('toast', 'That part is locked');
   commit(() => ids.forEach(id => {
     const p = partById(id), sel = faces.filter(c => c.pid === id).map(c => c.i);
-    if (p.type === 'cyl') { sel.forEach(i => { if (i === 2) p.d = r3(p.d + 2 * dist); else { const n = rotP(p, axisRot(p.axis, [0, i ? 1 : -1, 0])); p.h = r3(p.h + dist); p.p = p.p.map((v, j) => r3(v + n[j] * dist / 2)); } }); return; }
+    if (CAPPED.includes(p.type)) { sel.forEach(i => { if (i === 2) widen(p, 2 * dist); else { const n = rotP(p, axisRot(p.axis, [0, i ? 1 : -1, 0])); p.h = r3(p.h + dist); p.p = p.p.map((v, j) => r3(v + n[j] * dist / 2)); } }); return; }
     toPoly(p); extrudeRegion(p, sel, dist); tidyPoly(p);
   }));
 }
@@ -417,11 +449,15 @@ export function extrudeFaces(comps, dist) {
 export function taperComps(comps, f) {
   const ids = compParts(comps); if (!ids.length) return emit('toast', 'That part is locked');
   if (comps.every(c => c.k === 'v')) return emit('toast', 'Taper needs a face or an edge');
-  const cylCap = ids.some(id => partById(id).type === 'cyl' && comps.some(c => c.pid === id && c.i !== 2));
-  if (cylCap) return emit('toast', 'Tapering a cylinder cap makes a cone, which comes with the new shapes');
   commitMerged('taper:' + comps.map(c => c.pid + c.k + c.i).join(), () => ids.forEach(id => {
     const p = partById(id), cs = comps.filter(c => c.pid === id);
-    if (p.type === 'cyl') { p.d = r3(Math.max(0.1, p.d * f)); return; }
+    if (CAPPED.includes(p.type)) { // a cap narrows or widens on its own (a cylinder becomes a cone); the side scales both
+      if (p.type === 'cyl' && cs.some(c => c.i !== 2)) { p.type = 'cone'; p.d2 = p.d; }
+      const lo = cs.some(c => c.i !== 1), hi = cs.some(c => c.i !== 0);
+      if (lo) p.d = r3(Math.max(0.1, p.d * f)); if (hi) p.d2 = r3(Math.max(0.1, (p.d2 || 0.1) * f));
+      if (p.d2 === p.d) { p.type = 'cyl'; delete p.d2; }
+      return;
+    }
     toPoly(p); const idx = [...new Set(cs.flatMap(c => compIdx(p, c)))];
     const c = [0, 1, 2].map(j => idx.reduce((s, i) => s + p.v[i][j], 0) / idx.length);
     idx.forEach(i => { p.v[i] = p.v[i].map((x, j) => r3(c[j] + (x - c[j]) * f)); }); tidyPoly(p);

@@ -7,7 +7,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { bbox, overlap, polyOf, rotMat } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL } from './model.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -17,7 +17,11 @@ export function geoOf(p, grow = 0) {
   let g;
   if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
-  else {
+  else if (!['cyl', 'prism'].includes(p.type)) {
+    g = shapeGeo(p);
+    if (grow) { g.computeBoundingBox(); const e = g.boundingBox.getSize(new THREE.Vector3()); g.scale(...e.toArray().map(v => (v + grow) / Math.max(v, 1e-6))); }
+    if (AXIAL.includes(p.type)) { if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2); }
+  } else {
     // prisms: an n-sided cylinder with flat faces; cylinders: smooth with enough segments for printing
     g = new THREE.CylinderGeometry(p.d / 2 + grow / 2, p.d / 2 + grow / 2, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
     if (p.type === 'prism') { g = g.toNonIndexed(); g.computeVertexNormals(); }
@@ -26,6 +30,65 @@ export function geoOf(p, grow = 0) {
   turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return g;
 }
 
+/* the newer shapes, built around the origin (round ones along y). Smooth shapes are rings of points closed with a point
+   at each end, so they are watertight with no slivers. */
+// rings: lists of corners (all the same length); bottom and top: end points or null; loop: the last ring joins the first
+function ringsGeo(rings, bottom, top, loop = false) {
+  const n = rings[0].length, pos = [], idx = [], R = (i, j) => i * n + (j % n);
+  rings.forEach(r => r.forEach(q => pos.push(q[0], q[1], q[2])));
+  for (let i = 0; i < rings.length - (loop ? 0 : 1); i++) { const a = i, b = (i + 1) % rings.length; for (let j = 0; j < n; j++) idx.push(R(a, j), R(b, j), R(b, j + 1), R(a, j), R(b, j + 1), R(a, j + 1)); }
+  if (bottom) { const c = pos.length / 3; pos.push(...bottom); for (let j = 0; j < n; j++) idx.push(c, R(0, j), R(0, j + 1)); }
+  if (top) { const c = pos.length / 3, L = rings.length - 1; pos.push(...top); for (let j = 0; j < n; j++) idx.push(c, R(L, j + 1), R(L, j)); }
+  // face outward: flip every triangle if the enclosed volume comes out negative
+  let vol = 0; for (let i = 0; i < idx.length; i += 3) { const [a, b, c] = [idx[i], idx[i + 1], idx[i + 2]].map(k => pos.slice(k * 3, k * 3 + 3)); vol += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]); }
+  if (vol < 0) for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+// a profile of [r, y] points turned about the y axis; points with r = 0 become the end points
+function revolve(profile, n, loop = false) {
+  const ends = loop ? [] : [profile[0][0] < 1e-9 ? profile[0] : null, profile.at(-1)[0] < 1e-9 ? profile.at(-1) : null];
+  const mid = loop ? profile : profile.filter((q, i) => !((i === 0 && ends[0]) || (i === profile.length - 1 && ends[1])));
+  const rings = mid.map(([r, y]) => Array.from({ length: n }, (_, j) => { const a = 2 * Math.PI * j / n; return [r * Math.cos(a), y, r * Math.sin(a)]; }));
+  return ringsGeo(rings, ends[0] && [0, ends[0][1], 0], ends[1] && [0, ends[1][1], 0], loop);
+}
+const spow = (w, e) => Math.sign(w) * Math.abs(w) ** e; // signed power, for the super shapes
+function shapeGeo(p) {
+  const n = segs(Math.max(...(p.s || [p.d, p.d2 || 0]))), k = Math.max(6, n / 4 | 0);
+  if (p.type === 'wedge' || p.type === 'pyramid') { const P = polyOfSquare(p); return polyGeo(P.v, P.f); }
+  if (p.type === 'sphere') { const g = revolve(Array.from({ length: 2 * k + 1 }, (_, i) => { const a = -Math.PI / 2 + Math.PI * i / (2 * k); return [Math.max(0, Math.cos(a)) * (i === 0 || i === 2 * k ? 0 : 0.5), Math.sin(a) * 0.5]; }), n); g.scale(...p.s); return g; }
+  if (p.type === 'supersphere') {
+    const e = p.e || 0.5, [x, y, z] = p.s.map(v => v / 2), rings = [];
+    for (let i = 1; i < 2 * k; i++) { const u = -Math.PI / 2 + Math.PI * i / (2 * k); rings.push(Array.from({ length: n }, (_, j) => { const v = 2 * Math.PI * j / n; return [x * spow(Math.cos(u), e) * spow(Math.cos(v), e), y * spow(Math.sin(u), e), z * spow(Math.cos(u), e) * spow(Math.sin(v), e)]; })); }
+    return ringsGeo(rings, [0, -y, 0], [0, y, 0]);
+  }
+  if (p.type === 'superellipse') {
+    const e = p.e || 0.5, [x, y, z] = p.s.map(v => v / 2), ring = h => Array.from({ length: n }, (_, j) => { const v = 2 * Math.PI * j / n; return [x * spow(Math.cos(v), e), h, z * spow(Math.sin(v), e)]; });
+    return ringsGeo([ring(-y), ring(y)], [0, -y, 0], [0, y, 0]);
+  }
+  if (p.type === 'cone') { const h = p.h / 2, r1 = p.d / 2, r2 = (p.d2 || 0) / 2; return revolve([[0, -h], ...(r1 > 1e-6 ? [[r1, -h]] : []), ...(r2 > 1e-6 ? [[r2, h]] : []), [0, h]], n); }
+  if (p.type === 'capsule') {
+    const r = p.d / 2, L = Math.max(0, p.h - p.d) / 2, prof = [];
+    for (let i = 0; i <= k; i++) { const a = -Math.PI / 2 + Math.PI / 2 * i / k; prof.push([i === 0 ? 0 : r * Math.cos(a), -L + r * Math.sin(a)]); }
+    for (let i = 0; i <= k; i++) { const a = Math.PI / 2 * i / k; prof.push([i === k ? 0 : r * Math.cos(a), L + r * Math.sin(a)]); }
+    return revolve(L > 1e-6 ? prof : prof.filter((_, i) => i !== k + 1), n);
+  }
+  if (p.type === 'torus') { const R = (p.d - p.t) / 2, rt = p.t / 2; return revolve(Array.from({ length: 2 * k }, (_, i) => { const a = 2 * Math.PI * i / (2 * k); return [R + rt * Math.cos(a), rt * Math.sin(a)]; }), n, true); }
+  throw new Error('unknown part type ' + p.type);
+}
+// the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
+// open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
+export function innerOf(p) {
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || p.type === 'poly') return null;
+  const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
+  const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
+  if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
+  else if (p.type === 'torus') { q.t -= 2 * w; return q.t > 0.1 ? q : null; }
+  else { q.d -= 2 * w; q.h -= 2 * w; if (p.type === 'cone') q.d2 = Math.max(0, (p.d2 || 0) - 2 * w); }
+  if ((q.s && q.s.some(v => v <= 0.1)) || q.d <= 0.1 || q.h <= 0.1) return null;
+  const grow = p.open === 'top' ? w + 1 : p.open === 'both' ? 2 * w + 2 : 0, shift = p.open === 'top' ? (w + 1) / 2 : 0;
+  if (q.s) q.s[1] += grow; else q.h += grow;
+  q.p = q.p.map((v, i) => v + up[i] * shift); return q;
+}
 // an editable solid's faces as flat-shaded triangles (each face fanned from its first corner), around the origin;
 // grow enlarges it slightly about its centre
 function polyGeo(v, f, grow = 0) {
@@ -34,15 +97,16 @@ function polyGeo(v, f, grow = 0) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
 }
 // geometry for picking components: the uncut part's triangles, and faceOf[triangle] = the face it belongs to
-// (cylinders: 0 low cap, 1 high cap, 2 side)
+// (cylinders and cones: 0 low cap, 1 high cap, 2 side; null for other smooth shapes)
 export function pickGeo(p) {
-  if (p.type === 'cyl') {
-    const g = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)), faceOf = new Int32Array(g.index.count / 3);
+  if (p.type === 'cyl' || p.type === 'cone') {
+    const g = new THREE.CylinderGeometry(p.type === 'cone' ? (p.d2 || 0) / 2 : p.d / 2, p.d / 2, p.h, segs(p.d)), faceOf = new Int32Array(g.index.count / 3);
     for (const gr of g.groups) for (let t = gr.start / 3; t < (gr.start + gr.count) / 3; t++) faceOf[t] = [2, 1, 0][gr.materialIndex];
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
     turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
   }
-  const P = polyOf(p), g = polyGeo(P.v, P.f), faceOf = [];
+  const P = polyOf(p); if (!P) return null; // smooth shapes have no faces to pick
+  const g = polyGeo(P.v, P.f), faceOf = [];
   P.f.forEach((loop, fi) => { for (let i = 1; i + 1 < loop.length; i++) faceOf.push(fi); });
   g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
 }
@@ -127,8 +191,8 @@ export function unionColoured(items) {
 
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
-  const bb = bbox(p), hs = holes.filter(h => overlap(bb, bbox(h)));
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.h, q.axis, q.sides, q.v, q.f, q.rot];
+  const bb = bbox(p), inner = innerOf(p), hs = holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []);
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open];
   const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   let geo = null;

@@ -1,6 +1,7 @@
 // shape tool: one hotbar slot for every shape. The active shape is st.shape.
 // Swap shapes with Alt+scroll, by pressing the Shape key again, or by holding it for the radial wheel.
-// To add a shape: add an entry to SHAPES (and its part type to geom.js / place.js).
+// To add a shape: add an entry to SHAPES (its part type goes in model.js and geom.js; its sizes in st.dims).
+// The newer shapes take their sizes from st.dims[id]; hollow (st.hollow) applies to every solid shape.
 import { makePlaceTool } from './place.js';
 import { st } from '../state.js';
 import { invalidateGhost } from '../view.js';
@@ -14,14 +15,42 @@ export const SHAPES = [
   { id: 'cyl', name: 'Cylinder', spec: () => ({ type: 'cyl', d: st.cyl.d, h: st.cyl.h, axis: st.cyl.axis }), hint: 'Left click places a cylinder. On a wall it points out of the wall. Right click deletes.',
     icon: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/>' },
   { id: 'prism', name: 'Prism', spec: () => ({ type: 'prism', d: st.prism.d, h: st.prism.h, axis: st.prism.axis, sides: st.prism.sides }), hint: 'Left click places a prism (a hexagon by default; set the sides in the panel). Ø is across the corners. Right click deletes.',
-    icon: '<path d="M7 4h10l5 8-5 8H7l-5-8z"/><path d="M7 4l3 8-3 8M17 4l-3 8 3 8" opacity=".5"/>' }
+    icon: '<path d="M7 4h10l5 8-5 8H7l-5-8z"/><path d="M7 4l3 8-3 8M17 4l-3 8 3 8" opacity=".5"/>' },
+  { id: 'sphere', name: 'Sphere', spec: () => sized('sphere'), hint: 'Left click places a sphere. Set different sizes for an egg or a flattened ball.',
+    icon: '<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3" opacity=".5"/>' },
+  { id: 'cone', name: 'Cone', spec: () => ({ type: 'cone', ...dims('cone') }), hint: 'Left click places a cone. A top Ø above 0 cuts the point off; bigger than the bottom turns it upside down.',
+    icon: '<path d="M12 3L5 18c0 1.7 3.1 3 7 3s7-1.3 7-3z"/>' },
+  { id: 'torus', name: 'Torus', spec: () => ({ type: 'torus', ...dims('torus') }), hint: 'Left click places a torus (a ring). Ø is across the outside; ring is the thickness of the tube.',
+    icon: '<ellipse cx="12" cy="12" rx="9" ry="5"/><ellipse cx="12" cy="11.5" rx="4" ry="1.6"/>' },
+  { id: 'wedge', name: 'Wedge', spec: () => { const d = st.dims.wedge, q = { type: 'wedge', s: d.s.slice() }; if (d.turn) q.rot = [0, 90 * d.turn, 0]; return q; },
+    hint: 'Left click places a wedge (a ramp). R turns it 90°.', icon: '<path d="M4 19h16L4 6z"/><path d="M4 6l4-2v13" opacity=".5"/>' },
+  { id: 'pyramid', name: 'Pyramid', spec: () => sized('pyramid'), hint: 'Left click places a pyramid with a rectangular base.',
+    icon: '<path d="M12 3L3 18l9 3 9-3z M12 3v18"/>' },
+  { id: 'tube', name: 'Tube', spec: () => { const d = st.dims.tube; return { type: 'cyl', d: d.d, h: d.h, axis: d.axis, wall: d.wall, open: 'both' }; },
+    hint: 'Left click places a tube (a cylinder open at both ends). Set the wall thickness in the panel.',
+    icon: '<ellipse cx="12" cy="6" rx="7" ry="3"/><ellipse cx="12" cy="6" rx="4" ry="1.5"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/>' },
+  { id: 'capsule', name: 'Capsule', spec: () => ({ type: 'capsule', ...dims('capsule') }), hint: 'Left click places a capsule (a cylinder with round ends). Length is end to end.',
+    icon: '<rect x="7" y="3" width="10" height="18" rx="5"/>' },
+  { id: 'supersphere', name: 'Supersphere', spec: () => sized('supersphere'), hint: 'Left click places a supersphere: between a ball and a box. Roundness 1 is a sphere; lower is boxier with soft corners.',
+    icon: '<rect x="4" y="4" width="16" height="16" rx="6"/>' },
+  { id: 'superellipse', name: 'Superellipse', spec: () => sized('superellipse'), hint: 'Left click places a superellipse: a squircle standing up as a slab. Roundness 1 is an oval; lower is boxier.',
+    icon: '<rect x="4" y="7" width="16" height="10" rx="4"/><path d="M4 12h16" opacity=".5"/>' }
 ];
+const dims = id => JSON.parse(JSON.stringify(st.dims[id]));
+const sized = id => { const q = { type: id, ...dims(id) }; delete q.turn; return q; };
+// the spec of the active shape, hollowed when the panel says so (tubes are always hollow; holes never are)
+function specOf() {
+  const q = shapeById(st.shape).spec();
+  if (st.hole) { delete q.wall; delete q.open; }
+  else if (st.shape !== 'tube' && st.hollow.wall > 0) { q.wall = st.hollow.wall; if (st.hollow.open !== 'none') q.open = st.hollow.open; }
+  return q;
+}
 export const shapeById = id => SHAPES.find(s => s.id === id) || SHAPES[0];
 
 export function setShape(id) { st.shape = shapeById(id).id; invalidateGhost(); emit('ui'); }
 export function cycleShape(dir) { const i = SHAPES.findIndex(s => s.id === st.shape); setShape(SHAPES[(i + dir + SHAPES.length) % SHAPES.length].id); }
 
-const shape = makePlaceTool({ id: 'shape', name: 'Shape', hint: '', icon: '', spec: () => shapeById(st.shape).spec() });
+const shape = makePlaceTool({ id: 'shape', name: 'Shape', hint: '', icon: '', spec: specOf });
 Object.defineProperties(shape, {
   sub: { get: () => shapeById(st.shape).name + (st.hole ? ' · carve' : '') },
   hint: { get: () => shapeById(st.shape).hint + ' Alt+scroll resizes it. Press or hold the Shape key to change shape. Carve (H) turns the shape into a cutter that takes a chunk out of what you aim at.' },
@@ -30,6 +59,10 @@ Object.defineProperties(shape, {
 // Alt+scroll: resize the shape before placing it, keeping its proportions
 shape.scroll = dir => {
   if (st.shape === 'box') { const f = scaleFactor(Math.max(...st.box), dir); st.box = st.box.map(v => r3(v * f)); }
+  else if (st.dims[st.shape]) { // every length grows together (a tube's wall stays)
+    const c = st.dims[st.shape], f = scaleFactor(Math.max(...(c.s || [c.d, c.h || 0, c.d2 || 0])), dir);
+    if (c.s) c.s = c.s.map(v => r3(v * f)); ['d', 'd2', 'h', 't'].forEach(k => { if (c[k]) c[k] = r3(c[k] * f); });
+  }
   else { const k = st.shape === 'prism' ? 'prism' : 'cyl', c = st[k], f = scaleFactor(Math.max(c.d, c.h), dir); st[k] = { ...c, d: r3(c.d * f), h: r3(c.h * f) }; }
   invalidateGhost(); emit('ui');
 };

@@ -36,7 +36,12 @@ export function pick() {
   const h = cast({ holes: true }); const p = h && h.pid ? partById(h.pid) : null; if (!p) return;
   if (p.kind === 'solid') st.active = p.color;
   if (p.type === 'poly') { emit('ui'); return emit('toast', `Picked slot ${st.active + 1} (an editable solid has no size to copy)`); }
-  if (p.type === 'box') st.box = p.s.slice(); else if (p.type === 'prism') st.prism = { d: p.d, h: p.h, axis: p.axis, sides: p.sides }; else st.cyl = { d: p.d, h: p.h, axis: p.axis };
-  setShape(p.type); if (st.tool !== 'shape') setTool('shape');
+  let id = p.type;
+  if (p.type === 'box') st.box = p.s.slice(); else if (p.type === 'prism') st.prism = { d: p.d, h: p.h, axis: p.axis, sides: p.sides };
+  else if (p.type === 'cyl' && p.open === 'both' && p.wall) { id = 'tube'; st.dims.tube = { d: p.d, h: p.h, axis: p.axis, wall: p.wall }; }
+  else if (p.type === 'cyl') st.cyl = { d: p.d, h: p.h, axis: p.axis };
+  else { const d = st.dims[p.type]; Object.keys(d).forEach(k => { if (k !== 'turn' && p[k] !== undefined) d[k] = JSON.parse(JSON.stringify(p[k])); }); }
+  if (id !== 'tube' && p.kind === 'solid') st.hollow = p.wall ? { wall: p.wall, open: p.open || 'none' } : { ...st.hollow, wall: 0 };
+  setShape(id); if (st.tool !== 'shape') setTool('shape');
   st.hole = p.kind === 'hole'; emit('ui'); emit('toast', `Picked ${typeName(p).toLowerCase()} size and slot ${st.active + 1}`);
 }

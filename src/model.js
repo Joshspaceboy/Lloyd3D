@@ -22,7 +22,7 @@ export function replaceDoc(d) { doc = normalizeDoc(d); }
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && (p.type === 'box' ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : ROUND.includes(p.type)));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : true));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -35,7 +35,15 @@ export const kids = id => doc.parts.filter(p => p.parent === id);
 // extent of a part along x, y, z (world), in mm
 // part types with a diameter d, height h and axis (cylinder, and n-sided prism with sides)
 export const ROUND = ['cyl', 'prism'];
-export const typeName = p => ({ box: 'Box', cyl: 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid' })[p.type] || 'Part';
+// every part type. SIZED types have sizes s = [x, y, z]; AXIAL types have an axis letter (x, y or z) they point along:
+// cone (d bottom, d2 top, h), torus (d across, t ring thickness), capsule (d, h end to end). Supersphere and
+// superellipse have a roundness e (1 round, smaller is boxier). Wedges and pyramids have corners and faces like a box.
+// Optional on any solid but an editable solid: wall (mm, hollow) and open ('top' or 'both' ends; otherwise closed).
+export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
+export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule'];
+export const TYPES = [...SIZED, ...AXIAL, 'poly'];
+export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
+  sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 /* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning
@@ -70,7 +78,8 @@ export function ext(p) {
 }
 // extents before rot is applied
 function extSquare(p) {
-  if (p.type === 'box') return p.s.slice();
+  if (Array.isArray(p.s)) return p.s.slice();
+  if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return e; }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
   const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
@@ -95,11 +104,17 @@ export const axisRot = (axis, w) => axis === 'x' ? [-w[1], w[0], w[2]] : axis ==
 export function polyOf(p) {
   const P = polyOfSquare(p); return P && p.rot ? { v: P.v.map(w => rotP(p, w)), f: P.f } : P;
 }
-function polyOfSquare(p) {
+export function polyOfSquare(p) {
   if (p.type === 'poly') return { v: p.v, f: p.f };
   if (p.type === 'box') {
     const v = []; for (let i = 0; i < 8; i++) v.push([(i & 1 ? 1 : -1) * p.s[0] / 2, (i & 2 ? 1 : -1) * p.s[1] / 2, (i & 4 ? 1 : -1) * p.s[2] / 2]);
     return { v, f: BOX_FACES.map(f => f.slice()) };
+  }
+  if (p.type === 'wedge' || p.type === 'pyramid') {
+    // wedge: full height at -x, sloping down to the bottom at +x; pyramid: square base, point on top
+    const [x, y, z] = p.s.map(v => v / 2), v = [[-x, -y, -z], [x, -y, -z], [x, -y, z], [-x, -y, z]];
+    if (p.type === 'wedge') { v.push([-x, y, -z], [-x, y, z]); return { v, f: [[0, 1, 2, 3], [0, 3, 5, 4], [1, 4, 5, 2], [0, 4, 1], [3, 2, 5]] }; }
+    v.push([0, y, 0]); return { v, f: [[0, 1, 2, 3], [0, 4, 1], [1, 4, 2], [2, 4, 3], [3, 4, 0]] };
   }
   if (p.type === 'prism') {
     const n = p.sides, r = p.d / 2, v = [];
@@ -117,13 +132,16 @@ export function faceNormal(v, loop) {
   const L = Math.hypot(x, y, z) || 1; return [x / L, y / L, z / L];
 }
 // world points of a component: { pts, n (face normal or null), loop (pts form a face outline), idx (corner indices), side }
-// Cylinders have faces only: 0 = low cap, 1 = high cap, 2 = the curved side. Returns null when c doesn't exist on p.
+// Cylinders and cones have faces only: 0 = low cap, 1 = high cap, 2 = the curved side (a cone's low cap is Ø d, its
+// high cap Ø d2). Other smooth shapes have no components. Returns null when c doesn't exist on p.
+export const CAPPED = ['cyl', 'cone'];
 export function compPts(p, c) {
   if (!p) return null;
   const W = w => w.map((x, j) => x + p.p[j]);
-  if (p.type === 'cyl') {
+  if (CAPPED.includes(p.type)) {
     if (c.k !== 'f' || !(c.i >= 0 && c.i <= 2)) return null;
-    const r = p.d / 2, ring = y => { const out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(rotP(p, axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)])))); } return out; };
+    const rOf = y => (y < 0 || p.type === 'cyl' ? p.d : p.d2 || 0) / 2;
+    const ring = y => { const r = rOf(y), out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(rotP(p, axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)])))); } return out; };
     if (c.i === 2) return { pts: [...ring(-p.h / 2), ...ring(p.h / 2)], n: null, side: true };
     return { pts: ring(c.i ? p.h / 2 : -p.h / 2), n: rotP(p, axisRot(p.axis, [0, c.i ? 1 : -1, 0])), loop: true };
   }
@@ -138,7 +156,7 @@ export function compsCentre(comps) {
   return pts.length ? [0, 1, 2].map(i => pts.reduce((s, w) => s + w[i], 0) / pts.length) : null;
 }
 export const compName = c => { const p = partById(c.pid), n = p ? (p.kind === 'hole' ? 'hole' : typeName(p).toLowerCase()) + ' ' + p.id : '?';
-  return (c.k === 'v' ? 'Corner' : c.k === 'e' ? 'Edge' : p && p.type === 'cyl' ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
+  return (c.k === 'v' ? 'Corner' : c.k === 'e' ? 'Edge' : p && CAPPED.includes(p.type) ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
 // copies of parts for the clipboard: the parts plus the holes attached to them. Mirror links are kept only when
 // the whole mirror group is copied.
 export function clipboardOf(ids) {

@@ -25,7 +25,7 @@ export default {
     }
     const min = bb.min.slice(), max = bb.max.slice();
     if (sg > 0) { min[k] = bb.max[k]; max[k] = bb.max[k] + step; } else { max[k] = bb.min[k]; min[k] = bb.min[k] - step; }
-    if (target.type !== 'box' && target.axis !== AX[k]) for (let i = 0; i < 3; i++) if (i !== k && AX[i] !== target.axis) { min[i] -= step; max[i] += step; }
+    if (!Array.isArray(target.s) && target.axis !== AX[k]) for (let i = 0; i < 3; i++) if (i !== k && AX[i] !== target.axis) { min[i] -= step; max[i] += step; }
     st.aim = { pid: target.id, k, sg };
     setGhost(['push', target.id, k, sg, step, ...bb.min, ...bb.max].join(), g => ghostBox(g, { min, max }, ACCENT));
     return [`${partName(target)}: pull +${fmtLenU(step)}`, 'right click pushes in'];

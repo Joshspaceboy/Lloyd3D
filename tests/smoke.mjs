@@ -12,6 +12,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+const fallbacks = []; page.on('console', m => { if (/using the fallback engine/.test(m.text())) fallbacks.push(m.text()); });
 
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '  ' + detail}`); if (!ok) failed++; };
@@ -48,15 +49,15 @@ await page.keyboard.press('Digit2'); await wait(150);
 check('pressing the Shape key again swaps to cylinder', (await L('__lloyd.st.shape')) === 'cyl');
 await page.keyboard.press('Digit2'); await wait(150);
 check('pressing it again goes on to the prism', (await L('__lloyd.st.shape')) === 'prism');
-await page.keyboard.press('Digit2'); await wait(150);
-check('and round to box', (await L('__lloyd.st.shape')) === 'box');
+for (let i = 0; i < 10; i++) { await page.keyboard.press('Digit2'); await wait(60); }
+check('and on through every shape, round to box', (await L('__lloyd.st.shape')) === 'box');
 await page.mouse.move(400, 300); await page.keyboard.down('Alt'); await page.mouse.wheel(0, -100); await page.keyboard.up('Alt'); await wait(150);
 check('Alt+scroll up grows the shape by one grid step, keeping proportions', JSON.stringify(await L('__lloyd.st.box')) === JSON.stringify([21, 10.5, 21]), JSON.stringify(await L('__lloyd.st.box')));
 await page.keyboard.down('Alt'); await page.mouse.wheel(0, 100); await page.keyboard.up('Alt'); await wait(150);
 check('Alt+scroll down shrinks it back', JSON.stringify(await L('__lloyd.st.box')) === JSON.stringify([20, 10, 20]), JSON.stringify(await L('__lloyd.st.box')));
 await page.keyboard.down('Digit2'); await wait(400);
 check('holding the Shape key opens the wheel', (await L("!document.getElementById('wheel').hidden")));
-await page.mouse.move(400, 300); await page.mouse.move(470, 300); await wait(100);
+await page.mouse.move(400, 300); await page.mouse.move(435, 239); await wait(100); // the cylinder is second, at 30° past the top
 await page.keyboard.up('Digit2'); await wait(150);
 check('the wheel picks the shape you point at', (await L('__lloyd.st.shape')) === 'cyl' && (await L("document.getElementById('wheel').hidden")));
 const n0 = await parts();
@@ -480,6 +481,44 @@ await page.keyboard.press('z'); await wait(150);
 check('one undo turns it back', !(await part(1)).rot);
 await L("__lloyd.setView('fly')"); await wait(200);
 await L("__lloyd.st.box = [20, 10, 20]");
+
+// more shapes: each lands on the bed resting on its base, and exports watertight
+check('the Shape tool offers 12 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 12);
+await L("__lloyd.setView('top'); __lloyd.setTool('shape'); __lloyd.st.hole = false; __lloyd.st.follow = true"); await wait(300);
+const NEWSH = [['sphere', 10], ['cone', 10], ['torus', 4], ['wedge', 5], ['pyramid', 7.5], ['tube', 10], ['capsule', 15], ['supersphere', 10], ['superellipse', 5]];
+for (let i = 0; i < NEWSH.length; i++) {
+  const [id, half] = NEWSH[i], n0 = await parts();
+  await L(`__lloyd.st.shape = '${id}'; __lloyd.redraw()`); await click([-40, 0, -45]);
+  const q = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse), want = id === 'tube' ? 'cyl' : id;
+  check(`a ${id} is placed resting on the bed, and exports`, (await parts()) === n0 + 1 && q.type === want && Math.abs(q.p[1] - half) < 1e-6 && (id !== 'tube' || (q.wall === 2 && q.open === 'both')) && await L('!!__lloyd.makeBundle()'), JSON.stringify(q));
+  await page.keyboard.press('z'); await wait(120);
+}
+check('none of the new shapes needed the fallback engine', fallbacks.length === 0, fallbacks.join(' | '));
+await L("__lloyd.st.shape = 'wedge'; __lloyd.redraw()"); await page.keyboard.press('r'); await wait(100);
+check('R turns the wedge to place a quarter turn', (await L('__lloyd.st.dims.wedge.turn')) === 1 && JSON.stringify(await L('__lloyd.st.aim && __lloyd.st.aim.rot')) !== 'null');
+await L("__lloyd.st.dims.wedge.turn = 0; __lloyd.st.sym.x = true; __lloyd.st.sym.c = [0, 0]"); await click([20, 0, -45]);
+const wgA = await L('JSON.stringify(__lloyd.doc().parts.at(-2))').then(JSON.parse), wgB = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+const turnedX = r => { if (!r) return [1, 0, 0]; const D = Math.PI / 180, [a, b] = [Math.cos(r[0] * D), Math.sin(r[0] * D)], [c, d] = [Math.cos(r[1] * D), Math.sin(r[1] * D)], [e, f] = [Math.cos(r[2] * D), Math.sin(r[2] * D)]; return [c * e, b * d * e + a * f, -a * d * e + b * f]; };
+check('a mirrored wedge slopes the other way', wgA.type === 'wedge' && wgB.type === 'wedge' && wgA.p[0] === -wgB.p[0] && turnedX(wgA.rot)[0] * turnedX(wgB.rot)[0] < -0.99, JSON.stringify([wgA, wgB]));
+await L('__lloyd.st.sym.x = false'); await page.keyboard.press('z'); await wait(120);
+await L("__lloyd.st.shape = 'box'; __lloyd.st.box = [20, 10, 20]; __lloyd.redraw()"); await page.fill('#hw', '1.5'); await page.press('#hw', 'Enter'); await wait(100);
+await click([-40, 0, -45]);
+const hbx = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+check('Hollow wall makes an open-topped box', hbx.type === 'box' && hbx.wall === 1.5 && hbx.open === 'top', JSON.stringify(hbx));
+check('the hollow box exports', await L('!!__lloyd.makeBundle()'));
+await page.fill('#hw', '0'); await page.press('#hw', 'Enter');
+await L(`__lloyd.setTool('move'); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([${hbx.id}]); __lloyd.st.sel = ${hbx.id}; __lloyd.redraw()`); await wait(100);
+await page.fill('#phw', '0'); await page.press('#phw', 'Enter'); await wait(150);
+check('setting the part\'s wall to 0 makes it solid again', !(await part(hbx.id)).wall);
+await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'sphere'; __lloyd.st.pivot = 'centre'; __lloyd.redraw()"); await click([0, 0, -45]);
+check('Centre on point puts the shape\'s centre where you aim', (await L('__lloyd.doc().parts.at(-1).p[1]')) === 0);
+await L("__lloyd.st.pivot = 'base'");
+const cylId = await L(`(() => { const d = __lloyd.doc(); d.parts.push({ id: d.nextId, type: 'cyl', kind: 'solid', p: [-50, 10, 95], d: 20, h: 20, axis: 'y', color: 2, parent: null }); __lloyd.setTool('select'); __lloyd.st.selSet = new Set(); __lloyd.st.sel = null; __lloyd.st.comps = [{ pid: d.nextId, k: 'f', i: 1 }]; __lloyd.redraw(); return d.nextId++; })()`);
+await page.mouse.move(300, 560); await page.keyboard.down('Alt'); await page.mouse.wheel(0, 100); await page.keyboard.up('Alt'); await wait(200);
+const coneP = await part(cylId);
+check('tapering a cylinder\'s top cap makes a cone', coneP.type === 'cone' && coneP.d2 < coneP.d && coneP.d === 20, JSON.stringify(coneP));
+check('the cone exports', await L('!!__lloyd.makeBundle()'));
+await L("__lloyd.st.comps = []; __lloyd.redraw()");
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 
 check('no page errors', errors.length === 0, errors.join(' | '));
