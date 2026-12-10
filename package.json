@@ -7,7 +7,8 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node scripts/build.mjs && node tests/smoke.mjs"
+    "check": "node scripts/build.mjs && node tests/check.mjs",
+    "test": "node scripts/build.mjs && node tests/smoke.mjs && node tests/check.mjs"
   },
   "dependencies": {
     "manifold-3d": "^3.5.5",

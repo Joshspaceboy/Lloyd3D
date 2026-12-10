@@ -8,7 +8,7 @@ Lloyd3D is a voxel-game-style (Minecraft + Axiom) 3D modeler for 3D printing. Th
 2. **Name the blast radius.** List the files and functions that will change. Touch only those.
 3. **Edit, never rebuild.** Never rewrite a working module wholesale. A new tool is a new file in `src/tools/` plus one line in `src/tools/index.js`.
 4. **Data changes are additive.** New part fields get defaults; old saved models must still load (`SAVE_VERSION` in `src/model.js`).
-5. **Run the checks.** `npm test` builds and runs the smoke tests. Fix anything that broke before committing. Add a check for each new tool.
+5. **Run the checks for this change only.** Put the change's checks in their own file, `tests/checks/<name>.mjs`, and run just that with `npm run check -- <name>` (seconds, on a fresh page with the sample). Run the full suite (`npm test`, about 3 minutes) only when Joshua asks, which he does for bugs. Fix anything that broke before committing. Every new tool gets a check file.
 6. **Log it.** Add a line to the change log in the design doc.
 
 ## Modules (src/)
@@ -46,4 +46,5 @@ All lengths are mm in the model. The world is Y-up (three.js); users see printer
 
 - `npm install` once
 - `npm run build` → writes `docs/index.html` (one self-contained page; GitHub Pages serves `docs/`)
-- `npm test` → build + smoke tests (needs Chrome; set `CHROME_PATH` if it isn't at `/usr/bin/google-chrome`)
+- `npm run check -- <name> [<name> …]` → build + only `tests/checks/<name>.mjs` (the usual run; see rule 5)
+- `npm test` → build + the full smoke tests + every check file (only when asked; needs Chrome; set `CHROME_PATH` if it isn't at `/usr/bin/google-chrome`)
