@@ -11,6 +11,9 @@ import { emit } from '../events.js';
 import { partName, ACCENT, scaleFactor, gizmoTip, carryAim } from './shared.js';
 
 let lastClick = { pid: null, at: 0 }; // for double-click
+// the part under a castComp() result: the picked component's part, or the part hit when it has no components
+// (a sphere, torus, capsule or other curved shape is one smooth surface, so a click there means the whole part)
+const pickedPart = pick => pick.comp ? partById(pick.comp.pid) : pick.hit && pick.hit.pid ? partById(pick.hit.pid) : null;
 // largest extent of the selected components' points
 function compsSize() {
   const pts = st.comps.flatMap(c => { const q = compPts(partById(c.pid), c); return q ? q.pts : []; }); if (pts.length < 2) return 0;
@@ -38,9 +41,10 @@ export default {
     const gt = gizmoTip(); if (gt) return gt;
     if (st.held) return carryAim(hit, 'Release to drop');
     if (st.boxSel) { setGhost('', null); return ['Release to select the parts inside', 'Ctrl adds to the selection']; }
-    const { comp } = castComp({ holes: true }), p = comp && partById(comp.pid);
+    const pick = castComp({ holes: true }), { comp } = pick, p = pickedPart(pick);
     if (!p) { setGhost('', null); return []; }
     if (p.locked) { setGhost('', null); return [partName(p)]; }
+    if (!comp) { setGhost('sw' + p.id + JSON.stringify(bbox(p)), g => ghostBox(g, bbox(p), ACCENT)); return [partName(p), 'click selects the whole part (a curved shape has no faces to pick)']; }
     const q = compPts(p, comp);
     setGhost('sc' + compKey(comp) + JSON.stringify(q && q.pts), g => { if (q) ghostComp(g, q, ACCENT); });
     return [compName(comp), 'click selects · double-click the whole part'];
@@ -49,7 +53,7 @@ export default {
   down(e) { return { alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, at: aimPx(), pick: castComp({ holes: true }), mode: null }; },
   drag(g, dist) {
     if (!g.mode && dist > 5) {
-      const p = g.pick.comp && partById(g.pick.comp.pid);
+      const p = pickedPart(g.pick);
       if (g.alt && p) { if (p.locked) { g.mode = 'none'; return emit('toast', 'That part is locked'); } pickUp(p.id); g.mode = 'carry'; emit('ui'); }
       else g.mode = !pointer.locked && g.at ? 'box' : 'none'; // in mouse-look a plain drag just turns the view
     }
@@ -63,10 +67,10 @@ export default {
       emit('ui'); if (ids.length) emit('toast', `${ids.length} part${ids.length === 1 ? '' : 's'} selected`); return;
     }
     if (g.mode === 'none' || moved) return;
-    const c = g.pick.comp, p = c && partById(c.pid), now = performance.now(), dbl = p && lastClick.pid === p.id && now - lastClick.at < 500;
+    const c = g.pick.comp, p = pickedPart(g.pick), now = performance.now(), dbl = p && lastClick.pid === p.id && now - lastClick.at < 500;
     lastClick = { pid: p ? p.id : null, at: dbl ? 0 : now };
     if (!p) { if (!g.ctrl) selectOnly(null); }
-    else if (g.alt || dbl) { if (g.ctrl) toggleSelect(p.id); else selectOnly(p.id); } // the whole part
+    else if (g.alt || dbl || !c) { if (g.ctrl) toggleSelect(p.id); else selectOnly(p.id); } // the whole part
     else if (g.ctrl) { if (st.selSet.size) toggleSelect(p.id); else toggleComp(c); }
     else selectComps([c]);
     emit('ui');
