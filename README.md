@@ -46,6 +46,7 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | Ctrl + Z / Ctrl + Y (or Ctrl + Shift + Z) | Undo / redo (plain Z / Y work too) |
 | Ctrl + C / Ctrl + X / Ctrl + V | Copy, cut, paste the selected parts (with their holes); paste lands where you aim |
 | F | Frame the model |
+| Enter | Done: clear the selection, drop a carried part, or (Line and Modeling tools, coming) finish the shape |
 | Esc | Cancel a move, or clear the selection |
 | Ctrl + S / Ctrl + O | Save / open a project file (.lloyd3d.json); you can also drop one on the window |
 

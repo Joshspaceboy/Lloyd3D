@@ -8,7 +8,7 @@ import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick, GROUPS } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById } from './model.js';
 import { on, emit } from './events.js';
@@ -91,8 +91,10 @@ export function requestLock() {
 }
 on('requestLock', requestLock);
 
+function releaseKeys() { keys.clear(); if (wheel) { clearTimeout(wheel.timer); if (wheel.open) emit('wheel:close'); wheel = null; } }
+
 export function bindInput() {
-  document.addEventListener('pointerlockchange', () => { pointer.locked = document.pointerLockElement === canvas; document.getElementById('app').classList.toggle('locked', pointer.locked); emit('ui'); });
+  document.addEventListener('pointerlockchange', () => { const was = pointer.locked; pointer.locked = document.pointerLockElement === canvas; if (was && !pointer.locked) releaseKeys(); document.getElementById('app').classList.toggle('locked', pointer.locked); emit('ui'); });
   document.addEventListener('pointerlockerror', () => { pointer.lockOk = false; st.cursorMode = true; emit('ui'); });
   let down = null;
   canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -113,6 +115,7 @@ export function bindInput() {
     if (e.button === 1) e.preventDefault();
   });
   canvas.addEventListener('pointermove', e => {
+    if (!e.shiftKey && (keys.has('ShiftLeft') || keys.has('ShiftRight'))) { keys.delete('ShiftLeft'); keys.delete('ShiftRight'); } // a missed Shift release
     const r = canvas.getBoundingClientRect(); pointer.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
     if (wheel && wheel.open) { emit('wheel:move', e.movementX || 0, e.movementY || 0); return; }
     if (pointer.locked) { look(e.movementX, e.movementY, 0.0022); if (gdrag) moveGizmoDrag(); if (gest) { gest.dist += Math.hypot(e.movementX || 0, e.movementY || 0); gest.T.drag(gest.g, gest.dist); } return; }
@@ -196,6 +199,11 @@ export function bindInput() {
     else if (k === 'e') { if (st.comps.length) { st.comps = st.comps.filter(c => c.k === 'f'); extrudeFaces(st.comps, st.snap ? curGrid() : 1); } else emit('toast', 'Pick a face with the Select tool, then E extrudes it'); }
     else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
     else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }
+    else if (k === 'enter') { // done: a tool with something in progress finishes it (finish()), a carried part drops, else deselect
+      const T = toolById(st.tool);
+      if (T.finish && T.finish()) return;
+      if (st.held) drop(); else if (st.selSet.size || st.comps.length) { selectOnly(null); emit('ui'); }
+    }
     else if (k === 'escape') {
       if (gdrag) { gdrag = null; cancelDrag(); }
       else if (gest) { gest = null; if (st.held) cancelHold(); st.boxSel = null; emit('boxsel', null); }
@@ -203,5 +211,9 @@ export function bindInput() {
     }
   });
   window.addEventListener('keyup', e => { keys.delete(e.code); hotbarUp(e); });
-  window.addEventListener('blur', () => keys.clear());
+  // a key released while something else had focus (a pop-up, a click outside the app) never sends keyup here,
+  // so held keys are forgotten whenever focus or visibility changes
+  window.addEventListener('blur', releaseKeys);
+  window.addEventListener('focus', releaseKeys);
+  document.addEventListener('visibilitychange', releaseKeys);
 }

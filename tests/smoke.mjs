@@ -218,6 +218,13 @@ check('releasing drops it somewhere new', !(await L('__lloyd.st.held')) && after
 await page.keyboard.press('z'); await wait(150);
 check('one undo puts it back', JSON.stringify((await part(6)).p) === JSON.stringify(before6.p));
 await page.keyboard.press('Escape'); await wait(100);
+await L('__lloyd.st.selSet = new Set([6]); __lloyd.st.sel = 6'); await page.mouse.move(640, 700); await page.keyboard.press('Enter'); await wait(100);
+check('Enter clears the selection', (await L('__lloyd.st.selSet.size')) === 0);
+await page.keyboard.down('KeyW'); await wait(50);
+const heldW = (await L('__lloyd.heldKeys()')).includes('KeyW');
+await L("window.dispatchEvent(new Event('focus'))"); await wait(50);
+check('a key whose release was missed is let go when focus changes', heldW && (await L('__lloyd.heldKeys()')).length === 0);
+await page.keyboard.up('KeyW');
 
 await L("__lloyd.setView('top'); __lloyd.setTool('measure'); __lloyd.st.measure = []"); await wait(200);
 await click([28.9, 5, 13.9]);

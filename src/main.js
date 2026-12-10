@@ -98,7 +98,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, walker, fly, redraw: () => refresh(), projectJson: io.projectJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, walker, fly, heldKeys: () => [...keys], redraw: () => refresh(), projectJson: io.projectJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray())
 };

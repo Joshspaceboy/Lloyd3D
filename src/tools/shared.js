@@ -10,6 +10,8 @@
 //   down(e)           -> optional: left press; returns a gesture object, and then input.js calls
 //   drag(g, dist)        as the mouse moves (dist = pixels moved so far) and
 //   up(g, moved, e)      on release, instead of primary()
+//   finish()          -> optional: Enter; finish what the tool has in progress (a drawn line or surface) and return
+//                        true, or return false to let Enter drop a carried part or clear the selection
 import { st } from '../state.js';
 import { curGrid, placeCenter } from '../grid.js';
 import { partById, ext, bbox } from '../model.js';
