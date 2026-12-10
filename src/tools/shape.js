@@ -23,8 +23,8 @@ export function cycleShape(dir) { const i = SHAPES.findIndex(s => s.id === st.sh
 
 const shape = makePlaceTool({ id: 'shape', name: 'Shape', hint: '', icon: '', spec: () => shapeById(st.shape).spec() });
 Object.defineProperties(shape, {
-  sub: { get: () => shapeById(st.shape).name },
-  hint: { get: () => shapeById(st.shape).hint + ' Alt+scroll resizes it. Press or hold the Shape key to change shape.' },
+  sub: { get: () => shapeById(st.shape).name + (st.hole ? ' · carve' : '') },
+  hint: { get: () => shapeById(st.shape).hint + ' Alt+scroll resizes it. Press or hold the Shape key to change shape. Carve (H) turns the shape into a cutter that takes a chunk out of what you aim at.' },
   icon: { get: () => shapeById(st.shape).icon }
 });
 // Alt+scroll: resize the shape before placing it, keeping its proportions

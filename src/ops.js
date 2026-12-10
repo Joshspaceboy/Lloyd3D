@@ -3,7 +3,7 @@
 import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
-import { r3 } from './units.js';
+import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
 
 const undoS = [], redoS = [];
@@ -185,12 +185,37 @@ export function pasteParts(list, hit) {
       const p = JSON.parse(JSON.stringify(src)); p.id = ids.get(src.id); delete p.locked; delete p.hidden;
       p.p = p.p.map((v, i) => r3(v + delta[i]));
       p.parent = ids.has(src.parent) ? ids.get(src.parent) : null;
+      if (p.spare != null) { if (ids.has(src.spare)) p.spare = ids.get(src.spare); else delete p.spare; }
       if (p.sym != null) { p.sym = ids.get(src.sym); p.symc = [r3(p.symc[0] + delta[0]), r3(p.symc[1] + delta[2])]; }
       doc.parts.push(p); if (p.parent === null) top.push(p.id);
     }
     selectOnly(null); top.forEach(toggleSelect);
   });
   emit('toast', `Pasted ${list.length} part${list.length === 1 ? '' : 's'}`);
+}
+// Make pocket: for each selected solid, a hole of the same shape, fit mm bigger all round, cut into the solids it
+// overlaps (attached to the one it overlaps most). The part itself stays and isn't cut (the hole spares it), so you
+// can see the fit, then hide or delete it.
+function grownBy(p, fit) {
+  const q = JSON.parse(JSON.stringify(p));
+  if (q.type === 'box') q.s = q.s.map(v => r3(v + 2 * fit));
+  else if (q.type === 'poly') { const e = ext(p); q.v = q.v.map(w => w.map((x, i) => r3(x * (e[i] + 2 * fit) / (e[i] || 1)))); }
+  else { q.d = r3(q.d + 2 * fit); q.h = r3(q.h + 2 * fit); }
+  return q;
+}
+const overlapVol = (a, b) => [0, 1, 2].reduce((v, i) => v * Math.max(0, Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i])), 1);
+export function makePockets(ids, fit) {
+  const plan = ids.map(partById).filter(p => p && p.kind === 'solid').map(p => {
+    const q = grownBy(p, fit), qb = bbox(q);
+    const hosts = doc.parts.filter(h => h.kind === 'solid' && h.id !== p.id && !h.hidden).map(h => ({ h, v: overlapVol(qb, bbox(h)) })).filter(o => o.v > 0).sort((a, b) => b.v - a.v);
+    return hosts.length ? { p, q, host: hosts[0].h.id } : null;
+  }).filter(Boolean);
+  if (!plan.length) return emit('toast', 'Move the part into the build first: the pocket is cut wherever it overlaps');
+  commit(() => plan.forEach(({ p, q, host }) => {
+    q.id = doc.nextId++; q.kind = 'hole'; q.color = 0; q.parent = host; q.spare = p.id;
+    ['sym', 'mir', 'symc', 'locked', 'hidden'].forEach(k => delete q[k]); doc.parts.push(q);
+  }));
+  emit('toast', `Pocket made with ${fmtLenU(fit)} clearance. Hide the part (J) to see it.`);
 }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }

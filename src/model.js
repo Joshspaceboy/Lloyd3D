@@ -108,6 +108,8 @@ export function clipboardOf(ids) {
   list.forEach(p => { if (p.sym != null && doc.parts.some(q => q.sym === p.sym && !set.has(q.id))) { delete p.sym; delete p.mir; delete p.symc; } });
   return list;
 }
+// the holes that cut part p: a hole made by Make pocket spares the part it was shaped from (h.spare = that id)
+export const cuttersOf = (p, holes) => holes.filter(h => h.spare !== p.id);
 export function overlap(a, b) { for (let i = 0; i < 3; i++) if (a.max[i] < b.min[i] || a.min[i] > b.max[i]) return false; return true; }
 
 export function sample() {

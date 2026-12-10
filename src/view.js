@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox } from './model.js';
+import { doc, bbox, cuttersOf } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
 import { curGrid, snapPt, lastSnap } from './grid.js';
@@ -90,7 +90,7 @@ export function rebuild() {
   for (const p of doc.parts) {
     if (p.hidden) continue; // hidden parts are not drawn or aimable (hidden holes still cut)
     if (p.kind === 'solid') {
-      const c = solidGeo(p, holes);
+      const c = solidGeo(p, cuttersOf(p, holes));
       const m = new THREE.Mesh(c.geo, matFor(p.color)); m.userData.pid = p.id; model.add(m); pickables.push(m);
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }

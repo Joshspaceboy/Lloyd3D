@@ -1,6 +1,6 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
-import { doc, snapshot, validDoc, hexOk, SAVE_VERSION } from './model.js';
+import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf } from './model.js';
 import { solidGeo, unionGeometries } from './geom.js';
 import { emit } from './events.js';
 
@@ -19,6 +19,7 @@ export function loadPrefs(knownTools) {
   if (p.bg === null || /^#[0-9a-f]{6}$/i.test(p.bg || '')) prefs.bg = p.bg ?? null;
   if (/^#[0-9a-f]{6}$/i.test(p.plateColor || '')) prefs.plateColor = p.plateColor;
   if (typeof p.showPlate === 'boolean') prefs.showPlate = p.showPlate;
+  if (typeof p.fit === 'number' && p.fit >= 0 && p.fit <= 2) prefs.fit = p.fit;
 }
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} }
@@ -27,7 +28,7 @@ export function loadSaved() {
   return null;
 }
 
-function solidsForExport() { const holes = doc.parts.filter(p => p.kind === 'hole'); return doc.parts.filter(p => p.kind === 'solid').map(p => ({ slot: p.color, geo: solidGeo(p, holes).geo })); }
+function solidsForExport() { const holes = doc.parts.filter(p => p.kind === 'hole'); return doc.parts.filter(p => p.kind === 'solid').map(p => ({ slot: p.color, geo: solidGeo(p, cuttersOf(p, holes)).geo })); }
 // merge duplicate vertices and convert to printer coordinates (Z up)
 function weld(geo) {
   const pos = geo.attributes.position, map = new Map(), verts = [], tris = [], idx = [];

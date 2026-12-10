@@ -24,7 +24,7 @@ export function makePlaceTool({ id, name, hint, icon, spec: makeSpec }) {
       const all = [spec, ...mirroredSpecs(spec)]; // the shape and, with symmetry on, its twins
       setGhost(JSON.stringify(all), g => all.forEach(s => ghostSolid(g, geoOf(s), st.hole ? HOLE_RED : doc.palette[st.active])));
       const sz = sizePrinter(ext(spec));
-      return [spec.type === 'box' ? `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${unitLabel()}` : `${spec.type === 'prism' ? spec.sides + ' sides, ' : ''}Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${unitLabel()}, axis ${axisName(spec.axis)}`, st.hole ? 'hole' : ''];
+      return [spec.type === 'box' ? `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${unitLabel()}` : `${spec.type === 'prism' ? spec.sides + ' sides, ' : ''}Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${unitLabel()}, axis ${axisName(spec.axis)}`, st.hole ? 'carves' : ''];
     },
     primary() { if (st.aim) addPart(st.aim); },
     secondary() { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); }

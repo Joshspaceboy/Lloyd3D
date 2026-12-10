@@ -272,6 +272,25 @@ const [ha, hb] = await L('JSON.stringify(__lloyd.doc().parts.slice(-2))').then(J
 check('a hole drilled with symmetry is mirrored into the same part', (await parts()) === nh + 2 && ha.p[0] === -15 && hb.p[0] === 15 && ha.parent === 1 && hb.parent === 1, JSON.stringify([ha, hb]));
 await page.click('#symX'); await wait(100);
 
+// carve and make pocket
+await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'box'"); await page.click('#carveMode'); await wait(100);
+check('the Carve button switches the shape tool to cutting', (await L('__lloyd.st.hole')) && /carve/.test(await L("document.getElementById('toolName').textContent")));
+await click([-15, 5, 8]);
+const cv = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+check('carving takes a chunk out of the part you aim at', cv.kind === 'hole' && cv.parent === 1 && cv.p[1] + cv.s[1] / 2 === 5, JSON.stringify(cv));
+await page.keyboard.press('z'); await wait(150); await page.click('#addMode'); await wait(100);
+await L("__lloyd.st.shape = 'cyl'; __lloyd.st.cyl = { d: 8, h: 3, axis: 'y' }"); await wait(100);
+await click([10, 5, 8]);
+const ins = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+await L(`__lloyd.st.comps = []; __lloyd.st.selSet = new Set([${ins.id}]); __lloyd.st.sel = ${ins.id}`); await wait(150);
+await page.fill('#pz', '2.5'); await page.press('#pz', 'Enter'); await wait(200);
+check('the pocket button shows for a selected part', await L("!document.getElementById('pocketRow').hidden"));
+await page.click('#pPocket'); await wait(250);
+const pk = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+check('Make pocket cuts a slightly bigger copy into the part below it', pk.kind === 'hole' && pk.type === 'cyl' && pk.d === 8.4 && pk.h === 3.4 && pk.parent === 1 && pk.spare === ins.id && (await part(ins.id)).kind === 'solid', JSON.stringify(pk));
+await page.keyboard.press('z'); await wait(150); await page.keyboard.press('z'); await wait(150); await page.keyboard.press('z'); await wait(150);
+await L("__lloyd.st.cyl = { d: 20, h: 10, axis: 'y' }; __lloyd.st.shape = 'box'");
+
 // copy, cut, paste and the standard undo/redo shortcuts
 await L("__lloyd.setTool('move'); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([1]); __lloyd.st.sel = 1");
 await page.mouse.move(300, 560); await page.keyboard.press('Control+c'); await wait(100);

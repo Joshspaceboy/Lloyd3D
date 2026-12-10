@@ -137,7 +137,7 @@ export function syncPanel() {
   const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
   setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
   setLen('xd', st.prism.d); setLen('xh', st.prism.h); setVal('xs', st.prism.sides); setVal('xax', st.prism.axis);
-  $('holeMode').checked = st.hole; $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
+  $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
   $('symX').checked = st.sym.x; $('symY').checked = st.sym.y; $('symAt').textContent = `through X ${fmtLen(st.sym.c[0])}, Y ${fmtLen(-st.sym.c[1])} ${unitLabel()}`;
@@ -159,6 +159,7 @@ export function syncPanel() {
     if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (ROUND.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
     $('pcol').hidden = !multi && p.kind === 'hole';
+    $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
   }
@@ -212,7 +213,10 @@ export function bindPanel() {
   ['cd', 'ch', 'cax'].forEach(id => $(id).onchange = cylIn);
   const prismIn = () => { const d = lenField('xd', st.prism.d), h = lenField('xh', st.prism.h), s = Math.round(num('xs')); if (d > 0 && h > 0 && s >= 3 && s <= 64) st.prism = { d, h, sides: s, axis: $('xax').value }; syncPanel(); };
   ['xd', 'xh', 'xs', 'xax'].forEach(id => $(id).onchange = prismIn);
-  $('holeMode').onchange = e => { st.hole = e.target.checked; syncPanel(); };
+  $('addMode').onclick = () => { st.hole = false; syncPanel(); };
+  $('carveMode').onclick = () => { st.hole = true; syncPanel(); };
+  $('pfit').onchange = () => { const v = lenField('pfit', prefs.fit); if (v !== null && v >= 0 && v <= 2) { prefs.fit = v; emit('prefs'); } syncPanel(); };
+  $('pPocket').onclick = () => ops.makePockets(selIds(), prefs.fit);
   $('snapCk').onchange = e => { st.snap = e.target.checked; invalidateGrid(); syncPanel(); };
   $('snapPartsCk').onchange = e => { st.snapParts = e.target.checked; syncPanel(); };
   $('gridSel').onchange = e => { if (e.target.value === 'auto') st.autoGrid = true; else { st.autoGrid = false; st.grid = +e.target.value; } invalidateGrid(); syncPanel(); };

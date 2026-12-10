@@ -51,7 +51,7 @@ button,input,select{font:inherit;color:inherit}
 
 <div id="hud" class="glass" aria-live="polite">
   <div class="row"><b id="hMode">Fly</b><span class="m" id="hLock">Click the view for mouse-look</span></div>
-  <div class="row"><span><span id="hYou">You</span> <b id="hScale">1.00×</b></span><span class="grp"><button class="mini" id="sDown" title="Shrink (scroll down)">−</button><button class="mini" id="sUp" title="Grow (scroll up)">+</button></span><span>Grid <b id="hGrid">1 mm</b></span><span class="chip" id="hSnap">Snap</span><span class="chip" id="hHole" hidden>Hole mode</span><span class="chip sym" id="hSym" hidden>Mirror</span></div>
+  <div class="row"><span><span id="hYou">You</span> <b id="hScale">1.00×</b></span><span class="grp"><button class="mini" id="sDown" title="Shrink (scroll down)">−</button><button class="mini" id="sUp" title="Grow (scroll up)">+</button></span><span>Grid <b id="hGrid">1 mm</b></span><span class="chip" id="hSnap">Snap</span><span class="chip" id="hHole" hidden>Carving</span><span class="chip sym" id="hSym" hidden>Mirror</span></div>
   <div class="row m" id="hPos">X 0 · Y 0 · Z 0</div>
   <div class="row" id="hWarn" hidden></div>
 </div>
@@ -150,7 +150,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl"><span>Ø corners <span class="u">mm</span></span><input class="inp" id="xd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="xh" type="number" step="any" min="0.1"></label><label class="fl">Sides<input class="inp" id="xs" type="number" step="1" min="3" max="64"></label></div>
       <label class="fl" style="margin-bottom:8px">Axis<select class="inp" id="xax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label>
     </div>
-    <div data-for="shape"><label class="ck"><input type="checkbox" id="holeMode"> Hole mode (cuts into what it touches) <span class="m">H</span></label></div>
+    <div data-for="shape" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
     <div data-for="drill">
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
       <div class="f2"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
@@ -169,6 +169,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
+    <div class="f2" id="pocketRow"><label class="fl"><span>Clearance <span class="u">mm</span></span><input class="inp" id="pfit" type="number" step="any" min="0" max="2"></label><button class="btn" id="pPocket" title="Cut a hole shaped like this part, a little bigger, into whatever it sits in">Make pocket</button></div>
     <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button><button class="btn" id="pUnlink" hidden>Unlink mirror</button></div>
     <p class="hint">Shift+click adds parts to the selection. Drag the coloured arrows to move along one axis. Delete removes, J hides, L locks.</p>
   </section>
@@ -258,7 +259,7 @@ kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;b
       <div>Drag (cursor) box select</div><div><kbd>E</kbd> extrude selected faces</div>
       <div><kbd>Left click</kbd> use tool</div><div><kbd>Right click</kbd> remove / push in / cancel</div>
       <div><kbd>Middle click</kbd> pick colour + size</div><div><kbd>R</kbd> rotate 90°</div>
-      <div><kbd>G</kbd> snap · <kbd>[</kbd> <kbd>]</kbd> grid</div><div><kbd>H</kbd> hole mode · <kbd>C</kbd> next colour</div>
+      <div><kbd>G</kbd> snap · <kbd>[</kbd> <kbd>]</kbd> grid</div><div><kbd>H</kbd> carve mode · <kbd>C</kbd> next colour</div>
       <div><kbd>Tab</kbd> fly / top / front / right</div><div><kbd>V</kbd> walk mode: double-tap <kbd>Space</kbd> to fly</div><div><kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Y</kbd> redo</div>
       <div><kbd>F</kbd> frame the model</div><div><kbd>X</kbd> delete what you aim at</div>
       <div><kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> copy, cut, paste at the aim</div><div><kbd>Z</kbd> / <kbd>Y</kbd> also undo / redo</div>
