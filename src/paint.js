@@ -1,7 +1,8 @@
 // paint: turns a part's paint layers (part.paint) into coloured triangles. Pure: takes the part's cut surface (world
-// triangles from geom.solidGeo) and the part, and returns { geo, slots }: the surface, split finer where colours meet,
-// and the filament slot of every triangle. Splits are shared between neighbouring triangles, so the surface stays
-// watertight and printable.
+// triangles from geom.solidGeo) and the part. paintMesh returns { geo, slots, surface }: the surface, split finer where
+// colours meet, and the filament slot of every triangle. Splits are shared between neighbouring triangles, so the
+// surface stays watertight and printable. The surface is kept (view.js) so a brush or spray stroke in progress only
+// splits and recolours near its newest piece (paintMore), the way slicers' paint tools stay fast.
 //
 // Layers, applied in order over the part's own colour (p.color). Points are in the part's own frame: relative to p.p,
 // before p.rot. Sizes are in mm.
@@ -10,10 +11,11 @@
 //                                           to the colour at `at`
 //   { t: 'stroke', pts, r, slot }           Brush: everything within r of the stroke line
 //   { t: 'spray', pts, r, slot, density, dot, seed }  Spray: dots of size `dot`, denser towards the stroke line
-//   { t: 'pattern', at, pat, over, whole }  Pattern on the face at `at`, or the whole part; pat = { type, slots, size, angle }
+//   { t: 'pattern', at, pat, over, whole }  Pattern on the face at `at`, or the whole part; pat = { type, slots, size, angle, px }
+//                                           A flat face takes the pattern square on; the whole part, or a curved face, is
+//                                           box-mapped: each triangle takes it from the side (x, y or z) it faces most
 // (Bucket "over everything" doesn't add a layer: it sets p.color and clears the paint.)
 import * as THREE from 'three';
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rotMat } from './model.js';
 
 const MAX_TRIS = 300000, CREASE = Math.cos(Math.PI / 6);
@@ -82,152 +84,216 @@ function strokeNear(q, L) {
   }
   return Math.sqrt(m);
 }
-function strokeDist(q, pts) { let m = Infinity; if (pts.length === 1) return Math.hypot(q[0] - pts[0][0], q[1] - pts[0][1], q[2] - pts[0][2]); for (let i = 1; i < pts.length; i++) m = Math.min(m, segDist2(q, pts[i - 1], pts[i])); return Math.sqrt(m); }
 
-// a point layer's value at q (part frame): the slot it paints there, or -1. Used for splitting and for colouring.
-function pointValue(L, q) {
+// a point layer's value at q (part frame) for a triangle facing n: the slot it paints there, or -1
+function pointValue(L, q, n) {
   if (L.t === 'stroke') return L.box && outside(L.box, q) ? -1 : strokeNear(q, L) <= L.r ? L.slot : -1;
   if (L.t === 'spray') {
     if (L.box && outside(L.box, q)) return -1;
     const d = strokeNear(q, L); if (d > L.r) return -1;
     const cell = q.map(v => Math.floor(v / L.dot)); return hash3(cell[0], cell[1], cell[2], L.seed) < L.density * (1 - 0.6 * (d / L.r) ** 2) ? L.slot : -1;
   }
-  if (L.t === 'pattern') { const f = L.frame; return L.pat.slots[patternIndex(L.pat, dot(q, f.u), dot(q, f.v), dot(q, f.n))]; }
+  if (L.t === 'pattern') { const f = L.frameFor(n); return L.pat.slots[patternIndex(L.pat, dot(q, f.u), dot(q, f.v), dot(q, f.n))]; }
   return -1;
 }
 const outside = (b, q) => q[0] < b[0] || q[1] < b[1] || q[2] < b[2] || q[0] > b[3] || q[1] > b[4] || q[2] > b[5];
+const BOX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const axisOf = n => { const a = n.map(Math.abs); return a[0] >= a[1] && a[0] >= a[2] ? 0 : a[1] >= a[2] ? 1 : 2; };
 
-export function paintMesh(srcGeo, p, draft = false) {
-  /* weld the surface into shared corners (world) and the same corners in the part frame */
-  const pos = srcGeo.attributes.position, W = [], Q = [], keyOf = new Map(), tris = [];
+/* the surface: corners (W world, Q part frame), triangles T (corner ids), the original triangle each came from (base),
+   its slot (col). Original triangles keep their corners (baseV), source corner normals (baseN), part-frame normal (baseQ)
+   and source triangle index (srcOf, for picking colours under the aim). */
+function buildSurface(srcGeo, p) {
+  const pos = srcGeo.attributes.position, nrm = srcGeo.attributes.normal, W = [], Q = [], keyOf = new Map(), ids = [];
   const R = p.rot ? rotMat(p.rot) : null;
   const local = w => { const d = [w[0] - p.p[0], w[1] - p.p[1], w[2] - p.p[2]]; return R ? [R[0] * d[0] + R[3] * d[1] + R[6] * d[2], R[1] * d[0] + R[4] * d[1] + R[7] * d[2], R[2] * d[0] + R[5] * d[1] + R[8] * d[2]] : d; };
   for (let i = 0; i < pos.count; i++) {
     const w = [pos.getX(i), pos.getY(i), pos.getZ(i)], k = w.map(v => Math.round(v * 1e5)).join();
-    let id = keyOf.get(k); if (id === undefined) { id = W.length; keyOf.set(k, id); W.push(w); Q.push(local(w)); } tris.push(id);
+    let id = keyOf.get(k); if (id === undefined) { id = W.length; keyOf.set(k, id); W.push(w); Q.push(local(w)); } ids.push(id);
   }
-  let T = []; for (let i = 0; i + 2 < tris.length; i += 3) if (tris[i] !== tris[i + 1] && tris[i + 1] !== tris[i + 2] && tris[i] !== tris[i + 2]) T.push([tris[i], tris[i + 1], tris[i + 2]]);
-  let base = T.map((_, i) => i); // the original triangle each triangle came from
-  let fresh = T.map(() => true);  // made in the last pass (only those can need splitting)
-  const normal = t => { const [a, b, c] = t.map(i => Q[i]), n = cross(b.map((v, i) => v - a[i]), c.map((v, i) => v - a[i])), L = Math.hypot(...n) || 1; return n.map(v => v / L); };
-  const centroid = t => [0, 1, 2].map(j => (Q[t[0]][j] + Q[t[1]][j] + Q[t[2]][j]) / 3);
-  // the triangle nearest a point (part frame)
-  const nearest = (tl, q) => { let best = 0, bd = Infinity; tl.forEach((t, i) => { const c = centroid(t), n = normal(t), off = dot(q.map((v, j) => v - c[j]), n), d = Math.hypot(...q.map((v, j) => v - c[j])) + 3 * Math.abs(off); if (d < bd) { bd = d; best = i; } }); return best; };
-  const adjacency = tl => { const m = new Map(); tl.forEach((t, i) => t.forEach((a, j) => { const b = t[(j + 1) % 3], k = a < b ? a + ',' + b : b + ',' + a; (m.get(k) || m.set(k, []).get(k)).push(i); })); return i => { const out = []; const t = tl[i]; t.forEach((a, j) => { const b = t[(j + 1) % 3]; for (const o of m.get(a < b ? a + ',' + b : b + ',' + a)) if (o !== i) out.push(o); }); return out; }; };
-  const flood = (tl, nb, seed, ok) => { const seen = new Uint8Array(tl.length), out = [seed]; seen[seed] = 1; for (let s = 0; s < out.length; s++) for (const o of nb(out[s])) if (!seen[o] && ok(out[s], o)) { seen[o] = 1; out.push(o); } return out; };
-  const creaseOk = tl => { const ns = tl.map(normal); return (a, b) => dot(ns[a], ns[b]) > CREASE; };
+  const S = { p, W, Q, T: [], base: [], baseV: [], baseN: [], baseQ: [], srcOf: [] };
+  for (let i = 0; i + 2 < ids.length; i += 3) {
+    const t = [ids[i], ids[i + 1], ids[i + 2]]; if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) continue;
+    const b = S.baseV.length; S.T.push(t); S.base.push(b); S.baseV.push(t.slice()); S.srcOf.push(i / 3);
+    const fn = triNormal(W, t); S.baseN.push([0, 1, 2].map(j => nrm ? [nrm.getX(i + j), nrm.getY(i + j), nrm.getZ(i + j)] : fn));
+    S.baseQ.push(triNormal(Q, t));
+  }
+  S.col = new Array(S.T.length).fill(p.color || 0); // slot per triangle
+  return S;
+}
+function triNormal(P, t) { const [a, b, c] = t.map(i => P[i]), n = cross(b.map((v, i) => v - a[i]), c.map((v, i) => v - a[i])), L = Math.hypot(...n) || 1; return n.map(v => v / L); }
+const centroid = (S, t) => [0, 1, 2].map(j => (S.Q[t[0]][j] + S.Q[t[1]][j] + S.Q[t[2]][j]) / 3);
+// the triangle nearest a point (part frame)
+function nearest(S, q) { let best = 0, bd = Infinity; S.T.forEach((t, i) => { const c = centroid(S, t), n = S.baseQ[S.base[i]], off = dot(q.map((v, j) => v - c[j]), n), d = Math.hypot(...q.map((v, j) => v - c[j])) + 3 * Math.abs(off); if (d < bd) { bd = d; best = i; } }); return best; }
+function adjacency(S) { const m = new Map(), T = S.T; T.forEach((t, i) => t.forEach((a, j) => { const b = t[(j + 1) % 3], k = a < b ? a + ',' + b : b + ',' + a; (m.get(k) || m.set(k, []).get(k)).push(i); })); return i => { const out = []; const t = T[i]; t.forEach((a, j) => { const b = t[(j + 1) % 3]; for (const o of m.get(a < b ? a + ',' + b : b + ',' + a)) if (o !== i) out.push(o); }); return out; }; }
+function flood(n, nb, seed, ok) { const seen = new Uint8Array(n), out = [seed]; seen[seed] = 1; for (let s = 0; s < out.length; s++) for (const o of nb(out[s])) if (!seen[o] && ok(out[s], o)) { seen[o] = 1; out.push(o); } return out; }
+const creased = S => (a, b) => dot(S.baseQ[S.base[a]], S.baseQ[S.base[b]]) > CREASE;
 
-  /* prepare the layers */
-  const layers = (p.paint || []).map(L0 => {
-    const L = { ...L0 };
-    if (L.pts) {
-      const r = L.r || 0, P = L.pts.length > 1 ? L.pts : [L.pts[0], L.pts[0]];
-      L.segs = P.slice(1).map((b, i) => { const a = P[i]; return { p: a, q: b, b: [0, 1, 2].map(k => Math.min(a[k], b[k])).concat([0, 1, 2].map(k => Math.max(a[k], b[k]))) }; }); L.box = [0, 1, 2].map(i => Math.min(...L.pts.map(w => w[i])) - r).concat([0, 1, 2].map(i => Math.max(...L.pts.map(w => w[i])) + r)); }
-    if (L.t === 'pattern') {
-      if (L.whole) L.frame = patternFrame([0, 1, 0], L.pat.angle || 0);
-      else { const s = nearest(T, L.at), nb = adjacency(T); L.frame = patternFrame(normal(T[s]), L.pat.angle || 0); L.region = new Set(flood(T, nb, s, creaseOk(T))); }
+/* layers, ready to use: stroke lines with boxes, pattern frames and regions, and how finely each needs splitting */
+function prepare(S, L0) {
+  const L = { ...L0 };
+  if (L.pts) {
+    const r = L.r || 0, P = L.pts.length > 1 ? L.pts : [L.pts[0], L.pts[0]];
+    L.segs = P.slice(1).map((b, i) => { const a = P[i]; return { p: a, q: b, b: [0, 1, 2].map(k => Math.min(a[k], b[k])).concat([0, 1, 2].map(k => Math.max(a[k], b[k]))) }; });
+    L.box = [0, 1, 2].map(i => Math.min(...L.pts.map(w => w[i])) - r).concat([0, 1, 2].map(i => Math.max(...L.pts.map(w => w[i])) + r));
+  }
+  if (L.t === 'pattern') {
+    const ang = L.pat.angle || 0;
+    if (!L.whole) {
+      const s = nearest(S, L.at), reg = flood(S.T.length, adjacency(S), s, creased(S)), n0 = S.baseQ[S.base[s]];
+      L.region = new Set(reg.map(i => S.base[i]));
+      if (reg.every(i => dot(S.baseQ[S.base[i]], n0) > 0.9995)) L.frames = [patternFrame(n0, ang)]; // a flat face: square on
     }
-    // finest split per layer (about a nozzle width or the feature size); draft (while a stroke is drawn) is coarser
-    // patterns are cut exactly along their planes (below); brush and spray split the surface finer near the stroke
-    L.minEdge = (L.t === 'stroke' ? Math.max(0.35, L.r / 3) : L.t === 'spray' ? Math.max(0.3, L.dot / 1.2) : Infinity) * (draft ? 2.5 : 1);
-    return L;
-  });
-  const pointLayers = layers.filter(L => L.minEdge < Infinity);
-
-  /* cut the surface exactly along the planes where patterns change colour. The surface is cut as polygons (each
-     triangle, then the pieces of it between planes) and only turned back into triangles at the end, so the count grows
-     with the number of pattern cells, not with every cut. A crossing point is shared by both sides of an edge (keyed by
-     the edge's ends), so no cracks open. */
-  const patLayers = layers.filter(L => L.t === 'pattern');
-  if (patLayers.length) {
-    let polys = T.map((t, i) => ({ v: t, b: base[i] }));
-    const slice = (dir, step, off) => { // planes where dot(q, dir) / step - off is a whole number
-      const vv = [], val = i => vv[i] ?? (vv[i] = (Q[i][0] * dir[0] + Q[i][1] * dir[1] + Q[i][2] * dir[2]) / step - off), cuts = new Map();
-      const cut = (a, b, k) => {
-        const key = (a < b ? a + ',' + b : b + ',' + a) + '|' + k; let id = cuts.get(key); if (id !== undefined) return id;
-        const t = (k - val(a)) / (val(b) - val(a)); id = W.length; W.push(W[a].map((v, i) => v + (W[b][i] - v) * t)); Q.push(Q[a].map((v, i) => v + (Q[b][i] - v) * t)); vv[id] = k; cuts.set(key, id); return id;
-      };
-      // the part of convex polygon P below plane k and the part above it (corners on the plane go to both)
-      const split = (P, k) => {
-        const lo = [], hi = [], sv = P.map(i => val(i) - k);
-        P.forEach((a, i) => {
-          const j = (i + 1) % P.length, b = P[j];
-          if (sv[i] <= 1e-9) lo.push(a); if (sv[i] >= -1e-9) hi.push(a);
-          if ((sv[i] < -1e-9 && sv[j] > 1e-9) || (sv[i] > 1e-9 && sv[j] < -1e-9)) { const x = cut(a, b, k); lo.push(x); hi.push(x); }
-        });
-        return [lo, hi];
-      };
-      const out = [];
-      for (const pg of polys) {
-        const vs = pg.v.map(val), lo = Math.ceil(Math.min(...vs) + 1e-9), hi = Math.floor(Math.max(...vs) - 1e-9); let rest = pg.v;
-        for (let k = lo; k <= hi; k++) { const [below, above] = split(rest, k); if (below.length >= 3) out.push({ v: below, b: pg.b }); rest = above; }
-        if (rest.length >= 3) out.push({ v: rest, b: pg.b });
-      }
-      polys = out;
-    };
-    for (const L of patLayers) for (const [dir, step, offs] of patternPlanes(L.pat, L.frame)) for (const o of offs) if (polys.length < MAX_TRIS / 3) slice(dir, step, o);
-    T = []; base = [];
-    for (const pg of polys) for (let i = 1; i + 1 < pg.v.length; i++) { T.push([pg.v[0], pg.v[i], pg.v[i + 1]]); base.push(pg.b); }
-    fresh = T.map(() => true);
+    if (!L.frames) L.frames = BOX.map(n => patternFrame(n, ang)); // box mapping
+    L.frameFor = n => L.frames.length === 1 ? L.frames[0] : L.frames[axisOf(n)];
   }
+  // finest split near a brush or spray stroke (about a nozzle width or the feature size); patterns are cut exactly instead
+  L.minEdge = L.t === 'stroke' ? Math.max(0.35, L.r / 3) : L.t === 'spray' ? Math.max(0.3, L.dot / 1.2) : Infinity;
+  return L;
+}
 
-  /* split triangles where a brush, spray or pattern changes colour inside them (each split edge is split for both of
-     its triangles, so no cracks), down to each layer's finest size */
-  for (let pass = 0; pass < 40 && pointLayers.length && T.length < MAX_TRIS; pass++) {
-    // triangles are split (their longest edge, or the edges a pattern boundary crosses) until they are no longer than
-    // the layer's finest size wherever its colour can change
-    const marked = new Set(), ek = (a, b) => a < b ? a * 4194304 + b : b * 4194304 + a;
-    T.forEach((t, ti) => {
-      if (!fresh[ti]) return;
-      const P = t.map(i => Q[i]), len = [0, 1, 2].map(j => Math.hypot(...P[j].map((v, i) => v - P[(j + 1) % 3][i]))), longest = Math.max(...len);
+/* cut the surface exactly along the planes where patterns change colour. It is cut as polygons (each triangle, then the
+   pieces of it between planes) and turned back into triangles once at the end, so the count grows with the number of
+   pattern cells. A crossing point is shared by both sides of an edge (keyed by the edge's ends), so no cracks open. */
+function slicePatterns(S, pats) {
+  const fams = new Map();
+  for (const L of pats) for (const f of L.frames) for (const [d, step, offs] of patternPlanes(L.pat, f)) for (const o of offs) {
+    // one family per distinct set of planes (a direction and its reverse are the same planes)
+    const i = d.findIndex(v => Math.abs(v) > 1e-9), sg = d[i] < 0 ? -1 : 1, dir = d.map(v => v * sg), off = mod(sg * o, 1);
+    fams.set(dir.map(v => v.toFixed(6)).join() + '|' + step.toFixed(6) + '|' + off.toFixed(6), [dir, step, off]);
+  }
+  const { W, Q } = S; let polys = S.T.map((t, i) => ({ v: t, b: S.base[i] }));
+  for (const [dir, step, off] of fams.values()) {
+    if (polys.length > MAX_TRIS / 3) break;
+    const vv = [], val = i => vv[i] ?? (vv[i] = (Q[i][0] * dir[0] + Q[i][1] * dir[1] + Q[i][2] * dir[2]) / step - off), cuts = new Map();
+    const cut = (a, b, k) => {
+      const key = (a < b ? a + ',' + b : b + ',' + a) + '|' + k; let id = cuts.get(key); if (id !== undefined) return id;
+      const t = (k - val(a)) / (val(b) - val(a)); id = W.length; W.push(W[a].map((v, i) => v + (W[b][i] - v) * t)); Q.push(Q[a].map((v, i) => v + (Q[b][i] - v) * t)); vv[id] = k; cuts.set(key, id); return id;
+    };
+    // the part of convex polygon P below plane k and the part above it (corners on the plane go to both)
+    const split = (P, k) => {
+      const lo = [], hi = [], sv = P.map(i => val(i) - k);
+      P.forEach((a, i) => {
+        const j = (i + 1) % P.length, b = P[j];
+        if (sv[i] <= 1e-9) lo.push(a); if (sv[i] >= -1e-9) hi.push(a);
+        if ((sv[i] < -1e-9 && sv[j] > 1e-9) || (sv[i] > 1e-9 && sv[j] < -1e-9)) { const x = cut(a, b, k); lo.push(x); hi.push(x); }
+      });
+      return [lo, hi];
+    };
+    const out = [];
+    for (const pg of polys) {
+      const vs = pg.v.map(val), lo = Math.ceil(Math.min(...vs) + 1e-9), hi = Math.floor(Math.max(...vs) - 1e-9); let rest = pg.v;
+      for (let k = lo; k <= hi; k++) { const [below, above] = split(rest, k); if (below.length >= 3) out.push({ v: below, b: pg.b }); rest = above; }
+      if (rest.length >= 3) out.push({ v: rest, b: pg.b });
+    }
+    polys = out;
+  }
+  S.T = []; S.base = [];
+  for (const pg of polys) for (let i = 1; i + 1 < pg.v.length; i++) { S.T.push([pg.v[0], pg.v[i], pg.v[i + 1]]); S.base.push(pg.b); }
+  S.col = new Array(S.T.length).fill(S.p.color || 0); delete S.adj;
+}
+
+/* split triangles near brush and spray strokes down to their finest size: each pass splits the longest edge of every
+   triangle still too big near a stroke. An edge split is shared by both its triangles (found through S.adj, edge ->
+   triangles), so no cracks open and only those triangles change: a split triangle keeps its index for its first piece
+   and its other pieces go on the end, keeping its parent's slot. `cand` lists the triangles to look at first (default:
+   all); after that only the new pieces are looked at again. */
+const ek = (a, b) => a < b ? a * 4194304 + b : b * 4194304 + a;
+function edgeAdd(S, i) { const t = S.T[i]; for (let j = 0; j < 3; j++) { const k = ek(t[j], t[(j + 1) % 3]); let l = S.adj.get(k); if (!l) S.adj.set(k, l = []); l.push(i); } }
+function edgeDel(S, i) { const t = S.T[i]; for (let j = 0; j < 3; j++) { const k = ek(t[j], t[(j + 1) % 3]), l = S.adj.get(k); if (l) { const at = l.indexOf(i); if (at >= 0) l.splice(at, 1); if (!l.length) S.adj.delete(k); } } }
+function refine(S, layers, cand) {
+  const { W, Q } = S;
+  if (!S.adj) { S.adj = new Map(); S.T.forEach((_, i) => edgeAdd(S, i)); }
+  let fresh = cand || S.T.map((_, i) => i);
+  for (let pass = 0; pass < 40 && S.T.length < MAX_TRIS && fresh.length; pass++) {
+    const marked = new Set();
+    for (const ti of fresh) {
+      const t = S.T[ti], P = [Q[t[0]], Q[t[1]], Q[t[2]]], len = [0, 1, 2].map(j => Math.hypot(P[j][0] - P[(j + 1) % 3][0], P[j][1] - P[(j + 1) % 3][1], P[j][2] - P[(j + 1) % 3][2])), longest = Math.max(...len);
       const bx = [0, 1, 2].map(i => Math.min(P[0][i], P[1][i], P[2][i])).concat([0, 1, 2].map(i => Math.max(P[0][i], P[1][i], P[2][i])));
-      for (const L of pointLayers) {
+      for (const L of layers) {
         if (longest <= L.minEdge) continue;
         if (L.box && (bx[3] < L.box[0] || bx[4] < L.box[1] || bx[5] < L.box[2] || bx[0] > L.box[3] || bx[1] > L.box[4] || bx[2] > L.box[5])) continue;
-        if (L.region && !L.region.has(base[ti])) continue;
-        let any = false;
-        if (L.t === 'stroke' || L.t === 'spray') {
-          // near a stroke every triangle is split down to the finest size (thin triangles can cross it between samples)
-          const c = P[0].map((v, i) => (v + P[1][i] + P[2][i]) / 3);
-          if (strokeNear(c, { r: L.r + longest, segs: L.segs }) <= L.r + longest) { const j = len.indexOf(longest); marked.add(ek(t[j], t[(j + 1) % 3])); any = true; }
-        }
-        if (any) break;
-      }
-    });
-    if (!marked.size) break;
-    const mid = new Map(), m = (a, b) => { const k = ek(a, b); if (!marked.has(k)) return -1; let id = mid.get(k); if (id === undefined) { id = W.length; mid.set(k, id); W.push(W[a].map((v, i) => (v + W[b][i]) / 2)); Q.push(Q[a].map((v, i) => (v + Q[b][i]) / 2)); } return id; };
-    const NT = [], NB = [], NF = [];
-    T.forEach((t, ti) => {
-      const ms = [m(t[0], t[1]), m(t[1], t[2]), m(t[2], t[0])], n = ms.filter(x => x >= 0).length, add = tt => { NT.push(tt); NB.push(base[ti]); NF.push(true); };
-      if (!n) { NT.push(t); NB.push(base[ti]); NF.push(false); return; }
-      if (n === 3) { const [a, b, c] = t, [x, y, z] = ms; [[a, x, z], [x, b, y], [z, y, c], [x, y, z]].forEach(add); return; }
-      // rotate so the split edges come first: one split edge a-b, or two split edges a-b and b-c
-      let r = 0; if (n === 1) r = ms.findIndex(x => x >= 0); else r = ms[0] >= 0 && ms[1] >= 0 ? 0 : ms[1] >= 0 && ms[2] >= 0 ? 1 : 2;
-      const [a, b, c] = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]], x = ms[r], y = ms[(r + 1) % 3];
-      if (n === 1) { add([a, x, c]); add([x, b, c]); } else { add([x, b, y]); add([a, x, y]); add([a, y, c]); }
-    });
-    T = NT; base = NB; fresh = NF;
-  }
-
-  /* colour: the part's own slot, then each layer in order */
-  const col = new Uint8Array(T.length).fill(p.color || 0);
-  if (layers.length) {
-    const regions = layers.some(L => L.t !== 'stroke' && L.t !== 'spray'), nb = regions ? adjacency(T) : null, creased = regions ? creaseOk(T) : null, cen = T.map(centroid);
-    for (const L of layers) {
-      if (L.t === 'stroke' || L.t === 'spray') { cen.forEach((c, i) => { const v = pointValue(L, c); if (v >= 0) col[i] = v; }); continue; }
-      const seed = L.at ? nearest(T, L.at) : 0, sc = col[seed];
-      if (L.t === 'fill') { flood(T, nb, seed, (a, b) => col[b] === sc).forEach(i => { col[i] = L.slot; }); continue; }
-      if (L.t === 'face') { flood(T, nb, seed, (a, b) => creased(a, b) && (L.over || col[b] === sc)).forEach(i => { col[i] = L.slot; }); continue; }
-      if (L.t === 'pattern') {
-        const ids = L.whole ? T.map((_, i) => i).filter(i => L.over || col[i] === sc) : [...L.region ? flood(T, nb, seed, (a, b) => L.region.has(base[b]) && (L.over || col[b] === sc)) : []];
-        ids.forEach(i => { col[i] = pointValue(L, cen[i]); });
+        const c = [(P[0][0] + P[1][0] + P[2][0]) / 3, (P[0][1] + P[1][1] + P[2][1]) / 3, (P[0][2] + P[1][2] + P[2][2]) / 3];
+        if (strokeNear(c, { r: L.r + longest, segs: L.segs }) <= L.r + longest) { const j = len.indexOf(longest); marked.add(ek(t[j], t[(j + 1) % 3])); break; }
       }
     }
+    if (!marked.size) break;
+    const mid = new Map(), m = (a, b) => { const k = ek(a, b); if (!marked.has(k)) return -1; let id = mid.get(k); if (id === undefined) { id = W.length; mid.set(k, id); W.push([(W[a][0] + W[b][0]) / 2, (W[a][1] + W[b][1]) / 2, (W[a][2] + W[b][2]) / 2]); Q.push([(Q[a][0] + Q[b][0]) / 2, (Q[a][1] + Q[b][1]) / 2, (Q[a][2] + Q[b][2]) / 2]); } return id; };
+    const touched = new Set(); for (const k of marked) for (const ti of S.adj.get(k) || []) touched.add(ti);
+    const next = [];
+    for (const ti of touched) {
+      const t = S.T[ti], ms = [m(t[0], t[1]), m(t[1], t[2]), m(t[2], t[0])], n = (ms[0] >= 0) + (ms[1] >= 0) + (ms[2] >= 0); if (!n) continue;
+      let kids;
+      if (n === 3) { const [a, b, c] = t, [x, y, z] = ms; kids = [[a, x, z], [x, b, y], [z, y, c], [x, y, z]]; }
+      else {
+        // rotate so the split edges come first: one split edge a-b, or two split edges a-b and b-c
+        const r = n === 1 ? ms.findIndex(x => x >= 0) : ms[0] >= 0 && ms[1] >= 0 ? 0 : ms[1] >= 0 && ms[2] >= 0 ? 1 : 2;
+        const [a, b, c] = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]], x = ms[r], y = ms[(r + 1) % 3];
+        kids = n === 1 ? [[a, x, c], [x, b, c]] : [[x, b, y], [a, x, y], [a, y, c]];
+      }
+      edgeDel(S, ti); S.T[ti] = kids[0]; edgeAdd(S, ti); next.push(ti);
+      for (let i = 1; i < kids.length; i++) { const ni = S.T.length; S.T.push(kids[i]); S.base.push(S.base[ti]); S.col.push(S.col[ti]); edgeAdd(S, ni); next.push(ni); }
+    }
+    fresh = next;
   }
+}
 
-  /* back to a three.js geometry: smooth on curves, sharp on edges, one slot per triangle */
-  const out = new Float32Array(T.length * 9); T.forEach((t, i) => t.forEach((v, j) => out.set(W[v], i * 9 + j * 3)));
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3));
-  const geo = toCreasedNormals(g, Math.PI / 6); if (geo !== g) g.dispose(); geo.computeBoundingBox(); geo.computeBoundingSphere();
-  return { geo, slots: col };
+/* colour every triangle: the part's own slot, then each layer in order */
+function colourAll(S, layers) {
+  const { T, col } = S; col.fill(S.p.color || 0); if (!layers.length) return;
+  const regions = layers.some(L => L.t !== 'stroke' && L.t !== 'spray'), nb = regions ? adjacency(S) : null, cr = creased(S), cen = T.map(t => centroid(S, t));
+  for (const L of layers) {
+    if (L.t === 'stroke' || L.t === 'spray') { cen.forEach((c, i) => { const v = pointValue(L, c); if (v >= 0) col[i] = v; }); continue; }
+    const seed = L.at ? nearest(S, L.at) : 0, sc = col[seed];
+    if (L.t === 'fill') { flood(T.length, nb, seed, (a, b) => col[b] === sc).forEach(i => { col[i] = L.slot; }); continue; }
+    if (L.t === 'face') { flood(T.length, nb, seed, (a, b) => cr(a, b) && (L.over || col[b] === sc)).forEach(i => { col[i] = L.slot; }); continue; }
+    if (L.t === 'pattern') {
+      const ids = L.whole ? T.map((_, i) => i).filter(i => L.over || col[i] === sc) : flood(T.length, nb, seed, (a, b) => L.region.has(S.base[b]) && (L.over || col[b] === sc));
+      ids.forEach(i => { col[i] = pointValue(L, cen[i], S.baseQ[S.base[i]]); });
+    }
+  }
+}
+
+/* the surface as a three.js geometry: corner normals blended from the source surface (smooth on curves, sharp on
+   edges), one slot per triangle in `slots` */
+export function surfaceGeo(S) {
+  const { T, W } = S, n = T.length, pos = new Float32Array(n * 9), nor = new Float32Array(n * 9), pre = S.pre || (S.pre = []);
+  const frame = b => { let f = pre[b]; if (f) return f; const [A, B, C] = S.baseV[b].map(i => W[i]), e1 = B.map((v, i) => v - A[i]), e2 = C.map((v, i) => v - A[i]), d00 = dot(e1, e1), d01 = dot(e1, e2), d11 = dot(e2, e2); f = { A, e1, e2, d00, d01, d11, inv: 1 / ((d00 * d11 - d01 * d01) || 1), N: S.baseN[b] }; pre[b] = f; return f; };
+  for (let i = 0; i < n; i++) {
+    const f = frame(S.base[i]);
+    for (let j = 0; j < 3; j++) {
+      const P = W[T[i][j]], o = i * 9 + j * 3; pos[o] = P[0]; pos[o + 1] = P[1]; pos[o + 2] = P[2];
+      const x = P[0] - f.A[0], y = P[1] - f.A[1], z = P[2] - f.A[2], d20 = x * f.e1[0] + y * f.e1[1] + z * f.e1[2], d21 = x * f.e2[0] + y * f.e2[1] + z * f.e2[2], v = (f.d11 * d20 - f.d01 * d21) * f.inv, w = (f.d00 * d21 - f.d01 * d20) * f.inv, u = 1 - v - w;
+      const nx = u * f.N[0][0] + v * f.N[1][0] + w * f.N[2][0], ny = u * f.N[0][1] + v * f.N[1][1] + w * f.N[2][1], nz = u * f.N[0][2] + v * f.N[1][2] + w * f.N[2][2], L = Math.hypot(nx, ny, nz) || 1;
+      nor[o] = nx / L; nor[o + 1] = ny / L; nor[o + 2] = nz / L;
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.computeBoundingBox(); g.computeBoundingSphere(); return g;
+}
+
+// the whole painted surface of a part from its cut surface: { geo, slots, surface }
+export function paintMesh(srcGeo, p) {
+  const S = buildSurface(srcGeo, p), layers = (p.paint || []).map(L => prepare(S, L));
+  if (layers.some(L => L.t === 'pattern')) slicePatterns(S, layers.filter(L => L.t === 'pattern'));
+  const strokes = layers.filter(L => L.minEdge < Infinity); if (strokes.length) refine(S, strokes);
+  colourAll(S, layers);
+  return { geo: surfaceGeo(S), slots: Uint8Array.from(S.col), surface: S };
+}
+// a brush or spray stroke grew (its points from index `from` on are new): split and colour only near the new piece.
+// The stroke must be the part's last layer, already painted up to `from`.
+export function paintMore(S, layer, from) {
+  const L = prepare(S, layer), piece = prepare(S, { ...layer, pts: layer.pts.slice(Math.max(0, from - 1)) }), B = piece.box;
+  const near = []; S.T.forEach((t, i) => { if (triOverlaps(S, t, B)) near.push(i); }); // B already reaches r around the new piece
+  const before = S.T.length; refine(S, [piece], near);
+  for (let i = before; i < S.T.length; i++) near.push(i); // new pieces
+  for (const i of near) { const v = pointValue(L, centroid(S, S.T[i])); if (v >= 0) S.col[i] = v; }
+}
+// does triangle t's box overlap box B (part frame)?
+function triOverlaps(S, t, B) { const P = t.map(i => S.Q[i]); for (let k = 0; k < 3; k++) { if (Math.max(P[0][k], P[1][k], P[2][k]) < B[k] || Math.min(P[0][k], P[1][k], P[2][k]) > B[k + 3]) return false; } return true; }
+// the slot of the painted triangle under a hit on source triangle `src` at world point w
+export function surfaceSlotAt(S, src, w) {
+  let best = -1, bd = Infinity;
+  S.T.forEach((t, i) => { if (S.srcOf[S.base[i]] !== src) return; const c = [0, 1, 2].map(j => (S.W[t[0]][j] + S.W[t[1]][j] + S.W[t[2]][j]) / 3), d = (c[0] - w[0]) ** 2 + (c[1] - w[1]) ** 2 + (c[2] - w[2]) ** 2; if (d < bd) { bd = d; best = i; } });
+  return best < 0 ? null : S.col[best];
 }

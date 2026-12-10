@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 import { doc, bbox, cuttersOf } from './model.js';
 import { st, oc, prefs } from './state.js';
-import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
-import { paintMesh } from './paint.js';
+import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
+import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { curGrid, snapPt, lastSnap, clearSnap } from './grid.js';
 
@@ -70,20 +70,35 @@ export function matFor(i) {
 export function previewSlot(i, hex) { if (solidMats[i]) solidMats[i].color.set(hex); }
 // painted parts: one material colouring each triangle from its slot (vertex colours)
 const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-const painted = new Map(); // part id -> { key, geo, slots }
+// painted surfaces are kept (paint.js), so a stroke in progress only works near its newest piece (paintLive)
+const painted = new Map();     // part id -> { key, S (the painted surface), geo, n (layers painted), pts (points of the last) }
+const paintMeshes = new Map(); // part id -> its drawn painted mesh
+const paintKey = (p, c) => c.key + JSON.stringify([p.paint, p.color]);
+function colourGeo(e) {
+  const s = e.S.col, col = new Float32Array(s.length * 9), rgb = doc.palette.map(h => { const C = new THREE.Color(h || '#999999'); return [C.r, C.g, C.b]; });
+  for (let i = 0; i < s.length; i++) { const c = rgb[s[i]] || [0.6, 0.6, 0.6]; for (let j = 0; j < 3; j++) { col[i * 9 + j * 3] = c[0]; col[i * 9 + j * 3 + 1] = c[1]; col[i * 9 + j * 3 + 2] = c[2]; } }
+  e.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
 function paintedOf(p, c) {
-  // while a brush or spray stroke is being drawn the surface is split more coarsely, so painting keeps up
-  const draft = !!st.stroke, key = c.key + JSON.stringify([p.paint, p.color, doc.palette, draft]), old = painted.get(p.id); if (old && old.key === key) return old;
+  const key = paintKey(p, c), old = painted.get(p.id);
+  if (old && old.key === key) { colourGeo(old); return old; } // palette colours may have changed
   if (old) old.geo.dispose();
-  const r = paintMesh(c.geo, p, draft), col = new Float32Array(r.slots.length * 9), C = new THREE.Color();
-  r.slots.forEach((s, i) => { C.set(doc.palette[s] || '#999999'); for (let j = 0; j < 3; j++) col.set([C.r, C.g, C.b], i * 9 + j * 3); });
-  r.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const e = { key, geo: r.geo, slots: r.slots }; painted.set(p.id, e); return e;
+  const r = paintMesh(c.geo, p), last = p.paint.at(-1), e = { key, S: r.surface, geo: r.geo, n: p.paint.length, pts: last.pts ? last.pts.length : 0 };
+  colourGeo(e); painted.set(p.id, e); return e;
+}
+// a brush or spray stroke on part pid grew: split and recolour near its newest points only
+export function paintLive(pid) {
+  const p = doc.parts.find(q => q.id === pid), c = cachedGeo(pid), e = painted.get(pid), mesh = paintMeshes.get(pid), L = p && p.paint && p.paint.at(-1);
+  if (!p || !c || !L || !L.pts) return;
+  if (!e || !mesh || !e.key.startsWith(c.key) || !(e.n === p.paint.length - 1 || (e.n === p.paint.length && e.pts <= L.pts.length))) return rebuild(); // first paint on this part
+  paintMore(e.S, L, e.n === p.paint.length ? e.pts : 0);
+  e.n = p.paint.length; e.pts = L.pts.length; e.key = paintKey(p, c);
+  e.geo.dispose(); e.geo = surfaceGeo(e.S); colourGeo(e); mesh.geometry = e.geo;
 }
 // the slots a painted part shows (tests and the inspector)
-export const paintedSlots = pid => { const e = painted.get(pid); return e ? [...new Set(e.slots)].sort((a, b) => a - b) : []; };
-// the filament slot of a drawn triangle (fi = hit face index), for the paint tools' colour picker
-export function slotAt(pid, fi) { const e = painted.get(pid), p = doc.parts.find(q => q.id === pid); return e && p && p.paint && fi != null && fi < e.slots.length ? e.slots[fi] : p ? p.color : null; }
+export const paintedSlots = pid => { const e = painted.get(pid); return e ? [...new Set(e.S.col)].sort((a, b) => a - b) : []; };
+// the filament slot under a hit (fi = triangle of the part's unpainted surface, w = world point), for the colour picker
+export function slotAt(pid, fi, w) { const e = painted.get(pid), p = doc.parts.find(q => q.id === pid); if (!p) return null; const s = e && p.paint && fi != null && w ? surfaceSlotAt(e.S, fi, w) : null; return s ?? p.color; }
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.55 });
 const holeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4e, transparent: true, opacity: 0.16, depthWrite: false });
 const holeEdge = new THREE.LineBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.85 });
@@ -108,13 +123,16 @@ export function rebuild() {
   const holes = doc.parts.filter(p => p.kind === 'hole'), solidBoxes = doc.parts.filter(p => p.kind === 'solid').map(bbox);
   pruneCache(new Set(doc.parts.filter(p => p.kind === 'solid').map(p => p.id)));
   for (const [id, e] of [...painted]) { const p = doc.parts.find(q => q.id === id); if (!p || !p.paint || !p.paint.length) { e.geo.dispose(); painted.delete(id); } }
+  paintMeshes.clear();
   for (const p of doc.parts) {
     if (p.hidden) continue; // hidden parts are not drawn or aimable (hidden holes still cut)
     if (p.kind === 'solid') {
       const c = solidGeo(p, cuttersOf(p, holes)), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
-      const m = pe ? new THREE.Mesh(pe.geo, paintMat) : new THREE.Mesh(c.geo, matFor(p.color));
-      // aiming searches a tree of the surface instead of every triangle (painted parts can have many)
-      if (!m.geometry.boundsTree) m.geometry.boundsTree = new MeshBVH(m.geometry, { indirect: true }); m.raycast = acceleratedRaycast; m.userData.pid = p.id; model.add(m); pickables.push(m);
+      // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
+      // painted surface on top, which can then change while you paint without the aim needing a new tree
+      const pk = new THREE.Mesh(c.geo, matFor(p.color));
+      if (!c.geo.boundsTree) c.geo.boundsTree = new MeshBVH(c.geo, { indirect: true }); pk.raycast = acceleratedRaycast; pk.userData.pid = p.id; pickables.push(pk); model.add(pk);
+      if (pe) { pk.visible = false; const m = new THREE.Mesh(pe.geo, paintMat); m.raycast = () => {}; model.add(m); paintMeshes.set(p.id, m); }
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }
     } else {
@@ -155,7 +173,9 @@ export function ghostComp(g, q, color) {
   if (q.loop) {
     const pos = []; for (let i = 1; i + 1 < V.length; i++) [V[0], V[i], V[i + 1]].forEach(v => pos.push(v.x, v.y, v.z));
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const fill = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const fill = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+    // lifted a hair off the face (polygon offset doesn't work with the logarithmic depth buffer), so it doesn't flicker
+    if (q.n) fill.position.set(...q.n.map(v => v * (st.view === 'fly' ? 0.03 * st.scale : oc.mpp * 0.6)));
     fill.renderOrder = 11; g.add(fill);
     const o = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(V), lineMat()); o.renderOrder = 12; g.add(o);
     if (V.length <= 16) dots(V); return;
@@ -163,14 +183,6 @@ export function ghostComp(g, q, color) {
   if (V.length === 2) { const o = new THREE.Line(new THREE.BufferGeometry().setFromPoints(V), lineMat()); o.renderOrder = 12; g.add(o); }
   dots(V);
 }
-/* brush trail: discs where a stroke has passed, shown at once while the painted surface catches up */
-const trail = new THREE.Group(); scene.add(trail);
-export function trailDab(at, n, r, color, opacity = 0.85) {
-  if (trail.children.length > 600) return;
-  const m = new THREE.Mesh(new THREE.CircleGeometry(r, 24), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }));
-  m.position.set(...at); m.quaternion.setFromUnitVectors(new V3(0, 0, 1), new V3(...n).normalize()); m.renderOrder = 8; m.raycast = () => {}; trail.add(m);
-}
-export function clearTrail() { for (const o of [...trail.children]) { trail.remove(o); o.geometry.dispose(); o.material.dispose(); } }
 // a flat ring of radius r at a point, facing along n (the brush and spray outline)
 export function ghostRing(g, at, n, r, color) {
   const pts = []; for (let i = 0; i <= 48; i++) { const a = i / 48 * Math.PI * 2; pts.push(new V3(Math.cos(a) * r, Math.sin(a) * r, 0)); }

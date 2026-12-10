@@ -250,14 +250,13 @@ export function addPaint(id, layer) {
 }
 // brush and spray strokes: beginStroke(layer template), strokeTo(part id, point in its frame) as the aim moves, then
 // endStroke: one undo step, even when the stroke crosses several parts (each gets its own layer)
-export function beginStroke(template) { st.stroke = { before: snapshot(), template, layers: new Map(), at: 0 }; }
+export function beginStroke(template) { st.stroke = { before: snapshot(), template, layers: new Map() }; }
 export function strokeTo(pid, q) {
   const s = st.stroke, p = partById(pid); if (!s || !p || p.kind !== 'solid') return; if (p.locked) return;
   let L = s.layers.get(pid);
   if (!L) { L = { ...JSON.parse(JSON.stringify(s.template)), pts: [] }; p.paint = [...(p.paint || []), L]; s.layers.set(pid, L); }
   const last = L.pts.at(-1); if (last && Math.hypot(q[0] - last[0], q[1] - last[1], q[2] - last[2]) < L.r / 4) return;
-  L.pts.push(q.map(r3));
-  const now = performance.now(); if (now - s.at > 350) { s.at = now; syncFrom([pid]); changed(); } // the surface catches up a few times a second (the brush trail shows meanwhile)
+  L.pts.push(q.map(r3)); emit('paint:live', pid); // the view repaints near the new point; the full update waits for endStroke
 }
 export function endStroke() { const s = st.stroke; st.stroke = null; if (s && s.layers.size) { syncFrom([...s.layers.keys()]); undoS.push(s.before); redoS.length = 0; } changed(); }
 // texture creator: keep a pattern with the model

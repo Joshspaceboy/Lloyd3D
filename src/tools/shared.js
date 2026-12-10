@@ -31,7 +31,7 @@ export const ACCENT = 0xff7a1a;
 
 // paint tools' right click: make the slot under the aim (painted or not) the active one
 export function pickSlot() {
-  const h = cast({ holes: false }), s = h && h.pid ? slotAt(h.pid, h.fi) : null; if (s == null) return;
+  const h = cast({ holes: false }), s = h && h.pid ? slotAt(h.pid, h.fi, h.point.toArray()) : null; if (s == null) return;
   st.active = s; emit('ui'); emit('toast', `Picked slot ${s + 1}`);
 }
 // for tools with the gizmo: the tooltip while dragging an arrow, or when hovering an arrow or plate (else null)

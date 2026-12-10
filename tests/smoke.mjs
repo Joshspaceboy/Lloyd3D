@@ -382,7 +382,9 @@ await L("__lloyd.setView('top'); __lloyd.st.selSet = new Set(); __lloyd.st.sel =
 await L("__lloyd.setTool('paint')"); await page.mouse.move(300, 560); await page.keyboard.press('Digit8'); await wait(100);
 check('pressing the Paint key again goes from Bucket to Face', (await L('__lloyd.st.tool')) === 'face');
 await L("__lloyd.setTool('brush'); __lloyd.st.active = 3; __lloyd.st.paint.r = 2");
-await at([-25, 5, -5]); await page.mouse.down(); await at([-15, 5, -5]); await at([-5, 5, 0]); await at([5, 5, 0]); await page.mouse.up(); await wait(400);
+await at([-25, 5, -5]); await page.mouse.down(); await at([-15, 5, -5]); await at([-5, 5, 0]);
+check('the brush colours the part while you are still painting', (await L('__lloyd.paintedSlots(1)')).includes(3) && !!(await L('__lloyd.st.stroke')));
+await at([5, 5, 0]); await page.mouse.up(); await wait(400);
 const br = await part(1);
 check('the brush paints a stroke onto the part', br.paint && br.paint.length === 1 && br.paint[0].t === 'stroke' && br.paint[0].pts.length >= 3 && br.paint[0].slot === 3, JSON.stringify(br.paint));
 check('the part shows both colours', JSON.stringify(await L('__lloyd.paintedSlots(1)')) === '[0,3]', JSON.stringify(await L('__lloyd.paintedSlots(1)')));

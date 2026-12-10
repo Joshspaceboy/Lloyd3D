@@ -27,6 +27,7 @@ on('loaded', () => { ui.buildPalette(); ui.syncPanel(); });
 on('ui', ui.syncPanel);
 on('toast', ui.toast);
 on('boxsel', ui.showBoxSel);
+on('paint:live', view.paintLive);
 on('beforeview', () => { if (st.held) cancelHold(); });
 on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
 on('prefs', io.savePrefs);
