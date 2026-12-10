@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -341,6 +341,77 @@ export function dragTo(delta) {
 }
 export function endDrag() { const d = st.drag; st.drag = null; if (d && d.delta.some(v => v)) { undoS.push(d.before); redoS.length = 0; } changed(); }
 export function cancelDrag() { const d = st.drag; st.drag = null; if (d) loadDoc(d.before); }
+
+/* Scale tool: stretch the selection along one axis of a frame R (model.boxFrame), or scale it evenly, about a pivot
+   that stays put. Positions follow the stretch; holes attached to the parts keep their size unless st.scaleHoles.
+   A drag is beginScale, any number of scaleTo calls (each starts again from the originals), then endScale (one undo
+   step) or cancelScale. */
+const T3 = m => [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => m[i]);
+const ID3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+// stretch point w (in a part's own frame) by f along unit direction u of that frame
+const along3 = (w, u, f) => { const d = (f - 1) * (w[0] * u[0] + w[1] * u[1] + w[2] * u[2]); return w.map((x, i) => x + d * u[i]); };
+// change a part's own shape for a stretch by f along world direction u; false when the shape can't take it
+// (a torus, cone or capsule squashed sideways, a capsule shorter than it is wide)
+function stretchShape(p, u, f) {
+  const Rp = p.rot ? rotMat(p.rot) : ID3, d = matVec(T3(Rp), u), j = d.findIndex(x => Math.abs(Math.abs(x) - 1) < 1e-6);
+  if (p.type === 'poly') { p.v = p.v.map(w => along3(w, d, f).map(r3)); mapPaint(p, w => along3(w, d, f)); tidyPoly(p); return true; }
+  if (j < 0) return false; // not along one of the part's own axes (a turned part in a group)
+  const pj = w => { const n = w.slice(); n[j] *= f; return n; };
+  if (Array.isArray(p.s)) { p.s[j] = r3(Math.max(0.1, p.s[j] * f)); mapPaint(p, pj); return true; }
+  const ax = AX.indexOf(p.axis);
+  if (j === ax) {
+    if (p.type === 'torus') return false;
+    if (p.type === 'capsule') { const h = r3(Math.max(p.h, p.d) * f); if (h < p.d) return false; p.h = h; }
+    else p.h = r3(Math.max(0.1, p.h * f));
+    mapPaint(p, pj); return true;
+  }
+  if (p.type === 'prism') { toPoly(p); return stretchShape(p, u, f); }
+  if (p.type !== 'cyl') return false;
+  // a cylinder pulled sideways becomes an oval: a superellipse of roundness 1, standing along the cylinder's axis
+  const A = axisMat(p.axis), R = matMul(Rp, A), jj = [0, 1, 2].find(i => Math.abs(Math.abs(matVec(A, [0, 1, 2].map(x => +(x === i)))[j]) - 1) < 1e-6);
+  mapPaint(p, w => matVec(T3(A), w));
+  p.type = 'superellipse'; p.e = 1; p.s = [p.d, p.h, p.d]; delete p.d; delete p.h; delete p.axis;
+  const r = rotOf(R); if (r.every(v => Math.abs(v) < 1e-6)) delete p.rot; else p.rot = r;
+  p.s[jj] = r3(Math.max(0.1, p.s[jj] * f)); mapPaint(p, w => { const n = w.slice(); n[jj] *= f; return n; }); return true;
+}
+// one part's share of a scale: k = axis of frame R to stretch along, or null for evenly; resize = change its size too
+function scaleOne(p, f, k, pivot, R, resize) {
+  const rel = matVec(T3(R), p.p.map((v, i) => v - pivot[i])); if (k === null) rel.forEach((v, i) => { rel[i] = v * f; }); else rel[k] *= f;
+  const np = matVec(R, rel).map((v, i) => r3(v + pivot[i]));
+  if (!resize) { p.p = np; return true; }
+  if (k === null) { scalePart(p, f, p.p); p.p = np; return true; }
+  const ok = stretchShape(p, [R[k], R[3 + k], R[6 + k]], f); p.p = np; return ok;
+}
+// can every part in the set take a stretch along axis k of R? Returns the first part that can't, or null
+export function cantStretch(ids, k, R) {
+  for (const id of moveSet(ids)) { const p = JSON.parse(JSON.stringify(partById(id))); if ((ids.includes(id) || st.scaleHoles) && !stretchShape(p, [R[k], R[3 + k], R[6 + k]], 1.25)) return partById(id); }
+  return null;
+}
+export function beginScale(ids) {
+  const m = moveSet(ids); if (!m.length) return false;
+  st.scaling = { ids: m, own: new Set(ids), before: snapshot(), orig: m.map(id => JSON.parse(JSON.stringify(partById(id)))), label: '' };
+  return true;
+}
+export function scaleTo(f, k, pivot, R) {
+  const S = st.scaling; if (!S) return;
+  for (const o of S.orig) { const i = doc.parts.findIndex(q => q.id === o.id); if (i >= 0) doc.parts[i] = JSON.parse(JSON.stringify(o)); }
+  for (const id of S.ids) scaleOne(partById(id), f, k, pivot, R, S.own.has(id) || st.scaleHoles);
+  syncFrom(S.ids); changed();
+}
+export function endScale() { const S = st.scaling; st.scaling = null; if (S && snapshot() !== S.before) { mergeKey = null; undoS.push(S.before); redoS.length = 0; } changed(); }
+export function cancelScale() { const S = st.scaling; st.scaling = null; if (S) loadDoc(S.before); }
+// typed size: make the selection's box `len` mm along axis k of its frame (or every side in proportion when even),
+// keeping its minimum corner where it is
+export function scaleSelTo(ids, k, len, even) {
+  const F = boxFrame(ids); if (!F || !(len > 0)) return;
+  if (!even) { const bad = cantStretch(ids, k, F.R); if (bad) return emit('toast', stretchRefusal(bad)); }
+  const f = len / (2 * F.e[k]); if (Math.abs(f - 1) < 1e-9) return;
+  const pivot = matVec(F.R, F.e.map(v => -v)).map((v, i) => v + F.c[i]);
+  if (!beginScale(ids)) return emit('toast', 'That part is locked');
+  scaleTo(f, even ? null : k, pivot, F.R); endScale();
+}
+export const stretchRefusal = p => p.rot && p.type !== 'poly' ? 'A turned part only stretches along its own sides: select it on its own'
+  : `A ${typeName(p).toLowerCase()} can't stretch that way; drag a white corner to scale it evenly`;
 
 // resizing: scale parts (and their holes) by f about a pivot; sizes never go below 0.1 mm
 function scalePart(p, f, pivot) {

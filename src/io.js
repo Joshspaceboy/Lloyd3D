@@ -13,9 +13,14 @@ const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'], PREFS_KEY = 'lloyd3d.prefs
 export function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {} }
 export function loadPrefs(knownTools) {
   let p = null; try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null'); } catch (e) {}
+  prefs.known = knownTools.slice(); // saved with the hotbar, so a later new tool can be told apart
   if (!p) return;
   if (Array.isArray(p.hotbar) && p.hotbar.length === 9) prefs.hotbar = p.hotbar.map(id => knownTools.includes(id) ? id : null);
   if (!prefs.hotbar.some(Boolean)) prefs.hotbar = DEFAULT_HOTBAR.slice();
+  // a tool new since this hotbar was saved goes into its default slot if that slot is empty; tools you already
+  // had (and may have taken off on purpose) stay off. Hotbars saved before this list existed knew every tool but Scale.
+  const seen = Array.isArray(p.known) ? p.known : knownTools.filter(id => id !== 'scale');
+  DEFAULT_HOTBAR.forEach((id, i) => { if (id && !seen.includes(id) && !prefs.hotbar.includes(id) && !prefs.hotbar[i]) prefs.hotbar[i] = id; });
   if (p.units === 'in' || p.units === 'mm') prefs.units = p.units;
   if (p.bg === null || /^#[0-9a-f]{6}$/i.test(p.bg || '')) prefs.bg = p.bg ?? null;
   if (/^#[0-9a-f]{6}$/i.test(p.plateColor || '')) prefs.plateColor = p.plateColor;

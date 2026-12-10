@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame } from './model.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
@@ -141,6 +141,11 @@ export function syncPanel() {
     setLen('ad', g.d); setLen('ah', st.shape === 'torus' ? g.t : g.h); setVal('aax', g.axis); $('ahL').textContent = { torus: 'Ring', capsule: 'Length' }[st.shape] || 'Height';
     if (st.shape === 'cone') setLen('ad2', g.d2); if (st.shape === 'tube') setLen('aw', g.wall);
   }
+  // Scale tool: the selection's box, in printer order (a single turned part: along its own sides)
+  const sF = st.selSet.size ? boxFrame(selIds()) : null;
+  ['scX', 'scY', 'scZ'].forEach((id, i) => { $(id).disabled = !sF; setVal(id, sF ? fmtLen(2 * sF.e[[0, 2, 1][i]]) : ''); });
+  $('scHoles').checked = st.scaleHoles;
+  $('scNote').textContent = !sF ? 'Select parts to scale them.' : sF.R[0] === 1 && sF.R[4] === 1 && sF.R[8] === 1 ? 'Typed sizes keep the box\'s minimum corner in place.' : 'This part is turned, so the sizes are along its own sides.';
   setLen('hw', st.hollow.wall); setVal('hop', st.hollow.open); $('hop').disabled = !(st.hollow.wall > 0);
   $('pivBase').classList.toggle('on', st.pivot !== 'centre'); $('pivMid').classList.toggle('on', st.pivot === 'centre');
   $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
@@ -406,6 +411,12 @@ export function bindPanel() {
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };
   bindFileMenu();
+  // Scale tool panel: typed sizes stretch the selection's box (or scale it all with Keep proportions)
+  ['scX', 'scY', 'scZ'].forEach((id, i) => $(id).onchange = () => {
+    const ids = selIds(), F = ids.length ? boxFrame(ids) : null, k = [0, 2, 1][i]; if (!F) return syncPanel();
+    const v = lenField(id, 2 * F.e[k]); if (!(v > 0)) return syncPanel(); ops.scaleSelTo(ids, k, v, $('scEven').checked);
+  });
+  $('scHoles').onchange = e => { st.scaleHoles = e.target.checked; };
   VIEWS.forEach(v => $('v' + v).onclick = () => { if (v === 'fly') setWalk(false); setView(v); syncView(); syncHud(); });
   $('vwalk').onclick = () => { setWalk(true); syncView(); syncHud(); };
   $('undo').onclick = ops.undo; $('redo').onclick = ops.redo;

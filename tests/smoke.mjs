@@ -544,6 +544,45 @@ const impNew = await L(`JSON.stringify(__lloyd.doc().parts.filter(p => p.id >= $
 check('Import adds a saved piece to this model where it was saved', (await parts()) === nImp + fsel.length && impNew.some(p => p.type === src1.type && JSON.stringify(p.p) === JSON.stringify(src1.p)), JSON.stringify(impNew));
 await page.keyboard.press('z'); await wait(150);
 check('one undo takes the import back out', (await parts()) === nImp);
+
+// Scale tool: face handles stretch with the far side fixed, holes keep their size, corners scale evenly
+check('the Scale tool sits in slot 7', (await L('__lloyd.prefs.hotbar[6]')) === 'scale');
+const sc1 = await part(1), sc1h = await L('JSON.stringify(__lloyd.doc().parts.filter(p => p.parent === 1))').then(JSON.parse);
+await L("__lloyd.setView('top'); __lloyd.setTool('scale'); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([1]); __lloyd.st.sel = 1; __lloyd.redraw()"); await wait(300);
+const xMax = sc1.p[0] + sc1.s[0] / 2, xMin = sc1.p[0] - sc1.s[0] / 2;
+await at([xMax, sc1.p[1], sc1.p[2]]); await wait(100);
+check('hovering a face handle offers to stretch', /stretch along X/.test(await L("document.getElementById('tip').textContent")), await L("document.getElementById('tip').textContent"));
+await page.mouse.down(); const [hx2, hy2] = await L(`__lloyd.screenOf([${xMax + 20}, ${sc1.p[1]}, ${sc1.p[2]}])`); await page.mouse.move(hx2, hy2, { steps: 6 }); await wait(100); await page.mouse.up(); await wait(250);
+const sc1b = await part(1), sc1hb = await L('JSON.stringify(__lloyd.doc().parts.filter(p => p.parent === 1))').then(JSON.parse);
+const fX = sc1b.s[0] / sc1.s[0];
+check('dragging the +X handle stretches the part along X, keeping its -X side', sc1b.s[0] > sc1.s[0] + 10 && Number.isInteger(sc1b.s[0]) && Math.abs(sc1b.p[0] - sc1b.s[0] / 2 - xMin) < 1e-6 && sc1b.s[1] === sc1.s[1] && sc1b.s[2] === sc1.s[2], JSON.stringify([sc1.s, sc1b.s, sc1b.p]));
+check('attached holes move with the stretch but keep their size', sc1hb.length > 0 && sc1hb.every((h, i) => h.d === sc1h[i].d && Math.abs(h.p[0] - (xMin + (sc1h[i].p[0] - xMin) * fX)) < 0.002), JSON.stringify([sc1h.map(h => [h.p, h.d]), sc1hb.map(h => [h.p, h.d])]));
+await page.keyboard.press('z'); await wait(150);
+check('one undo takes the whole stretch back', JSON.stringify(await part(1)) === JSON.stringify(sc1));
+const sc6 = await part(6);
+await L("__lloyd.st.selSet = new Set([6]); __lloyd.st.sel = 6; __lloyd.redraw()"); await wait(200);
+const cn6 = [sc6.p[0] + sc6.s[0] / 2, sc6.p[1] + sc6.s[1] / 2, sc6.p[2] + sc6.s[2] / 2], cn6o = [sc6.p[0] - sc6.s[0] / 2, sc6.p[1] - sc6.s[1] / 2, sc6.p[2] - sc6.s[2] / 2];
+await at(cn6); await page.mouse.down(); const [cx2, cy2] = await L(`__lloyd.screenOf([${cn6[0] + 10}, ${cn6[1]}, ${cn6[2] + 10}])`); await page.mouse.move(cx2, cy2, { steps: 6 }); await wait(100); await page.mouse.up(); await wait(250);
+const sc6b = await part(6), f6S = sc6b.s[0] / sc6.s[0];
+check('dragging a corner scales evenly about the opposite corner', f6S > 1.2 && Math.abs(sc6b.s[1] / sc6.s[1] - f6S) < 1e-3 && Math.abs(sc6b.s[2] / sc6.s[2] - f6S) < 1e-3 && [0, 1, 2].every(i => Math.abs(sc6b.p[i] - sc6b.s[i] / 2 - cn6o[i]) < 0.002), JSON.stringify([sc6.s, sc6b.s, sc6b.p]));
+await page.keyboard.press('z'); await wait(150);
+const ovId = await L(`(() => { const d = __lloyd.doc(); d.parts.push({ id: d.nextId, type: 'cyl', kind: 'solid', p: [-60, 5, -40], d: 20, h: 10, axis: 'y', color: 3, parent: null }, { id: d.nextId + 1, type: 'torus', kind: 'solid', p: [-20, 4, -40], d: 24, t: 8, axis: 'y', color: 4, parent: null }, { id: d.nextId + 2, type: 'box', kind: 'solid', p: [20, 5, -40], s: [10, 10, 10], rot: [0, 45, 0], color: 5, parent: null }); d.nextId += 3; __lloyd.st.selSet = new Set([d.nextId - 3]); __lloyd.st.sel = d.nextId - 3; __lloyd.redraw(); return d.nextId - 3; })()`);
+await page.fill('#scX', '30'); await page.press('#scX', 'Enter'); await wait(250);
+const ov = await part(ovId);
+check('a cylinder stretched sideways becomes an oval', ov.type === 'superellipse' && ov.e === 1 && ov.s[0] === 30 && ov.s[2] === 20 && ov.s[1] === 10 && Math.abs(ov.p[0] - (-55)) < 1e-6, JSON.stringify(ov));
+check('the oval exports', await L(`!!__lloyd.makeBundle([${ovId}])`));
+await L(`__lloyd.st.selSet = new Set([${ovId + 1}]); __lloyd.st.sel = ${ovId + 1}; __lloyd.redraw()`); await wait(100);
+await page.fill('#scX', '40'); await page.press('#scX', 'Enter'); await wait(200);
+check('a torus refuses to be squashed sideways', (await part(ovId + 1)).d === 24 && /can't stretch/.test(await L("document.getElementById('toast').textContent")));
+await L(`__lloyd.st.selSet = new Set([${ovId + 2}]); __lloyd.st.sel = ${ovId + 2}; __lloyd.redraw()`); await wait(100);
+check('a turned part shows its own sizes', (await L("document.getElementById('scX').value")) === '10' && /turned/.test(await L("document.getElementById('scNote').textContent")));
+await page.fill('#scX', '25'); await page.press('#scX', 'Enter'); await wait(200);
+const tb = await part(ovId + 2);
+check('typing a size stretches a turned part along its own side', tb.s[0] === 25 && tb.s[2] === 10 && JSON.stringify(tb.rot) === JSON.stringify([0, 45, 0]), JSON.stringify(tb));
+await page.click('#scEven'); await page.fill('#scZ', '20'); await page.press('#scZ', 'Enter'); await wait(200);
+check('Keep proportions scales every side', JSON.stringify((await part(ovId + 2)).s) === JSON.stringify([50, 20, 20]), JSON.stringify(await part(ovId + 2)));
+await page.click('#scEven');
+await L("__lloyd.setView('fly'); __lloyd.st.selSet = new Set(); __lloyd.st.sel = null; __lloyd.redraw()");
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 
 check('no page errors', errors.length === 0, errors.join(' | '));

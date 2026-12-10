@@ -8,7 +8,7 @@ import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick, GROUPS, groupTool } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop, cancelScale } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById } from './model.js';
 import { on, emit } from './events.js';
@@ -207,7 +207,7 @@ export function bindInput() {
     }
     else if (k === 'escape') {
       if (gdrag) { gdrag = null; cancelDrag(); }
-      else if (gest) { gest = null; if (st.held) cancelHold(); st.boxSel = null; emit('boxsel', null); }
+      else if (gest) { gest = null; if (st.held) cancelHold(); if (st.scaling) cancelScale(); st.boxSel = null; emit('boxsel', null); }
       else if (st.held) cancelHold(); else if (st.selSet.size || st.comps.length) { selectOnly(null); emit('ui'); }
     }
   });

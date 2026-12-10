@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf } from './model.js';
+import { doc, bbox, cuttersOf, matVec } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
@@ -264,6 +264,26 @@ export const gizmoPickables = () => gizmo.visible ? gizmoPick.filter(m => m.visi
 // rot = show the rotate plates (parts only; components just move)
 export function placeGizmo(center, size, rot = true) { if (!center) { gizmo.visible = false; return; } gizmo.visible = true; gizmo.children.forEach(h => { if (h.userData.kind === 'rot') h.visible = rot; }); gizmo.position.set(...center); gizmo.scale.setScalar(size); gizmo.updateMatrixWorld(true); }
 export function highlightGizmo(key) { gizmo.children.forEach(h => h.userData.mat.color.set(h.userData.key === key ? 0xffffff : h.userData.color)); }
+
+/* scale handles (Scale tool): a cube on the middle of each face of the selection's box (coloured by axis like the
+   arrows; drag to stretch along it) and a white cube on each corner (drag to scale evenly).
+   handle.userData = { key, k (axis of the box), sg (side), corner ([±1, ±1, ±1] or null) } */
+export const handles = new THREE.Group(); handles.visible = false; scene.add(handles);
+{
+  const cube = new THREE.BoxGeometry(1, 1, 1), AXC = [0xe5533d, 0x4a8cff, 0x4fbf6a];
+  const add = (key, color, data) => { const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true }), m = new THREE.Mesh(cube, mat); m.renderOrder = 22; m.userData = { key, color, mat, ...data }; handles.add(m); };
+  for (let k = 0; k < 3; k++) for (const sg of [-1, 1]) add(`f${k}${sg}`, AXC[k], { k, sg, corner: null });
+  for (let i = 0; i < 8; i++) add(`c${i}`, 0xf2f2f2, { k: null, sg: 0, corner: [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1] });
+}
+// where a handle sits for frame F (model.boxFrame)
+export const handlePoint = (F, u) => matVec(F.R, u.corner ? u.corner.map((s, i) => s * F.e[i]) : [0, 1, 2].map(i => i === u.k ? u.sg * F.e[i] : 0)).map((v, i) => v + F.c[i]);
+export function placeHandles(F, size) {
+  if (!F) { handles.visible = false; return; }
+  handles.visible = true; const R = F.R, q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1));
+  for (const h of handles.children) { h.position.set(...handlePoint(F, h.userData)); h.quaternion.copy(q); h.scale.setScalar(size * (h.userData.corner ? 0.075 : 0.09)); }
+  handles.updateMatrixWorld(true);
+}
+export function highlightHandle(key) { handles.children.forEach(h => h.userData.mat.color.set(h.userData.key === key ? 0xffb070 : h.userData.color)); }
 
 /* symmetry lines: a line across the bed and a faint wall for each active mirror plane */
 const symGroup = new THREE.Group(); scene.add(symGroup);

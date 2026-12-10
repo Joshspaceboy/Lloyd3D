@@ -13,6 +13,7 @@ import spray from './spray.js';
 import pattern from './pattern.js';
 import measure from './measure.js';
 import erase from './erase.js';
+import scale from './scale.js';
 import { partById, typeName } from '../model.js';
 import { st, prefs } from '../state.js';
 import { cancelHold } from '../ops.js';
@@ -20,7 +21,7 @@ import { invalidateGhost } from '../view.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
 
-export const TOOLS = [select, move, shape, drill, push, paint, face, brush, spray, pattern, measure, erase];
+export const TOOLS = [select, move, shape, drill, push, scale, paint, face, brush, spray, pattern, measure, erase];
 export const toolById = id => TOOLS.find(t => t.id === id);
 // tools that share one hotbar slot (named by the first): press the slot key again for the next, hold it for a wheel.
 // The Shape tool works the same way with its shapes (shape.js).

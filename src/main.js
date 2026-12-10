@@ -1,6 +1,6 @@
 // main: wires the modules together, runs the frame loop and boots the app.
 import * as THREE from 'three';
-import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox, compPts, compsCentre } from './model.js';
+import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox, compPts, compsCentre, boxFrame } from './model.js';
 import { st, prefs, oc, selIds, pruneSelection, pruneComps, walker, fly } from './state.js';
 import { stepWalk } from './walk.js';
 import * as view from './view.js';
@@ -71,6 +71,9 @@ function showSelectionAndGizmo() {
   const center = cc || (bb ? bb.min.map((v, i) => (v + bb.max[i]) / 2) : null);
   const size = !on ? 0 : st.view === 'fly' ? Math.max(1e-3, camera.cam().position.distanceTo(new V3(...center)) * 0.22) : oc.mpp * 110;
   view.placeGizmo(on ? center : null, size, !cc);
+  // Scale tool handles on the selected parts' box (turned with a single turned part)
+  const F = toolById(st.tool).handles && !st.held && ids.length && !st.comps.length ? boxFrame(ids) : null;
+  view.placeHandles(F, !F ? 0 : st.view === 'fly' ? Math.max(1e-3, camera.cam().position.distanceTo(new V3(...F.c)) * 0.22) : oc.mpp * 110);
   const single = st.comps.length === 1 && st.comps[0].k === 'v';
   ui.showCoordBox(!on ? null : cc || [bb.min[0], bb.min[1], bb.max[2]], on ? screenOf(center) : null, cc ? (single ? 'Corner' : 'Centre') : 'Min corner');
 }

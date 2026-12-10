@@ -202,6 +202,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <label class="ck"><input type="checkbox" id="followCk"> Follow curved and slanted surfaces</label>
       <div class="f3"><label class="fl">Tilt X °<input class="inp" id="tiltX" type="number" step="5"></label><label class="fl">Tilt Y °<input class="inp" id="tiltY" type="number" step="5"></label><label class="fl">Tilt Z °<input class="inp" id="tiltZ" type="number" step="5"></label></div>
     </div>
+    <div data-for="scale" id="scalePanel">
+      <div class="f3"><label class="fl"><span>Size X <span class="u">mm</span></span><input class="inp" id="scX" type="number" step="any" min="0.1"></label><label class="fl"><span>Size Y <span class="u">mm</span></span><input class="inp" id="scY" type="number" step="any" min="0.1"></label><label class="fl"><span>Size Z <span class="u">mm</span></span><input class="inp" id="scZ" type="number" step="any" min="0.1"></label></div>
+      <label class="ck"><input type="checkbox" id="scEven"> Keep proportions when typing a size</label>
+      <label class="ck"><input type="checkbox" id="scHoles"> Resize attached holes too</label>
+      <p class="hint" id="scNote">Select parts to scale them.</p>
+    </div>
     <div data-for="drill">
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
       <div class="f2"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>

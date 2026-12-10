@@ -84,6 +84,13 @@ function extSquare(p) {
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
   const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
 }
+// the box the Scale tool's handles sit on: { c (centre), R (3x3 turn, row-major), e (half sizes along R's axes) }.
+// One turned part gets its own turned box; anything else gets the bounding box, square to the axes. null if none.
+export function boxFrame(ids) {
+  const ps = ids.map(partById).filter(Boolean); if (!ps.length) return null;
+  if (ps.length === 1 && ps[0].rot && ps[0].type !== 'poly') return { c: ps[0].p.slice(), R: rotMat(ps[0].rot), e: extSquare(ps[0]).map(v => v / 2) };
+  const b = groupBox(ps.map(p => p.id)); return { c: b.min.map((v, i) => (v + b.max[i]) / 2), R: [1, 0, 0, 0, 1, 0, 0, 0, 1], e: b.min.map((v, i) => (b.max[i] - v) / 2) };
+}
 export function bbox(p) { const e = ext(p); return { min: p.p.map((v, i) => v - e[i] / 2), max: p.p.map((v, i) => v + e[i] / 2) }; }
 // bounding box around several parts (ids), or null
 export function groupBox(ids) {

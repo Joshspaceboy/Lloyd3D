@@ -1,7 +1,7 @@
 // aim: pointer state and the aim ray. cast() returns the hit the active tool works on.
 import * as THREE from 'three';
 import { st } from './state.js';
-import { canvas, pickables, gizmoPickables } from './view.js';
+import { canvas, pickables, gizmoPickables, handles } from './view.js';
 import { cam, reach } from './camera.js';
 import { axisN } from './grid.js';
 import { partById, polyOf, CAPPED } from './model.js';
@@ -38,6 +38,12 @@ export function castGizmo() {
   ray.setFromCamera(ndc, cam());
   const hits = ray.intersectObjects(list, false); if (!hits.length) return null;
   const h = hits[0].object.userData.gizmo; return { key: h.userData.key, dir: h.userData.dir.clone(), kind: h.userData.kind || 'move', axis: h.userData.axis };
+}
+// the Scale tool handle under the aim (view.handles), or null: its userData { key, k, sg, corner }
+export function castHandle() {
+  if (!handles.visible || !aimNDC()) return null;
+  ray.setFromCamera(ndc, cam());
+  const hits = ray.intersectObjects(handles.children, false); return hits.length ? hits[0].object.userData : null;
 }
 // position along a line (origin, unit dir) closest to the aim ray; null when they are parallel
 export function aimAlong(origin, dir) {

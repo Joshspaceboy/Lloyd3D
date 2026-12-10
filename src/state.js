@@ -27,6 +27,8 @@ export const st = {
   stroke: null,      // brush or spray stroke in progress (ops.beginStroke)
   boxSel: null,      // box select in progress: [x0, y0, x1, y1] canvas pixels
   drag: null,        // gizmo drag in progress: { ids, before, orig, axis }
+  scaling: null,     // Scale tool drag in progress: { ids, own, before, orig, label } (ops.beginScale)
+  scaleHoles: false, // Scale tool: resize the holes attached to the parts too (otherwise they only move with them)
   sym: { x: false, y: false, c: [0, 0] } // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c
 };
 
@@ -51,10 +53,10 @@ export function toggleComp(c) { const k = compKey(c), had = st.comps.some(x => c
 export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = st.comps.filter(keep); }
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
-export const DEFAULT_HOTBAR = ['select', 'shape', null, null, 'push', 'drill', null, 'paint', 'measure'];
+export const DEFAULT_HOTBAR = ['select', 'shape', null, null, 'push', 'drill', 'scale', 'paint', 'measure'];
 export const DEFAULT_PLATE_COLOR = '#7a5c30';
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
-export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2 };
+export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, known: [] };
 
 // fly camera (perspective) and ortho camera (top/front/right) positions
 export const fly = { pos: new THREE.Vector3(95, 75, 120), yaw: 0, pitch: 0 };
