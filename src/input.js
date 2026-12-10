@@ -15,7 +15,8 @@ import { on, emit } from './events.js';
 export const keys = new Set(); // held KeyboardEvent.code values
 const GRIDS = [0.1, 0.5, 1, 2, 5, 10];
 const VIEWS = ['fly', 'top', 'front', 'right'];
-const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT'); };
+// true while a text, number or dropdown field has focus (checkboxes and buttons don't block keys)
+const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'SELECT' || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'range', 'color', 'file'].includes(a.type))); };
 
 // btn: 0 left, 1 middle, 2 right; e = the mouse event (for Shift and other modifiers)
 export function act(btn, e) {
@@ -128,7 +129,9 @@ export function bindInput() {
   window.addEventListener('keydown', e => {
     // Enter commits a typed value and hands the keyboard back to flying; Esc just leaves the box
     if (typing()) { if (e.key === 'Escape' || e.key === 'Enter') document.activeElement.blur(); return; }
-    if (e.key === 'Alt') e.preventDefault(); // stops the browser menu taking focus (Alt+scroll swaps shapes)
+    if (e.key === 'Alt') e.preventDefault();
+    const k0 = e.key.toLowerCase(); // stops the browser menu taking focus (Alt+scroll swaps shapes)
+    if ((e.ctrlKey || e.metaKey) && (k0 === 's' || k0 === 'o')) { e.preventDefault(); emit(k0 === 's' ? 'saveProject' : 'openProject'); return; } // Ctrl+S, Ctrl+O
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (['tab', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();

@@ -1,6 +1,6 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
-import { doc, snapshot, validDoc, hexOk } from './model.js';
+import { doc, snapshot, validDoc, hexOk, SAVE_VERSION } from './model.js';
 import { solidGeo } from './geom.js';
 import { emit } from './events.js';
 
@@ -100,10 +100,21 @@ export function makeBundle() {
   const items = solidsForExport(); if (!items.length) return null;
   return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode('part.3mf keeps one object per filament slot with its colour. part.stl is all solids in one file. Units: mm, Z up. Made with Lloyd3D.\n') }]);
 }
-// Saves through the Claude artifact downloads capability when present, otherwise a normal browser download.
 export async function exportFiles() {
   const bytes = makeBundle(); if (!bytes) return emit('toast', 'Nothing to export yet');
-  const name = 'part-print-files.zip', blob = new Blob([bytes], { type: 'application/zip' });
+  saveFile('part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
+}
+
+/* project files: the whole document as JSON (.lloyd3d.json) */
+export const projectJson = () => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: JSON.parse(snapshot()) }, null, 1);
+export function saveProject() { saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
+// the document inside a project file's text, or null when it isn't a valid Lloyd3D project
+export function parseProject(text) {
+  try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; return validDoc(d) ? d : null; } catch (e) { return null; }
+}
+
+// Saves through the Claude artifact downloads capability when present, otherwise a normal browser download.
+export async function saveFile(name, blob) {
   let dl = null; try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
   if (dl) {
     try { await dl.save({ filename: name, data: blob }); emit('toast', 'Saved ' + name); }

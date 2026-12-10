@@ -8,10 +8,12 @@ export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
 export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice() };
 
-export function replaceDoc(d) {
-  doc = { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length === 8 ? d.palette : DEF_PAL.slice(),
+// a loaded document with defaults filled in for anything older saves lack
+export function normalizeDoc(d) {
+  return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length === 8 ? d.palette : DEF_PAL.slice(),
     bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice() };
 }
+export function replaceDoc(d) { doc = normalizeDoc(d); }
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {

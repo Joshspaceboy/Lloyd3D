@@ -23,6 +23,11 @@ on('toast', ui.toast);
 on('beforeview', () => { if (st.held) cancelHold(); });
 on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
 on('prefs', io.savePrefs);
+on('saveProject', io.saveProject);
+on('openProject', () => document.getElementById('openFile').click());
+// drop a project file anywhere on the window to open it
+window.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) { e.preventDefault(); ui.openFile(f); } });
 on('wheel:open', ui.openWheel);
 on('wheel:move', ui.moveWheel);
 on('wheel:close', ui.closeWheel);
@@ -80,7 +85,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, projectJson: io.projectJson, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray())
 };

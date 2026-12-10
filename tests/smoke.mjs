@@ -208,6 +208,19 @@ const [ha, hb] = await L('JSON.stringify(__lloyd.doc().parts.slice(-2))').then(J
 check('a hole drilled with symmetry is mirrored into the same part', (await parts()) === nh + 2 && ha.p[0] === -15 && hb.p[0] === 15 && ha.parent === 1 && hb.parent === 1, JSON.stringify([ha, hb]));
 await page.click('#symX'); await wait(100);
 
+const proj = await L('__lloyd.projectJson()'), nBefore = await parts();
+await page.mouse.move(300, 560);
+const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+check('Ctrl+S saves a project file', dl.suggestedFilename() === 'model.lloyd3d.json');
+await page.click('#clear'); await wait(150);
+await page.setInputFiles('#openFile', { name: 'model.lloyd3d.json', mimeType: 'application/json', buffer: Buffer.from(proj) }); await wait(300);
+check('opening a project restores the model', (await parts()) === nBefore && (await L('__lloyd.projectJson()')) === proj);
+await page.mouse.move(300, 560); await page.keyboard.press('z'); await wait(200);
+check('undo after opening goes back to the previous model', (await parts()) === 0);
+await page.keyboard.press('y'); await wait(200);
+await page.setInputFiles('#openFile', { name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{"hello":1}') }); await wait(300);
+check('a file that is not a project is refused', (await parts()) === nBefore && /isn't a Lloyd3D project/.test(await L("document.getElementById('toast').textContent")));
+
 const zipOk = await L(`(() => { const b = __lloyd.makeBundle(); const s = new TextDecoder().decode(b); return b[0] === 0x50 && b[1] === 0x4b && s.includes('part.3mf') && s.includes('part.stl'); })()`);
 check('export builds a zip with 3MF and STL', zipOk);
 

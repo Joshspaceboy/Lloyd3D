@@ -9,7 +9,7 @@ import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles } from './io.js';
+import { exportFiles, saveProject, parseProject } from './io.js';
 import { emit } from './events.js';
 
 const $ = id => document.getElementById(id);
@@ -172,6 +172,13 @@ export function showCoordBox(bb, scr) {
   const mn = [bb.min[0], -bb.max[2], bb.min[1]]; setLen('cx', mn[0]); setLen('cy', mn[1]); setLen('cz', mn[2]);
 }
 
+// open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back)
+export async function openFile(f) {
+  const d = parseProject(await f.text());
+  if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
+  ops.openDoc(d); toast('Opened ' + f.name);
+}
+
 function num(id) { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }
 // a typed length, converted to mm
 function numLen(id) { const v = num(id); return v === null ? null : fromUnit(v); }
@@ -237,6 +244,9 @@ export function bindPanel() {
   $('sample').onclick = () => ops.loadSample();
   $('clear').onclick = () => ops.clearAll();
   $('exp').onclick = exportFiles;
+  $('saveProj').onclick = saveProject;
+  $('openProj').onclick = () => $('openFile').click();
+  $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
   VIEWS.forEach(v => $('v' + v).onclick = () => { setView(v); syncHud(); });
   $('undo').onclick = ops.undo; $('redo').onclick = ops.redo;
   $('helpBtn').onclick = () => { $('intro').hidden = false; $('go').focus(); };

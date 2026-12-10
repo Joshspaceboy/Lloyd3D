@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX } from './model.js';
 import { st, selectOnly } from './state.js';
 import { curGrid } from './grid.js';
 import { r3 } from './units.js';
@@ -161,6 +161,11 @@ export function duplicatePart(id) {
 export function dropToBed(id) { const p = partById(id); if (!p) return; const d = -bbox(p).min[1]; commit(() => { p.p[1] = r3(p.p[1] + d); kids(p.id).forEach(k => { k.p[1] = r3(k.p[1] + d); }); }); }
 export function setPaletteColor(i, hex) { commit(() => { doc.palette[i] = hex.toLowerCase(); }); emit('loaded'); }
 export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => { doc.bed = [w, d, h]; }); }
+// open a project file's document (one undo step back to what was there)
+export function openDoc(d) {
+  const n = normalizeDoc(d); selectOnly(null);
+  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; }); emit('loaded');
+}
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }
 

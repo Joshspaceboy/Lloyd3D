@@ -36,6 +36,7 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | Z / Y | Undo / redo |
 | F | Frame the model |
 | Esc | Cancel a move, or clear the selection |
+| Ctrl + S / Ctrl + O | Save / open a project file (.lloyd3d.json); you can also drop one on the window |
 
 ## What works now (v0.2)
 
