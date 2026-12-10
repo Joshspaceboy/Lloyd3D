@@ -34,15 +34,36 @@ export function geoOf(p, grow = 0) {
 
 // an imported mesh around the origin, scaled by its sc (a mirrored scale turns the triangles round so they still face
 // out); a box of its size stands in while its triangles are missing from the library
-const meshBase = new Map(); // key -> indexed geometry, built once
+const meshBase = new Map(); // key -> its surface with shading worked out (around the origin, unscaled), built once
 function meshGeo(p, grow) {
   const m = meshes.get(p.mesh); if (!m) return new THREE.BoxGeometry(...p.ms.map((v, i) => v * Math.abs(p.sc ? p.sc[i] : 1) + grow));
-  let base = meshBase.get(p.mesh);
-  if (!base) { base = new THREE.BufferGeometry(); base.setAttribute('position', new THREE.BufferAttribute(m.v, 3)); base.setIndex(new THREE.BufferAttribute(m.i, 1)); meshBase.set(p.mesh, base); }
+  let base = meshBase.get(p.mesh); if (!base) { base = creasedMesh(m.v, m.i); meshBase.set(p.mesh, base); }
   const sc = p.sc || [1, 1, 1], g = base.clone();
-  if (grow) { const e = p.ms.map((v, i) => Math.max(1e-6, v * Math.abs(sc[i]))); g.scale(...sc.map((s, i) => s * (e[i] + grow) / e[i])); } else g.scale(...sc);
-  if (sc[0] * sc[1] * sc[2] < 0) { const ix = g.index.array.slice(); for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; } g.setIndex(new THREE.BufferAttribute(ix, 1)); }
-  const out = toCreasedNormals(g, Math.PI / 6); g.dispose(); return out;
+  if (grow) { const e = p.ms.map((v, i) => Math.max(1e-6, v * Math.abs(sc[i]))); g.scale(...sc.map((s, i) => s * (e[i] + grow) / e[i])); } else if (sc.some(v => v !== 1)) g.scale(...sc);
+  if (sc[0] * sc[1] * sc[2] < 0) for (const a of [g.attributes.position.array, g.attributes.normal.array]) for (let k = 0; k < a.length; k += 9) for (let j = 3; j < 6; j++) { const t = a[k + j]; a[k + j] = a[k + j + 3]; a[k + j + 3] = t; } // mirrored: turn the triangles round
+  return g;
+}
+// an indexed mesh as separate triangles whose corner normals are smooth across gentle bends and sharp across
+// creases over 30° (what toCreasedNormals does, but straight from the shared corners, so a million triangles take a
+// fraction of a second): each corner averages the faces round its corner that bend less than 30° from its own face
+function creasedMesh(v, ix) {
+  const nt = ix.length / 3, nv = v.length / 3, fn = new Float32Array(nt * 3), fu = new Float32Array(nt * 3), cos = Math.cos(Math.PI / 6);
+  for (let t = 0; t < nt; t++) {
+    const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3, ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
+    const x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx, L = Math.hypot(x, y, z) || 1;
+    fn[t * 3] = x; fn[t * 3 + 1] = y; fn[t * 3 + 2] = z; fu[t * 3] = x / L; fu[t * 3 + 1] = y / L; fu[t * 3 + 2] = z / L; // area-weighted and unit
+  }
+  const start = new Uint32Array(nv + 1); for (let k = 0; k < ix.length; k++) start[ix[k] + 1]++;
+  for (let k = 0; k < nv; k++) start[k + 1] += start[k];
+  const fill = start.slice(0, nv), faces = new Uint32Array(ix.length); for (let k = 0; k < ix.length; k++) faces[fill[ix[k]]++] = (k / 3) | 0;
+  const pos = new Float32Array(nt * 9), nor = new Float32Array(nt * 9);
+  for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) {
+    const vi = ix[t * 3 + j], o = t * 9 + j * 3; pos[o] = v[vi * 3]; pos[o + 1] = v[vi * 3 + 1]; pos[o + 2] = v[vi * 3 + 2];
+    let x = 0, y = 0, z = 0;
+    for (let q = start[vi]; q < start[vi + 1]; q++) { const f = faces[q]; if (fu[f * 3] * fu[t * 3] + fu[f * 3 + 1] * fu[t * 3 + 1] + fu[f * 3 + 2] * fu[t * 3 + 2] > cos) { x += fn[f * 3]; y += fn[f * 3 + 1]; z += fn[f * 3 + 2]; } }
+    const L = Math.hypot(x, y, z) || 1; nor[o] = x / L; nor[o + 1] = y / L; nor[o + 2] = z / L;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); return g;
 }
 
 /* the newer shapes, built around the origin (round ones along y). Smooth shapes are rings of points closed with a point
@@ -175,18 +196,22 @@ function triSlots(p) {
 function cutColoured(p, hs, tri) {
   const keep = []; const track = o => (keep.push(o), o);
   try {
-    const g = geoOf(p), w = g.clone(); w.deleteAttribute('normal'); w.deleteAttribute('uv'); g.dispose();
-    const m = mergeVertices(w); w.dispose(); const nt = m.index.count / 3, id = M.Manifold.reserveIDs(1);
-    const mesh = new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) });
-    m.dispose(); let a = track(new M.Manifold(mesh));
+    // the library's shared corners, placed like the part (scale, turn, move); no corner joining needed
+    const lib = meshes.get(p.mesh), sc = p.sc || [1, 1, 1], R = p.rot ? rotMat(p.rot) : null, nv = lib.v.length / 3, wp = new Float32Array(lib.v.length);
+    for (let k = 0; k < nv; k++) {
+      const x = lib.v[k * 3] * sc[0], y = lib.v[k * 3 + 1] * sc[1], z = lib.v[k * 3 + 2] * sc[2];
+      wp[k * 3] = (R ? R[0] * x + R[1] * y + R[2] * z : x) + p.p[0]; wp[k * 3 + 1] = (R ? R[3] * x + R[4] * y + R[5] * z : y) + p.p[1]; wp[k * 3 + 2] = (R ? R[6] * x + R[7] * y + R[8] * z : z) + p.p[2];
+    }
+    let tv = lib.i; if (sc[0] * sc[1] * sc[2] < 0) { tv = lib.i.slice(); for (let k = 0; k < tv.length; k += 3) { const t = tv[k + 1]; tv[k + 1] = tv[k + 2]; tv[k + 2] = t; } }
+    const nt = tv.length / 3, id = M.Manifold.reserveIDs(1);
+    const mesh = new M.Mesh({ numProp: 3, vertProperties: wp, triVerts: new Uint32Array(tv), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) });
+    let a = track(new M.Manifold(mesh));
     if (a.status && a.status() !== 'NoError' && a.status().value !== 0) throw new Error('Manifold status ' + a.status());
     if (hs.length) { const cutters = track(M.Manifold.union(hs.map(h => track(toManifold(geoOf(h, 0.02)))))); a = track(a.subtract(cutters)); }
     const out = a.getMesh(), n = out.triVerts.length / 3, slots = new Uint8Array(n).fill(p.color || 0);
     for (let r = 0; r < out.runOriginalID.length; r++) if (out.runOriginalID[r] === id) for (let t = out.runIndex[r] / 3; t < out.runIndex[r + 1] / 3; t++) slots[t] = tri[out.faceID[t]] ?? (p.color || 0);
-    const ig = new THREE.BufferGeometry(); ig.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out.vertProperties.length / out.numProp * 3), 3));
-    const vp = out.vertProperties, np = out.numProp, pa = ig.attributes.position.array; for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
-    ig.setIndex(new THREE.BufferAttribute(new Uint32Array(out.triVerts), 1));
-    const geo = toCreasedNormals(ig, Math.PI / 6); ig.dispose(); return { geo, slots }; // keeps the triangle order
+    const vp = out.vertProperties, np = out.numProp, pa = new Float32Array(vp.length / np * 3); for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+    return { geo: creasedMesh(pa, out.triVerts), slots }; // keeps the triangle order
   } finally { keep.forEach(o => o.delete()); }
 }
 function cutWithFallback(p, hs) {
@@ -246,7 +271,8 @@ export function solidGeo(p, holes) {
     c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; delete c.colKey; return c;
   }
   let geo = null, slots = null;
-  if (M) { try { if (tri) ({ geo, slots } = cutColoured(p, hs, tri)); else geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
+  if (p.type === 'mesh' && !hs.length) { geo = geoOf(p); slots = tri; } // nothing cuts an imported mesh: its own surface as it is (no engine round trip)
+  else if (M) { try { if (tri) ({ geo, slots } = cutColoured(p, hs, tri)); else geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
   if (!geo) { geo = cutWithFallback(p, hs); if (tri && !hs.length) slots = tri; } // the fallback keeps triangle order only when nothing cuts it
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
