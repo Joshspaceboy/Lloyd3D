@@ -12,7 +12,7 @@ import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead } from './tools/ind
 import * as ops from './ops.js';
 import { exportFiles, saveProject, parseProject } from './io.js';
 import { makeMixer } from './mixer.js';
-import { PATTERNS, patternIndex } from './paint.js';
+import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit } from './events.js';
 
 const $ = id => document.getElementById(id);
@@ -196,7 +196,7 @@ let patKey = '', savedKey = '';
 function syncPaintPanel() {
   $('fillOnly').classList.toggle('on', !st.paint.over); $('fillOver').classList.toggle('on', st.paint.over);
   setLen('brD', st.paint.r * 2); setVal('spDen', Math.round(st.paint.density * 100)); setLen('spDot', st.paint.dot);
-  const P = st.pattern; setVal('ptType', P.type); setLen('ptSize', P.size); setVal('ptAng', P.angle); setVal('ptN', String(P.slots.length));
+  const P = st.pattern; setVal('ptType', P.type); setLen('ptSize', P.size); $('ptPxRow').hidden = !PIXELED.includes(P.type); setLen('ptPx', pixelOf(P)); setVal('ptAng', P.angle); setVal('ptN', String(P.slots.length));
   const key = JSON.stringify([P, doc.palette]);
   if (key !== patKey) {
     patKey = key;
@@ -275,7 +275,8 @@ export function bindPanel() {
   $('spDen').onchange = () => { const v = num('spDen'); if (v > 0 && v <= 100) st.paint.density = v / 100; syncPanel(); };
   $('spDot').onchange = () => { const v = lenField('spDot', st.paint.dot); if (v >= 0.2) st.paint.dot = v; syncPanel(); };
   $('ptType').innerHTML = PATTERNS.map(t => `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join('');
-  $('ptType').onchange = e => { st.pattern = { ...st.pattern, type: e.target.value }; syncPanel(); };
+  $('ptType').onchange = e => { const { px, ...rest } = st.pattern; st.pattern = { ...rest, type: e.target.value }; syncPanel(); }; // detail goes back to the new type's default
+  $('ptPx').onchange = () => { const v = lenField('ptPx', pixelOf(st.pattern)); if (v >= 0.2) st.pattern = { ...st.pattern, px: v }; syncPanel(); };
   $('ptSize').onchange = () => { const v = lenField('ptSize', st.pattern.size); if (v >= 0.5) st.pattern = { ...st.pattern, size: v }; syncPanel(); };
   $('ptAng').onchange = () => { const v = num('ptAng'); if (v !== null) st.pattern = { ...st.pattern, angle: v }; syncPanel(); };
   $('ptN').onchange = e => { const n = +e.target.value, s = st.pattern.slots.slice(0, n); while (s.length < n) s.push((s.at(-1) + 1) % doc.palette.length); st.pattern = { ...st.pattern, slots: s }; syncPanel(); };

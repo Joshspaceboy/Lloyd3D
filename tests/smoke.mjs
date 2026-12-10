@@ -402,6 +402,12 @@ check('Face paints one face', (await part(2)).paint && (await part(2)).paint[0].
 await L("__lloyd.setTool('pattern'); __lloyd.st.pattern = { type: 'stripes', slots: [1, 6], size: 3, angle: 30 }");
 await at([55, 8, 25]); await page.keyboard.down('Alt'); await page.mouse.down(); await page.mouse.up(); await page.keyboard.up('Alt'); await wait(400);
 check('Alt+click with Pattern covers the whole part', (await part(6)).paint[0].whole === true && JSON.stringify(await L('__lloyd.paintedSlots(6)')) === '[1,6]', JSON.stringify(await L('__lloyd.paintedSlots(6)')));
+await L("__lloyd.setTool('pattern')"); await page.selectOption('#ptType', 'dots'); await wait(100);
+check('dots show a Detail (pixel size) setting', await L("!document.getElementById('ptPxRow').hidden"));
+await page.fill('#ptPx', '0.4'); await page.press('#ptPx', 'Enter'); await wait(100);
+check('Detail sets the pixel size so a whole number fit each dot', Math.abs((await L('__lloyd.st.pattern.px')) - 0.4) < 1e-9 && Math.abs(parseFloat(await L("document.getElementById('ptPx').value")) - 0.375) < 0.01);
+await page.selectOption('#ptType', 'stripes'); await wait(100);
+check('stripes need no Detail setting', await L("document.getElementById('ptPxRow').hidden") && (await L('__lloyd.st.pattern.px')) === undefined);
 await page.click('#ptSave'); await wait(150);
 check('a pattern can be saved with the model', (await L('__lloyd.doc().patterns.length')) === 1 && (await L("document.querySelectorAll('#ptSaved .ptsav').length")) === 1);
 const pex = await L(`(() => { const b = __lloyd.makeBundle(), s = new TextDecoder('latin1').decode(b); return { obj: s.includes('part.obj') && s.includes('usemtl slot'), paint: /paint_color="(4|8|[0-9A-F]C)"/.test(s) && s.includes('slic3rpe:mmu_segmentation'), objects: (s.match(/<object /g) || []).length }; })()`);

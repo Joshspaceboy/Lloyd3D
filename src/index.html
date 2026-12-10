@@ -171,6 +171,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="pattern" id="texMaker">
       <div class="f2"><label class="fl">Pattern<select class="inp" id="ptType"></select></label><label class="fl"><span>Size <span class="u">mm</span></span><input class="inp" id="ptSize" type="number" step="any" min="0.5"></label></div>
       <div class="f2"><label class="fl">Angle °<input class="inp" id="ptAng" type="number" step="5"></label><label class="fl">Colours<select class="inp" id="ptN"><option>2</option><option>3</option><option>4</option></select></label></div>
+      <div class="f2" id="ptPxRow"><label class="fl"><span>Detail <span class="u">mm</span></span><input class="inp" id="ptPx" type="number" step="any" min="0.2" title="Pixel size: big is blocky, small is round"></label><p class="hint" style="margin:18px 0 0">Pixel size: smaller is rounder, about your nozzle is the finest that prints.</p></div>
       <div class="ptcols" id="ptCols"></div>
       <canvas id="ptPrev" width="270" height="64" aria-label="Pattern preview"></canvas>
       <div class="btns"><button class="btn" id="ptSave">Save pattern</button></div>

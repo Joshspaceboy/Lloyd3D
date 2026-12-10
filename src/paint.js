@@ -27,17 +27,28 @@ function vnoise(x, y, z, s) {
   return L(L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v), L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v), w);
 }
 // Every pattern changes colour only on flat planes, so the surface can be cut exactly along them (crisp and light):
-// stripes and checks on their bands, speckle and pixel camo on a grid of cells, dots as squares in each cell.
+// stripes and checks on their bands, speckle on a grid of cells, and dots and camo drawn in square pixels.
+// pat.px (Detail) is the pixel size in mm for dots and camo: big pixels are blocky, small ones round (default size/6 and
+// size/3); it is rounded so a whole number of pixels fits in each dot's cell.
 export const PATTERNS = ['stripes', 'checks', 'dots', 'speckle', 'camo'];
-const DOT_A = 0.3; // a dot reaches 0.3 of a cell from the cell's centre
-const cellOf = pat => { const s = Math.max(0.5, pat.size); return pat.type === 'speckle' || pat.type === 'camo' ? s / 2 : s; };
+export const PIXELED = ['dots', 'camo'];
+const DOT_R = 0.32; // a dot's radius, as a share of the dot spacing
+export const pixelOf = pat => { const s = Math.max(0.5, pat.size), want = Math.max(0.2, pat.px || (pat.type === 'dots' ? s / 6 : s / 3)); return pat.type === 'dots' ? s / Math.max(1, Math.round(s / want)) : want; };
+const cellOf = pat => { const s = Math.max(0.5, pat.size); return pat.type === 'speckle' ? s / 2 : PIXELED.includes(pat.type) ? pixelOf(pat) : s; };
 export function patternIndex(pat, x, y, z) {
   const k = pat.slots.length, c = cellOf(pat), X = x / c, Y = y / c, Z = z / c;
   switch (pat.type) {
     case 'checks': return mod(Math.floor(X) + Math.floor(Y) + Math.floor(Z), k);
-    case 'dots': { const a = fract(X) - 0.5, b = fract(Y) - 0.5; return k > 1 && Math.abs(a) < DOT_A && Math.abs(b) < DOT_A ? 1 + mod(Math.floor(X) + Math.floor(Y), k - 1) : 0; }
+    case 'dots': { // is this pixel's centre inside the dot of its cell (dots are size apart)?
+      const s = Math.max(0.5, pat.size), px = (Math.floor(X) + 0.5) * c / s, py = (Math.floor(Y) + 0.5) * c / s, a = fract(px) - 0.5, b = fract(py) - 0.5;
+      return k > 1 && a * a + b * b < DOT_R * DOT_R ? 1 + mod(Math.floor(px) + Math.floor(py), k - 1) : 0;
+    }
     case 'speckle': return Math.min(k - 1, Math.floor(hash3(Math.floor(X), Math.floor(Y), Math.floor(Z), 7) * k));
-    case 'camo': { const i = Math.floor(X), j = Math.floor(Y), l = Math.floor(Z), v = (vnoise((i + 0.5) / 2.5, (j + 0.5) / 2.5, (l + 0.5) / 2.5, 3) * 0.75 + vnoise((i + 0.5) / 1.2, (j + 0.5) / 1.2, (l + 0.5) / 1.2, 9) * 0.25 - 0.5) * 1.9 + 0.5; return Math.max(0, Math.min(k - 1, Math.floor(v * k))); }
+    case 'camo': { // smooth blobs about size across, sampled at each pixel's centre
+      const s = Math.max(0.5, pat.size) * 1.25, p = [X, Y, Z].map(v => (Math.floor(v) + 0.5) * c / s);
+      const v = (vnoise(p[0], p[1], p[2], 3) * 0.75 + vnoise(p[0] * 2.1, p[1] * 2.1, p[2] * 2.1, 9) * 0.25 - 0.5) * 1.9 + 0.5;
+      return Math.max(0, Math.min(k - 1, Math.floor(v * k)));
+    }
     default: return mod(Math.floor(X), k); // stripes
   }
 }
@@ -45,7 +56,7 @@ export function patternIndex(pat, x, y, z) {
 function patternPlanes(pat, f) {
   const c = cellOf(pat);
   if (pat.type === 'stripes') return [[f.u, c, [0]]];
-  if (pat.type === 'dots') return [[f.u, c, [0.5 - DOT_A, 0.5 + DOT_A]], [f.v, c, [0.5 - DOT_A, 0.5 + DOT_A]]];
+  if (pat.type === 'dots') return [[f.u, c, [0]], [f.v, c, [0]]];
   return [[f.u, c, [0]], [f.v, c, [0]], [f.n, c, [0]]];
 }
 // pattern space for a face with normal n (part frame): x and y run across the face, turned by angle degrees
@@ -123,31 +134,42 @@ export function paintMesh(srcGeo, p, draft = false) {
   });
   const pointLayers = layers.filter(L => L.minEdge < Infinity);
 
-  /* cut the surface exactly along the bands of flat patterns: for each family of parallel planes, every triangle a
-     plane crosses is split there. A crossing point is shared by both triangles of an edge, so no cracks open. */
-  const slice = (dir, step, off) => { // planes where dot(q, dir) / step - off is a whole number
-    const vv = [], val = i => vv[i] ?? (vv[i] = (Q[i][0] * dir[0] + Q[i][1] * dir[1] + Q[i][2] * dir[2]) / step - off), cuts = new Map();
-    const cut = (a, b, k) => {
-      const key = (a < b ? a + ',' + b : b + ',' + a) + '|' + k; let id = cuts.get(key); if (id !== undefined) return id;
-      const t = (k - val(a)) / (val(b) - val(a)); id = W.length; W.push(W[a].map((v, i) => v + (W[b][i] - v) * t)); Q.push(Q[a].map((v, i) => v + (Q[b][i] - v) * t)); vv[id] = k; cuts.set(key, id); return id;
+  /* cut the surface exactly along the planes where patterns change colour. The surface is cut as polygons (each
+     triangle, then the pieces of it between planes) and only turned back into triangles at the end, so the count grows
+     with the number of pattern cells, not with every cut. A crossing point is shared by both sides of an edge (keyed by
+     the edge's ends), so no cracks open. */
+  const patLayers = layers.filter(L => L.t === 'pattern');
+  if (patLayers.length) {
+    let polys = T.map((t, i) => ({ v: t, b: base[i] }));
+    const slice = (dir, step, off) => { // planes where dot(q, dir) / step - off is a whole number
+      const vv = [], val = i => vv[i] ?? (vv[i] = (Q[i][0] * dir[0] + Q[i][1] * dir[1] + Q[i][2] * dir[2]) / step - off), cuts = new Map();
+      const cut = (a, b, k) => {
+        const key = (a < b ? a + ',' + b : b + ',' + a) + '|' + k; let id = cuts.get(key); if (id !== undefined) return id;
+        const t = (k - val(a)) / (val(b) - val(a)); id = W.length; W.push(W[a].map((v, i) => v + (W[b][i] - v) * t)); Q.push(Q[a].map((v, i) => v + (Q[b][i] - v) * t)); vv[id] = k; cuts.set(key, id); return id;
+      };
+      // the part of convex polygon P below plane k and the part above it (corners on the plane go to both)
+      const split = (P, k) => {
+        const lo = [], hi = [], sv = P.map(i => val(i) - k);
+        P.forEach((a, i) => {
+          const j = (i + 1) % P.length, b = P[j];
+          if (sv[i] <= 1e-9) lo.push(a); if (sv[i] >= -1e-9) hi.push(a);
+          if ((sv[i] < -1e-9 && sv[j] > 1e-9) || (sv[i] > 1e-9 && sv[j] < -1e-9)) { const x = cut(a, b, k); lo.push(x); hi.push(x); }
+        });
+        return [lo, hi];
+      };
+      const out = [];
+      for (const pg of polys) {
+        const vs = pg.v.map(val), lo = Math.ceil(Math.min(...vs) + 1e-9), hi = Math.floor(Math.max(...vs) - 1e-9); let rest = pg.v;
+        for (let k = lo; k <= hi; k++) { const [below, above] = split(rest, k); if (below.length >= 3) out.push({ v: below, b: pg.b }); rest = above; }
+        if (rest.length >= 3) out.push({ v: rest, b: pg.b });
+      }
+      polys = out;
     };
-    const split = (t, k) => {
-      const s = t.map(i => val(i) - k), z = s.map(x => Math.abs(x) < 1e-9);
-      if (!s.some((x, i) => x > 0 && !z[i]) || !s.some((x, i) => x < 0 && !z[i])) return [t];
-      if (z.some(Boolean)) { const r = z.indexOf(true), [a, b, c] = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]], x = cut(b, c, k); return [[a, b, x], [a, x, c]]; }
-      const r = [0, 1, 2].find(i => Math.sign(s[i]) !== Math.sign(s[(i + 1) % 3]) && Math.sign(s[i]) !== Math.sign(s[(i + 2) % 3]));
-      const [a, b, c] = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]], x = cut(a, b, k), y = cut(c, a, k);
-      return [[a, x, y], [x, b, c], [x, c, y]];
-    };
-    const NT = [], NB = [];
-    T.forEach((t, ti) => {
-      const vs = t.map(val), lo = Math.ceil(Math.min(...vs) + 1e-9), hi = Math.floor(Math.max(...vs) - 1e-9); let pieces = [t];
-      for (let k = lo; k <= hi; k++) pieces = pieces.flatMap(pc => split(pc, k));
-      pieces.forEach(pc => { NT.push(pc); NB.push(base[ti]); });
-    });
-    T = NT; base = NB; fresh = T.map(() => true);
-  };
-  for (const L of layers) if (L.t === 'pattern') for (const [dir, step, offs] of patternPlanes(L.pat, L.frame)) for (const o of offs) if (T.length < MAX_TRIS) slice(dir, step, o);
+    for (const L of patLayers) for (const [dir, step, offs] of patternPlanes(L.pat, L.frame)) for (const o of offs) if (polys.length < MAX_TRIS / 3) slice(dir, step, o);
+    T = []; base = [];
+    for (const pg of polys) for (let i = 1; i + 1 < pg.v.length; i++) { T.push([pg.v[0], pg.v[i], pg.v[i + 1]]); base.push(pg.b); }
+    fresh = T.map(() => true);
+  }
 
   /* split triangles where a brush, spray or pattern changes colour inside them (each split edge is split for both of
      its triangles, so no cracks), down to each layer's finest size */
