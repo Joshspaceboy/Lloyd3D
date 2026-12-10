@@ -38,6 +38,8 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | R | Rotate 90° |
 | G, [ ] | Snap on/off, grid size |
 | H | Carve mode: the Shape tool's shape cuts a chunk out of what you aim at |
+| Follow surfaces / Tilt X Y Z (Shape tool, Drill) | Stand square to curved and slanted faces or square to the axes; turn what you place by exact angles |
+| Rotate X Y Z (part panel) | Exact rotation of the selected part, holes included |
 | C | Next filament colour |
 | Tab | Fly, Top, Front, Right views |
 | V (or the Walk button) | Walk mode: gravity and collision with your model, like Minecraft creative |

@@ -463,6 +463,22 @@ const rb = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse
 check('a shape placed on the curved side stands square to it', rb.type === 'box' && Array.isArray(rb.rot) && Math.abs(Math.hypot(rb.p[0] + 60, rb.p[2] - 40) - 17) < 0.01, JSON.stringify(rb));
 await L(`__lloyd.setTool('move'); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([${rb.id}]); __lloyd.st.sel = ${rb.id}`); await page.keyboard.press('r'); await wait(200);
 check('a turned part still rotates 90°', JSON.stringify((await part(rb.id)).rot) !== JSON.stringify(rb.rot));
+await L("__lloyd.setTool('drill')"); await page.click('#followCk'); await page.mouse.move(640, 400); await wait(300);
+check('with Follow surfaces off the drill goes square to the axes again', !(await L('__lloyd.st.follow')) && !(await L('__lloyd.st.aim.rot')) && ['x', 'z'].includes(await L('__lloyd.st.aim.axis')), JSON.stringify(await L('__lloyd.st.aim')));
+await page.click('#followCk');
+await L("__lloyd.setView('top')"); await wait(300); await page.fill('#tiltX', '30'); await page.press('#tiltX', 'Enter'); await wait(100);
+await click([10, 5, 8]);
+const th = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse), dir = th.rot ? (() => { const D = Math.PI / 180, [a, b] = [Math.cos(th.rot[0] * D), Math.sin(th.rot[0] * D)], [c, d] = [Math.cos(th.rot[1] * D), Math.sin(th.rot[1] * D)], [e, f] = [Math.cos(th.rot[2] * D), Math.sin(th.rot[2] * D)]; return [-c * f, a * e - b * f * d, b * e + a * f * d]; })() : [0, 1, 0];
+check('Tilt X 30° drills the hole 30° off straight down, starting where you aim', th.kind === 'hole' && Math.abs(Math.acos(Math.abs(dir[1])) * 180 / Math.PI - 30) < 0.05 && Math.abs(th.p[0] - 10) < 1e-6, JSON.stringify([th, dir]));
+await page.keyboard.press('z'); await wait(150); await page.fill('#tiltX', '0'); await page.press('#tiltX', 'Enter');
+const hr3a = await part(3);
+await L('__lloyd.setTool("move"); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([1]); __lloyd.st.sel = 1; __lloyd.redraw()'); await wait(150);
+await page.fill('#prz', '45'); await page.press('#prz', 'Enter'); await wait(250);
+const tr1 = await part(1), hr3b = await part(3);
+check('typing Rotate Z 45° turns the part and its holes about its centre', Array.isArray(tr1.rot) && JSON.stringify(tr1.p) === JSON.stringify([0, 2.5, 0]) && Math.abs(Math.hypot(hr3b.p[0], hr3b.p[2]) - Math.hypot(hr3a.p[0], hr3a.p[2])) < 1e-3 && JSON.stringify(hr3b.p) !== JSON.stringify(hr3a.p) && Math.abs(parseFloat(await L("document.getElementById('prz').value")) - 45) < 0.01, JSON.stringify([tr1, hr3b]));
+await page.keyboard.press('z'); await wait(150);
+check('one undo turns it back', !(await part(1)).rot);
+await L("__lloyd.setView('fly')"); await wait(200);
 await L("__lloyd.st.box = [20, 10, 20]");
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 

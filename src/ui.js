@@ -4,7 +4,7 @@ import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from '
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
-import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel } from './units.js';
+import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel, rotToPrinter, rotFromPrinter } from './units.js';
 import { canvas, overhangCount, invalidateGrid, matFor, previewSlot } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
@@ -142,6 +142,7 @@ export function syncPanel() {
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool || (b.dataset.t === groupHead(st.tool) && !prefs.hotbar.includes(st.tool))));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   syncPaintPanel();
+  $('followCk').checked = st.follow; st.tilt.forEach((v, i) => setVal('tilt' + 'XYZ'[i], v));
   $('slotNo').textContent = st.active + 1; setVal('hexIn', doc.palette[st.active]); if (mixer) mixer.set(doc.palette[st.active]);
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
@@ -155,6 +156,8 @@ export function syncPanel() {
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
     $('pBoxF').hidden = multi || p.type !== 'box'; $('pCylF').hidden = multi || !ROUND.includes(p.type); $('pSidesF').hidden = multi || p.type !== 'prism';
     if (p.type === 'prism') setVal('psides', p.sides);
+    // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
+    $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
     if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (ROUND.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
@@ -303,6 +306,12 @@ export function bindPanel() {
     else { const dia = lenField('pdia', p.d), h = lenField('phh', p.h), sides = p.type === 'prism' ? Math.round(num('psides')) : 0; if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64))) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides }); }
   };
   ['pw', 'pd', 'ph', 'pdia', 'phh', 'pax', 'psides'].forEach(id => $(id).onchange = sizeIn);
+  ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {
+    const p = partById(st.sel); if (!p) return; const a = ['prx', 'pry', 'prz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
+    ops.turnPart(p.id, rotFromPrinter(a));
+  });
+  $('followCk').onchange = e => { st.follow = e.target.checked; syncPanel(); };
+  ['tiltX', 'tiltY', 'tiltZ'].forEach((id, i) => $(id).onchange = () => { const v = num(id); st.tilt = st.tilt.map((t, j) => j === i ? (v === null ? 0 : v) : t); syncPanel(); });
   $('pDup').onclick = () => { if (st.sel) ops.duplicatePart(st.sel); };
   $('pRot').onclick = () => ops.rotateSelected();
   $('pBed').onclick = () => { const ids = selIds(); if (ids.length === 1) ops.dropToBed(ids[0]); else if (ids.length) ops.moveParts(ids, [0, -groupBox(ids).min[1], 0]); };

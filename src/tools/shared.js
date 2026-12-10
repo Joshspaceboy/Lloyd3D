@@ -15,7 +15,7 @@
 import { st } from '../state.js';
 import { curGrid, placeCenter } from '../grid.js';
 import { partById, ext, bbox } from '../model.js';
-import { fmtLen, unitLabel, toPrinter } from '../units.js';
+import { fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
 import { setGhost, ghostBox, highlightGizmo } from '../view.js';
 import { moveHeld } from '../ops.js';
 import { castGizmo, cast } from '../aim.js';
@@ -29,6 +29,9 @@ export const HOLE_RED = 0xff5a4e;
 export function scaleFactor(L, dir) { const step = st.snap ? curGrid() : 1; return Math.max(step, L + dir * step) / L; }
 export const ACCENT = 0xff7a1a;
 
+// the Shape tool's and Drill's tilt as a world rotation matrix, or null when it is 0, 0, 0
+export const tiltMat = () => st.tilt.some(v => v) ? printerTurn(st.tilt) : null;
+export const tiltTip = () => st.tilt.some(v => v) ? `tilted ${st.tilt.map((v, i) => v ? 'XYZ'[i] + ' ' + v + '°' : '').filter(Boolean).join(' ')}` : '';
 // paint tools' right click: make the slot under the aim (painted or not) the active one
 export function pickSlot() {
   const h = cast({ holes: false }), s = h && h.pid ? slotAt(h.pid, h.fi, h.point.toArray()) : null; if (s == null) return;

@@ -265,6 +265,21 @@ export function deletePattern(i) { commit(() => { doc.patterns = doc.patterns.fi
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }
 
+// exact rotation: turn a part (and the holes attached to it) about its centre so its rot becomes `rot` (world Euler,
+// model.js). An editable solid keeps no rot, so for one `rot` is a turn from where it is now.
+function turnBy(q, D, c) {
+  q.p = matVec(D, q.p.map((v, i) => v - c[i])).map((v, i) => r3(v + c[i]));
+  if (q.type === 'poly') { q.v = q.v.map(w => matVec(D, w)); mapPaint(q, w => matVec(D, w)); tidyPoly(q); return; }
+  const M = matMul(D, q.rot ? rotMat(q.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1]), r = rotOf(M);
+  if (r.every(v => Math.abs(v) < 1e-6)) delete q.rot; else q.rot = r;
+}
+export function turnPart(id, rot) {
+  const p = partById(id); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
+  const old = p.type !== 'poly' && p.rot ? rotMat(p.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1], T = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => old[i]);
+  const D = matMul(rotMat(rot), T), c = p.p.slice();
+  commit(() => { turnBy(p, D, c); kids(p.id).forEach(k => turnBy(k, D, c)); });
+}
+
 // hide and lock (additive part fields: hidden, locked)
 export function setHidden(ids, v) { commit(() => ids.forEach(id => { const p = partById(id); if (!p) return; if (v) p.hidden = true; else delete p.hidden; })); }
 export function showAll() { if (doc.parts.some(p => p.hidden)) commit(() => doc.parts.forEach(p => { delete p.hidden; })); }

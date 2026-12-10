@@ -13,6 +13,8 @@ export const st = {
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V
   // paint tools: over = Bucket/Face/Pattern cover everything (else only the colour you click); r = brush radius mm;
   // spray density (0-1) and dot size mm; pattern = the texture creator's current pattern (paint.js)
+  follow: true,      // Shape tool and Drill: stand square to curved and slanted surfaces (off: square to the axes)
+  tilt: [0, 0, 0],   // Shape tool and Drill: turn what you place by these printer X, Y, Z degrees (pivoting where you aim)
   paint: { over: false, r: 2, density: 0.35, dot: 0.8 },
   pattern: { type: 'stripes', slots: [0, 1], size: 4, angle: 0 },
   stroke: null,      // brush or spray stroke in progress (ops.beginStroke)
