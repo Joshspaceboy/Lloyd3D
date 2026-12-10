@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { doc, bbox, cuttersOf } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
-import { curGrid, snapPt, lastSnap } from './grid.js';
+import { curGrid, snapPt, lastSnap, clearSnap } from './grid.js';
 
 const V3 = THREE.Vector3;
 
@@ -159,13 +159,16 @@ const qz = new V3(0, 0, 1);
 export function showAimMarker(hit) {
   if (!hit) { cursor.visible = false; gpatch.visible = false; return null; }
   const unitPx = st.view === 'fly' ? st.scale : oc.mpp * 6;
-  const sp = snapPt(hit.point, hit.n);
+  const tilted = hit.nn && Math.max(Math.abs(hit.nn.x), Math.abs(hit.nn.y), Math.abs(hit.nn.z)) < 0.9999;
+  if (tilted) clearSnap();
+  const sp = tilted ? hit.point.toArray() : snapPt(hit.point, hit.n);
   cursor.visible = true; cursor.position.set(...sp).addScaledVector(hit.n, 0.02 * unitPx);
-  cursor.quaternion.setFromUnitVectors(qz, hit.n); cursor.scale.setScalar((st.view === 'fly' ? 1.4 * st.scale : oc.mpp * 7) * (lastSnap ? 1.6 : 1));
+  // on a curved or slanted surface the ring lies on the surface and the square grid patch is left out
+  cursor.quaternion.setFromUnitVectors(qz, tilted ? hit.nn : hit.n); cursor.scale.setScalar((st.view === 'fly' ? 1.4 * st.scale : oc.mpp * 7) * (lastSnap ? 1.6 : 1));
   cursor.material.color.set(lastSnap ? 0xff7a1a : 0xffffff); // orange ring = snapped to a part feature
   const step = curGrid(), gk = step + '|' + st.snap;
   if (gk !== gridKey) { gridKey = gk; buildPatch(step); }
-  gpatch.visible = st.snap; gpatch.position.copy(cursor.position); gpatch.quaternion.copy(cursor.quaternion);
+  gpatch.visible = st.snap && !tilted; gpatch.position.copy(cursor.position); gpatch.quaternion.copy(cursor.quaternion);
   return sp;
 }
 

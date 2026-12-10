@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul } from './model.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -23,11 +23,14 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'v', 'f', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'h', 'axis', 'sides', 'v', 'f', 'rot', 'kind', 'color', 'hidden', 'locked'];
+// a part's rot seen in a mirror with flips f = [sx, sz] (the shapes are symmetric, so M·R·M turns the twin right)
+const mirrorRot = (rot, f) => { const M = [f[0], 0, 0, 0, 1, 0, 0, 0, f[1]]; return rotOf(matMul(matMul(M, rotMat(rot)), M)); };
 const mirrorP = (p, f, c) => [f[0] < 0 ? r3(2 * c[0] - p[0]) : p[0], p[1], f[1] < 0 ? r3(2 * c[1] - p[2]) : p[2]];
 function copyShape(t, s, f, c) {
   for (const k of SHAPE_FIELDS) { if (s[k] === undefined) delete t[k]; else t[k] = JSON.parse(JSON.stringify(s[k])); }
   t.p = mirrorP(s.p, f, c);
+  if (t.rot) t.rot = mirrorRot(t.rot, f);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
   if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
 }
@@ -70,7 +73,8 @@ export function addPart(spec) {
 }
 // where the twins of a part about to be placed would go (for the ghost preview); excludes copies on the plane
 export function mirroredSpecs(spec) {
-  const c = st.sym.c; return activeFlips().map(f => mirrorP(spec.p, f, c)).filter(q => q.some((v, i) => v !== spec.p[i])).map(q => ({ ...spec, p: q }));
+  const c = st.sym.c;
+  return activeFlips().map(f => ({ f, q: mirrorP(spec.p, f, c) })).filter(({ q }) => q.some((v, i) => v !== spec.p[i])).map(({ f, q }) => ({ ...spec, p: q, ...(spec.rot ? { rot: mirrorRot(spec.rot, f) } : {}) }));
 }
 // remove the mirror link from the groups of these parts (they stay where they are)
 export function unlinkSym(ids) {
@@ -91,7 +95,8 @@ const UV = [[1, 2], [2, 0], [0, 1]];
 function rotate90(p, a, pivot, dir = 1) {
   const [u, v] = UV[a];
   if (pivot) { const du = p.p[u] - pivot[u], dv = p.p[v] - pivot[v], np = p.p.slice(); np[u] = r3(pivot[u] - dir * dv); np[v] = r3(pivot[v] + dir * du); p.p = np; }
-  if (p.type === 'box') { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
+  if (p.rot) { const Q = [0, 0, 0, 0, 0, 0, 0, 0, 0]; Q[a * 4] = 1; Q[u * 3 + v] = -dir; Q[v * 3 + u] = dir; p.rot = rotOf(matMul(Q, rotMat(p.rot))); }
+  else if (p.type === 'box') { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
   else if (p.type === 'poly') p.v = p.v.map(w => { const n = w.slice(); n[u] = r3(-dir * w[v]); n[v] = r3(dir * w[u]); return n; });
   else { const ai = AX.indexOf(p.axis); if (ai === u) p.axis = AX[v]; else if (ai === v) p.axis = AX[u]; }
 }
@@ -110,7 +115,10 @@ export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p)
 export function pushPull(aim, dir) {
   const p = partById(aim.pid); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
   const step = st.snap ? curGrid() : 1, { k, sg } = aim;
-  if (aim.comp) return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step))); // an editable solid's face moves along its normal
+  if (aim.comp) { // an editable solid or a turned part: the face moves along its own normal (a cylinder side: the radius)
+    if (p.type === 'cyl' && aim.comp.i === 2) return commit(() => { p.d = r3(Math.max(0.1, p.d + dir * 2 * step)); });
+    return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step)));
+  }
   commit(() => {
     if (p.type === 'box' || p.axis === AX[k]) {
       const cur = p.type === 'box' ? p.s[k] : p.h, nv = r3(cur + dir * step); if (nv < 0.1) return;
@@ -151,6 +159,7 @@ export function movePartMin(id, x, y, z) {
 // box: { w, d, h } printer size; cylinder: { dia, h, axis }. Keeps the minimum corner in place.
 export function resizePart(id, v) {
   const p = partById(id); if (!p || p.type === 'poly') return; const bb = bbox(p);
+  if (p.rot) return commit(() => { if (p.type === 'box') p.s = [v.w, v.h, v.d]; else { p.d = v.dia; p.h = v.h; if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides); } }); // a turned part keeps its centre
   if (p.type === 'box') commit(() => { p.s = [v.w, v.h, v.d]; p.p = [r3(bb.min[0] + v.w / 2), r3(bb.min[1] + v.h / 2), r3(bb.max[2] - v.d / 2)]; });
   else commit(() => { p.d = v.dia; p.h = v.h; p.axis = v.axis; if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
 }
@@ -274,7 +283,7 @@ export function scaleHeld(f) {
    editable solid (type poly) with the same corner and face numbering. Cylinders can't become editable solids yet. */
 function toPoly(p) {
   if (p.type === 'poly') return; const P = polyOf(p);
-  p.v = P.v.map(w => w.map(r3)); p.f = P.f; p.type = 'poly'; ['s', 'd', 'h', 'axis', 'sides'].forEach(k => delete p[k]);
+  p.v = P.v.map(w => w.map(r3)); p.f = P.f; p.type = 'poly'; ['s', 'd', 'h', 'axis', 'sides', 'rot'].forEach(k => delete p[k]); // rot is baked into the corners
 }
 // drop unused corners (renumbering faces) and keep p.p at the centre of the corners' bounding box
 function tidyPoly(p) {
@@ -290,7 +299,7 @@ const compIdx = (p, c) => c.k === 'f' ? polyOf(p).f[c.i] : c.k === 'e' ? c.i : [
 // move the components cs of part p by delta (world mm); p is edited in place
 function editComps(p, cs, delta) {
   if (cs.length === 1 && cs[0].k === 'f' && p.type !== 'poly') {
-    const c = cs[0], n = p.type === 'box' ? [0, 1, 2].map(k => k === c.i >> 1 ? (c.i & 1 ? 1 : -1) : 0) : c.i < 2 ? axisRot(p.axis, [0, c.i ? 1 : -1, 0]) : null;
+    const c = cs[0], n0 = p.type === 'box' ? [0, 1, 2].map(k => k === c.i >> 1 ? (c.i & 1 ? 1 : -1) : 0) : c.i < 2 ? axisRot(p.axis, [0, c.i ? 1 : -1, 0]) : null, n = n0 && rotP(p, n0);
     const d = n && along(delta, n);
     if (d !== null && d !== undefined) {
       const k = p.type === 'box' ? c.i >> 1 : -1, cur = k >= 0 ? p.s[k] : p.h, nv = r3(cur + d); if (nv < 0.1) return;
@@ -346,7 +355,7 @@ export function extrudeFaces(comps, dist) {
   const ids = compParts(faces); if (!ids.length) return emit('toast', 'That part is locked');
   commit(() => ids.forEach(id => {
     const p = partById(id), sel = faces.filter(c => c.pid === id).map(c => c.i);
-    if (p.type === 'cyl') { sel.forEach(i => { if (i === 2) p.d = r3(p.d + 2 * dist); else { const n = axisRot(p.axis, [0, i ? 1 : -1, 0]); p.h = r3(p.h + dist); p.p = p.p.map((v, j) => r3(v + n[j] * dist / 2)); } }); return; }
+    if (p.type === 'cyl') { sel.forEach(i => { if (i === 2) p.d = r3(p.d + 2 * dist); else { const n = rotP(p, axisRot(p.axis, [0, i ? 1 : -1, 0])); p.h = r3(p.h + dist); p.p = p.p.map((v, j) => r3(v + n[j] * dist / 2)); } }); return; }
     toPoly(p); extrudeRegion(p, sel, dist); tidyPoly(p);
   }));
 }

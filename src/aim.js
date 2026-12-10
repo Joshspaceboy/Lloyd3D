@@ -18,14 +18,14 @@ function aimNDC() {
   ndc.set(m.x / canvas.clientWidth * 2 - 1, -(m.y / canvas.clientHeight) * 2 + 1); return true;
 }
 // opts.holes: include hole ghosts; opts.exclude: Set of part ids to ignore
-// hit = { point, n (axis-aligned normal), pid (part id or null), floor (true when it hit the work plane) }
+// hit = { point, n (axis-aligned normal), nn (the true surface normal), pid (part id or null), floor (true when it hit the work plane) }
 export function cast(opts = {}) {
   if (!aimNDC()) return null;
   ray.setFromCamera(ndc, cam());
   ray.far = st.view === 'fly' ? reach() : Infinity;
   const list = pickables.filter(m => (opts.holes || !m.userData.hole) && !(opts.exclude && opts.exclude.has(m.userData.pid)));
   const hits = ray.intersectObjects(list, false);
-  if (hits.length) { const h = hits[0]; return { point: h.point.clone(), n: axisN(h.face.normal), pid: h.object.userData.pid, floor: false }; }
+  if (hits.length) { const h = hits[0]; return { point: h.point.clone(), n: axisN(h.face.normal), nn: h.face.normal.clone().normalize(), pid: h.object.userData.pid, floor: false }; }
   const nrm = st.view === 'front' ? new V3(0, 0, 1) : st.view === 'right' ? new V3(1, 0, 0) : new V3(0, 1, 0);
   const p = new V3();
   if (ray.ray.intersectPlane(new THREE.Plane(nrm, 0), p) && p.distanceTo(ray.ray.origin) <= ray.far) return { point: p, n: nrm, pid: null, floor: true };

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { st, oc, fly } from './state.js';
 import { r3 } from './units.js';
-import { doc, bbox, kids, bedWorld, twinIds } from './model.js';
+import { doc, bbox, kids, bedWorld, twinIds, AX } from './model.js';
 
 export function curGrid() {
   if (!st.autoGrid) return st.grid;
@@ -15,6 +15,7 @@ export function axisN(n) { const k = axisIdx(n), v = new THREE.Vector3(); v.setC
 // snapped point on the aimed plane. Part features (corners, edge midpoints, face and hole centres) within
 // about 12 screen pixels win over the grid. lastSnap names the feature the last call landed on, or null.
 export let lastSnap = null;
+export function clearSnap() { lastSnap = null; } // for aims that don't snap (curved or slanted surfaces)
 export function snapPt(p, n) {
   const k = axisIdx(n); lastSnap = null;
   if (st.snapParts) { const f = featureNear(p, k); if (f) { lastSnap = f.label; return f.pt.map((v, i) => i === k ? r3(p.getComponent(k)) : r3(v)); } }
@@ -44,6 +45,24 @@ function featureNear(p, k) {
   }
   if (k === 1) { const b = bedWorld(), x = b.w / 2, z = b.d / 2; consider([0, 0, 0], 'bed centre'); [[-x, -z], [x, -z], [-x, z], [x, z]].forEach(([a, c]) => consider([a, 0, c], 'bed corner')); }
   return best;
+}
+// The surface under a hit when it isn't square to an axis (a cylinder's curved side, a slanted face):
+// { pt, n } = point and unit normal, or null for square faces (use snapPt and hit.n there). On the side of an upright
+// or lying cylinder the point snaps to 5° steps around it and to the grid along it (snap on), and n points straight
+// out from its axis, so holes and shapes aim at the centre.
+export function surfaceAt(hit, part) {
+  if (!hit || hit.floor || !hit.nn) return null;
+  if (part && part.type === 'cyl' && !part.rot) {
+    const a = AX.indexOf(part.axis), [u, v] = [[1, 2], [2, 0], [0, 1]][a], rel = hit.point.toArray().map((x, i) => x - part.p[i]);
+    if (Math.abs(rel[a]) < part.h / 2 - 1e-3 && Math.hypot(rel[u], rel[v]) > part.d / 2 * 0.9) {
+      let ang = Math.atan2(rel[v], rel[u]); if (st.snap) ang = Math.round(ang / (Math.PI / 36)) * Math.PI / 36;
+      const n = [0, 0, 0]; n[u] = Math.cos(ang); n[v] = Math.sin(ang);
+      const pt = part.p.slice(); pt[u] = r3(pt[u] + n[u] * part.d / 2); pt[v] = r3(pt[v] + n[v] * part.d / 2); pt[a] = sn(hit.point.getComponent(a));
+      return Math.max(...n.map(Math.abs)) > 0.9999 ? null : { pt, n, angle: Math.round(ang * 180 / Math.PI) };
+    }
+  }
+  const n = hit.nn.toArray(); if (Math.max(...n.map(Math.abs)) > 0.9999) return null;
+  return { pt: hit.point.toArray().map(r3), n };
 }
 // centre for a part of extent e placed against the hit face (sink = push it into the face, for holes)
 export function placeCenter(hit, e, sink) {

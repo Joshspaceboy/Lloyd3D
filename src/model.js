@@ -33,7 +33,36 @@ export const ROUND = ['cyl', 'prism'];
 export const typeName = p => ({ box: 'Box', cyl: 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
+/* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning
+   it about its centre p. Parts without rot sit square to the axes. Editable solids never carry rot (it is baked
+   into their corners). Matrices are row-major 3x3 arrays of 9 numbers. */
+const DEG = Math.PI / 180;
+export function rotMat(rot) {
+  const [a, b, c, d, e, f] = [Math.cos(rot[0] * DEG), Math.sin(rot[0] * DEG), Math.cos(rot[1] * DEG), Math.sin(rot[1] * DEG), Math.cos(rot[2] * DEG), Math.sin(rot[2] * DEG)];
+  return [c * e, -c * f, d, a * f + b * e * d, a * e - b * f * d, -b * c, b * f - a * e * d, b * e + a * f * d, a * c];
+}
+export function rotOf(m) {
+  const y = Math.asin(Math.max(-1, Math.min(1, m[2]))), r = v => Math.round(v / DEG * 1000) / 1000;
+  return Math.abs(m[2]) < 0.9999999 ? [r(Math.atan2(-m[5], m[8])), r(y), r(Math.atan2(-m[1], m[0]))] : [r(Math.atan2(m[7], m[4])), r(y), 0];
+}
+export const matMul = (A, B) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]));
+export const matVec = (m, w) => [0, 1, 2].map(i => m[i * 3] * w[0] + m[i * 3 + 1] * w[1] + m[i * 3 + 2] * w[2]);
+// the rotation turning unit vector a onto unit vector b (about their cross product)
+export function matFromTo(a, b) {
+  const c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  if (c < -0.999999) { const ax = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]; const u = [a[1] * ax[2] - a[2] * ax[1], a[2] * ax[0] - a[0] * ax[2], a[0] * ax[1] - a[1] * ax[0]], L = Math.hypot(...u); return rodrigues(u.map(x => x / L), -1, 0); }
+  const u = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], s = Math.hypot(...u);
+  return s < 1e-9 ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : rodrigues(u.map(x => x / s), c, s);
+}
+function rodrigues(k, c, s) { const t = 1 - c, [x, y, z] = k; return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c]; }
+// a direction or offset in the part's own frame, turned by its rot
+export const rotP = (p, w) => p.rot ? matVec(rotMat(p.rot), w) : w;
 export function ext(p) {
+  if (p.rot) { const e = extSquare(p), m = rotMat(p.rot); return [0, 1, 2].map(i => Math.abs(m[i * 3]) * e[0] + Math.abs(m[i * 3 + 1]) * e[1] + Math.abs(m[i * 3 + 2]) * e[2]); }
+  return extSquare(p);
+}
+// extents before rot is applied
+function extSquare(p) {
   if (p.type === 'box') return p.s.slice();
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
@@ -57,6 +86,9 @@ export const axisRot = (axis, w) => axis === 'x' ? [-w[1], w[0], w[2]] : axis ==
 // corners and faces of a box, prism or editable solid; null for a cylinder.
 // Prism: corners 0..n-1 at the low end, n..2n-1 at the high end; face 0 = low cap, 1 = high cap, then the sides.
 export function polyOf(p) {
+  const P = polyOfSquare(p); return P && p.rot ? { v: P.v.map(w => rotP(p, w)), f: P.f } : P;
+}
+function polyOfSquare(p) {
   if (p.type === 'poly') return { v: p.v, f: p.f };
   if (p.type === 'box') {
     const v = []; for (let i = 0; i < 8; i++) v.push([(i & 1 ? 1 : -1) * p.s[0] / 2, (i & 2 ? 1 : -1) * p.s[1] / 2, (i & 4 ? 1 : -1) * p.s[2] / 2]);
@@ -84,9 +116,9 @@ export function compPts(p, c) {
   const W = w => w.map((x, j) => x + p.p[j]);
   if (p.type === 'cyl') {
     if (c.k !== 'f' || !(c.i >= 0 && c.i <= 2)) return null;
-    const r = p.d / 2, ring = y => { const out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)]))); } return out; };
+    const r = p.d / 2, ring = y => { const out = []; for (let s = 0; s < 48; s++) { const t = 2 * Math.PI * s / 48; out.push(W(rotP(p, axisRot(p.axis, [r * Math.sin(t), y, r * Math.cos(t)])))); } return out; };
     if (c.i === 2) return { pts: [...ring(-p.h / 2), ...ring(p.h / 2)], n: null, side: true };
-    return { pts: ring(c.i ? p.h / 2 : -p.h / 2), n: axisRot(p.axis, [0, c.i ? 1 : -1, 0]), loop: true };
+    return { pts: ring(c.i ? p.h / 2 : -p.h / 2), n: rotP(p, axisRot(p.axis, [0, c.i ? 1 : -1, 0])), loop: true };
   }
   const P = polyOf(p); if (!P) return null;
   if (c.k === 'f') { const f = P.f[c.i]; return f ? { pts: f.map(i => W(P.v[i])), n: faceNormal(P.v, f), loop: true, idx: f.slice() } : null; }

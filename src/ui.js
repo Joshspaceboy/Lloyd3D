@@ -158,6 +158,7 @@ export function syncPanel() {
     if (p.type === 'prism') setVal('psides', p.sides);
     if (p.type === 'box') { const s = sizePrinter(p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (ROUND.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.h); setVal('pax', p.axis); }
+    $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');

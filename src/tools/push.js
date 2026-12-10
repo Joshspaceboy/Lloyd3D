@@ -17,9 +17,9 @@ export default {
     if (!target) { setGhost('', null); return []; }
     if (target.locked) { setGhost('', null); return [partName(target)]; }
     const k = axisIdx(hit.n), sg = Math.sign(hit.n.getComponent(k)), bb = bbox(target), step = st.snap ? curGrid() : 1;
-    if (target.type === 'poly') { // an editable solid: the aimed face moves along its own normal
+    if (target.type === 'poly' || target.rot) { // an editable solid or a turned part: the aimed face moves along its own normal
       const { comp } = castComp({ holes: true }, true), q = comp && compPts(target, comp); if (!q) { setGhost('', null); return []; }
-      st.aim = { pid: target.id, k, sg, comp, n: q.n };
+      st.aim = { pid: target.id, k, sg, comp, n: q.n || [0, 0, 0] };
       setGhost('push' + JSON.stringify(q.pts), g => ghostComp(g, q, ACCENT));
       return [`${partName(target)}: pull face +${fmtLenU(step)}`, 'right click pushes in'];
     }

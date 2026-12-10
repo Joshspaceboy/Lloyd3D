@@ -7,7 +7,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { bbox, overlap, polyOf } from './model.js';
+import { bbox, overlap, polyOf, rotMat } from './model.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -23,7 +23,7 @@ export function geoOf(p, grow = 0) {
     if (p.type === 'prism') { g = g.toNonIndexed(); g.computeVertexNormals(); }
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
-  g.translate(p.p[0], p.p[1], p.p[2]); return g;
+  turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return g;
 }
 
 // an editable solid's faces as flat-shaded triangles (each face fanned from its first corner), around the origin;
@@ -40,12 +40,15 @@ export function pickGeo(p) {
     const g = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)), faceOf = new Int32Array(g.index.count / 3);
     for (const gr of g.groups) for (let t = gr.start / 3; t < (gr.start + gr.count) / 3; t++) faceOf[t] = [2, 1, 0][gr.materialIndex];
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
-    g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
+    turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
   }
   const P = polyOf(p), g = polyGeo(P.v, P.f), faceOf = [];
   P.f.forEach((loop, fi) => { for (let i = 1; i + 1 < loop.length; i++) faceOf.push(fi); });
   g.translate(p.p[0], p.p[1], p.p[2]); return { geo: g, faceOf };
 }
+
+// apply a part's rot (model.js) to geometry built around the origin
+function turn(g, p) { if (!p.rot) return; const m = rotMat(p.rot); g.applyMatrix4(new THREE.Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1)); }
 
 const ev = new Evaluator(); ev.useGroups = false;
 const cache = new Map(); // part id -> { key, geo, edges }
@@ -98,7 +101,7 @@ export function unionGeometries(geos) {
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), hs = holes.filter(h => overlap(bb, bbox(h)));
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.h, q.axis, q.sides, q.v, q.f];
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.h, q.axis, q.sides, q.v, q.f, q.rot];
   const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   let geo = null;

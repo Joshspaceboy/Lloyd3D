@@ -369,6 +369,25 @@ check('you can build while walking, and a part placed on you pops you up onto it
 await page.keyboard.press('z'); await wait(150); await L("__lloyd.st.box = [20, 10, 20]");
 await page.click('#vfly'); await wait(150);
 check('the Fly button leaves walk mode', !(await L('__lloyd.walker.on')));
+
+// drilling and placing on a curved side: straight toward the centre, at any angle (5° steps with snap on)
+await L(`const d = __lloyd.doc(); d.parts.push({ id: d.nextId, type: 'cyl', kind: 'solid', p: [-60, 10, 40], d: 30, h: 20, axis: 'y', color: 4, parent: null }); d.nextId++; __lloyd.redraw();
+  const a = 37 * Math.PI / 180, f = __lloyd.fly; f.pos.set(-60 + 80 * Math.sin(a), 12, 40 + 80 * Math.cos(a)); f.yaw = a; f.pitch = 0; __lloyd.setTool('drill');`);
+await page.mouse.move(640, 400); await wait(300);
+check('aiming at a curved side offers a hole square to the surface', /square to the surface/.test(await L("document.getElementById('tip').textContent")));
+await page.mouse.down(); await page.mouse.up(); await wait(300);
+const rh = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+const dirOf = r => { const D = Math.PI / 180, [a, b] = [Math.cos(r[0] * D), Math.sin(r[0] * D)], [c, d] = [Math.cos(r[1] * D), Math.sin(r[1] * D)], [e, f] = [Math.cos(r[2] * D), Math.sin(r[2] * D)]; return [-c * f, a * e - b * f * d, b * e + a * f * d]; };
+const hd = rh.rot ? dirOf(rh.rot) : [0, 1, 0], hang = Math.atan2(hd[0], hd[2]) * 180 / Math.PI;
+check('the drilled hole points at the centre, snapped to 35°', rh.kind === 'hole' && rh.h === 30 && Math.abs(Math.abs(hang) - 35) < 0.01 && Math.abs(hd[1]) < 1e-4 && Math.hypot(rh.p[0] + 60, rh.p[2] - 40) < 1e-6, JSON.stringify([rh, hang]));
+check('the turned hole still exports', await L('!!__lloyd.makeBundle()'));
+await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'box'; __lloyd.st.hole = false; __lloyd.st.box = [6, 4, 6]"); await page.mouse.move(640, 380); await wait(300);
+await page.mouse.down(); await page.mouse.up(); await wait(300);
+const rb = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
+check('a shape placed on the curved side stands square to it', rb.type === 'box' && Array.isArray(rb.rot) && Math.abs(Math.hypot(rb.p[0] + 60, rb.p[2] - 40) - 17) < 0.01, JSON.stringify(rb));
+await L(`__lloyd.setTool('move'); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([${rb.id}]); __lloyd.st.sel = ${rb.id}`); await page.keyboard.press('r'); await wait(200);
+check('a turned part still rotates 90°', JSON.stringify((await part(rb.id)).rot) !== JSON.stringify(rb.rot));
+await L("__lloyd.st.box = [20, 10, 20]");
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 
 check('no page errors', errors.length === 0, errors.join(' | '));
