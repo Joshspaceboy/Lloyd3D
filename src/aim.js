@@ -59,7 +59,7 @@ const pickMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicM
 let pickKey = '', pickFaces = [];
 export function castComp(opts = {}, facesOnly = false) {
   const hit = cast(opts), p = hit && hit.pid ? partById(hit.pid) : null; if (!p) return { hit, comp: null };
-  const key = JSON.stringify(p);
+  const key = JSON.stringify(p, (k, v) => k === 'paint' ? undefined : v); // paint doesn't change faces (and can be large)
   if (key !== pickKey) { pickKey = key; pickMesh.geometry.dispose(); const g = pickGeo(p); pickMesh.geometry = g.geo; pickFaces = g.faceOf; }
   const h = ray.intersectObject(pickMesh, false)[0]; if (!h) return { hit, comp: null };
   const fi = pickFaces[h.faceIndex], m = aimPx();

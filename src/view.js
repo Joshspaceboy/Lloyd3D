@@ -5,6 +5,7 @@ import { doc, bbox, cuttersOf } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo } from './geom.js';
 import { paintMesh } from './paint.js';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { curGrid, snapPt, lastSnap, clearSnap } from './grid.js';
 
 const V3 = THREE.Vector3;
@@ -111,7 +112,9 @@ export function rebuild() {
     if (p.hidden) continue; // hidden parts are not drawn or aimable (hidden holes still cut)
     if (p.kind === 'solid') {
       const c = solidGeo(p, cuttersOf(p, holes)), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
-      const m = pe ? new THREE.Mesh(pe.geo, paintMat) : new THREE.Mesh(c.geo, matFor(p.color)); m.userData.pid = p.id; model.add(m); pickables.push(m);
+      const m = pe ? new THREE.Mesh(pe.geo, paintMat) : new THREE.Mesh(c.geo, matFor(p.color));
+      // aiming searches a tree of the surface instead of every triangle (painted parts can have many)
+      if (!m.geometry.boundsTree) m.geometry.boundsTree = new MeshBVH(m.geometry, { indirect: true }); m.raycast = acceleratedRaycast; m.userData.pid = p.id; model.add(m); pickables.push(m);
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }
     } else {

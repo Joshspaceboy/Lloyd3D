@@ -105,7 +105,6 @@ export function bindInput() {
     const T = toolById(st.tool);
     if (e.button === 0 && T.down && e.pointerType !== 'touch' && (pointer.locked || st.view !== 'fly' || st.cursorMode || !pointer.lockOk)) {
       e.preventDefault(); gest = { T, g: T.down(e), dist: 0, x: e.clientX, y: e.clientY };
-      if (e.shiftKey) { keys.delete('ShiftLeft'); keys.delete('ShiftRight'); } // Shift+drag carries; don't fly down meanwhile
       if (!pointer.locked) try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
@@ -172,7 +171,7 @@ export function bindInput() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (['tab', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
-    if (!(gest && e.key === 'Shift')) keys.add(e.code);
+    keys.add(e.code);
     if (e.repeat) return;
     if (walker.on && st.view === 'fly') walkKey(e.code); // double-tap Space flies, double-tap W sprints
     const digit = /^Digit([1-9])$/.exec(e.code);
@@ -195,7 +194,7 @@ export function bindInput() {
     else if (k === 'y') redo();
     else if (k === 'f') frame();
     else if (k === 'm') { if (e.shiftKey) st.sym.y = !st.sym.y; else st.sym.x = !st.sym.x; emit('ui'); emit('toast', `Symmetry ${[st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean).join(' + ') || 'off'}`); }
-    else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); else if (st.comps.length) emit('toast', 'Shift+click to select the whole part, then Delete removes it'); }
+    else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); else if (st.comps.length) emit('toast', 'Double-click to select the whole part, then Delete removes it'); }
     else if (k === 'e') { if (st.comps.length) { st.comps = st.comps.filter(c => c.k === 'f'); extrudeFaces(st.comps, st.snap ? curGrid() : 1); } else emit('toast', 'Pick a face with the Select tool, then E extrudes it'); }
     else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
     else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }

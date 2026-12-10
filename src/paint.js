@@ -26,16 +26,27 @@ function vnoise(x, y, z, s) {
   const L = (a, b, t) => a + (b - a) * t, c = (i, j, k) => hash3(xi + i, yi + j, zi + k, s);
   return L(L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v), L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v), w);
 }
+// Every pattern changes colour only on flat planes, so the surface can be cut exactly along them (crisp and light):
+// stripes and checks on their bands, speckle and pixel camo on a grid of cells, dots as squares in each cell.
 export const PATTERNS = ['stripes', 'checks', 'dots', 'speckle', 'camo'];
+const DOT_A = 0.3; // a dot reaches 0.3 of a cell from the cell's centre
+const cellOf = pat => { const s = Math.max(0.5, pat.size); return pat.type === 'speckle' || pat.type === 'camo' ? s / 2 : s; };
 export function patternIndex(pat, x, y, z) {
-  const k = pat.slots.length, s = Math.max(0.2, pat.size);
+  const k = pat.slots.length, c = cellOf(pat), X = x / c, Y = y / c, Z = z / c;
   switch (pat.type) {
-    case 'checks': return mod(Math.floor(x / s) + Math.floor(y / s) + Math.floor(z / s), k);
-    case 'dots': { const cx = Math.floor(x / s), cy = Math.floor(y / s), d = Math.hypot(fract(x / s) - 0.5, fract(y / s) - 0.5); return d < 0.32 && k > 1 ? 1 + mod(cx + cy, k - 1) : 0; }
-    case 'speckle': return Math.min(k - 1, Math.floor(hash3(Math.floor(x * 2 / s), Math.floor(y * 2 / s), Math.floor(z * 2 / s), 7) * k));
-    case 'camo': { const v = (vnoise(x / s, y / s, z / s, 3) * 0.7 + vnoise(x / s * 2.3, y / s * 2.3, z / s * 2.3, 9) * 0.3 - 0.5) * 1.8 + 0.5; return Math.max(0, Math.min(k - 1, Math.floor(v * k))); }
-    default: return mod(Math.floor(x / s), k); // stripes
+    case 'checks': return mod(Math.floor(X) + Math.floor(Y) + Math.floor(Z), k);
+    case 'dots': { const a = fract(X) - 0.5, b = fract(Y) - 0.5; return k > 1 && Math.abs(a) < DOT_A && Math.abs(b) < DOT_A ? 1 + mod(Math.floor(X) + Math.floor(Y), k - 1) : 0; }
+    case 'speckle': return Math.min(k - 1, Math.floor(hash3(Math.floor(X), Math.floor(Y), Math.floor(Z), 7) * k));
+    case 'camo': { const i = Math.floor(X), j = Math.floor(Y), l = Math.floor(Z), v = (vnoise((i + 0.5) / 2.5, (j + 0.5) / 2.5, (l + 0.5) / 2.5, 3) * 0.75 + vnoise((i + 0.5) / 1.2, (j + 0.5) / 1.2, (l + 0.5) / 1.2, 9) * 0.25 - 0.5) * 1.9 + 0.5; return Math.max(0, Math.min(k - 1, Math.floor(v * k))); }
+    default: return mod(Math.floor(X), k); // stripes
   }
+}
+// the plane families a pattern changes colour on: [direction, spacing, offsets within a spacing]
+function patternPlanes(pat, f) {
+  const c = cellOf(pat);
+  if (pat.type === 'stripes') return [[f.u, c, [0]]];
+  if (pat.type === 'dots') return [[f.u, c, [0.5 - DOT_A, 0.5 + DOT_A]], [f.v, c, [0.5 - DOT_A, 0.5 + DOT_A]]];
+  return [[f.u, c, [0]], [f.v, c, [0]], [f.n, c, [0]]];
 }
 // pattern space for a face with normal n (part frame): x and y run across the face, turned by angle degrees
 function patternFrame(n, angle) {
@@ -106,10 +117,37 @@ export function paintMesh(srcGeo, p, draft = false) {
       else { const s = nearest(T, L.at), nb = adjacency(T); L.frame = patternFrame(normal(T[s]), L.pat.angle || 0); L.region = new Set(flood(T, nb, s, creaseOk(T))); }
     }
     // finest split per layer (about a nozzle width or the feature size); draft (while a stroke is drawn) is coarser
-    L.minEdge = (L.t === 'stroke' ? Math.max(0.35, L.r / 3) : L.t === 'spray' ? Math.max(0.3, L.dot / 1.2) : L.t === 'pattern' ? Math.max(0.35, L.pat.size / 5) : Infinity) * (draft ? 2.5 : 1);
+    // patterns are cut exactly along their planes (below); brush and spray split the surface finer near the stroke
+    L.minEdge = (L.t === 'stroke' ? Math.max(0.35, L.r / 3) : L.t === 'spray' ? Math.max(0.3, L.dot / 1.2) : Infinity) * (draft ? 2.5 : 1);
     return L;
   });
   const pointLayers = layers.filter(L => L.minEdge < Infinity);
+
+  /* cut the surface exactly along the bands of flat patterns: for each family of parallel planes, every triangle a
+     plane crosses is split there. A crossing point is shared by both triangles of an edge, so no cracks open. */
+  const slice = (dir, step, off) => { // planes where dot(q, dir) / step - off is a whole number
+    const vv = [], val = i => vv[i] ?? (vv[i] = (Q[i][0] * dir[0] + Q[i][1] * dir[1] + Q[i][2] * dir[2]) / step - off), cuts = new Map();
+    const cut = (a, b, k) => {
+      const key = (a < b ? a + ',' + b : b + ',' + a) + '|' + k; let id = cuts.get(key); if (id !== undefined) return id;
+      const t = (k - val(a)) / (val(b) - val(a)); id = W.length; W.push(W[a].map((v, i) => v + (W[b][i] - v) * t)); Q.push(Q[a].map((v, i) => v + (Q[b][i] - v) * t)); vv[id] = k; cuts.set(key, id); return id;
+    };
+    const split = (t, k) => {
+      const s = t.map(i => val(i) - k), z = s.map(x => Math.abs(x) < 1e-9);
+      if (!s.some((x, i) => x > 0 && !z[i]) || !s.some((x, i) => x < 0 && !z[i])) return [t];
+      if (z.some(Boolean)) { const r = z.indexOf(true), [a, b, c] = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]], x = cut(b, c, k); return [[a, b, x], [a, x, c]]; }
+      const r = [0, 1, 2].find(i => Math.sign(s[i]) !== Math.sign(s[(i + 1) % 3]) && Math.sign(s[i]) !== Math.sign(s[(i + 2) % 3]));
+      const [a, b, c] = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]], x = cut(a, b, k), y = cut(c, a, k);
+      return [[a, x, y], [x, b, c], [x, c, y]];
+    };
+    const NT = [], NB = [];
+    T.forEach((t, ti) => {
+      const vs = t.map(val), lo = Math.ceil(Math.min(...vs) + 1e-9), hi = Math.floor(Math.max(...vs) - 1e-9); let pieces = [t];
+      for (let k = lo; k <= hi; k++) pieces = pieces.flatMap(pc => split(pc, k));
+      pieces.forEach(pc => { NT.push(pc); NB.push(base[ti]); });
+    });
+    T = NT; base = NB; fresh = T.map(() => true);
+  };
+  for (const L of layers) if (L.t === 'pattern') for (const [dir, step, offs] of patternPlanes(L.pat, L.frame)) for (const o of offs) if (T.length < MAX_TRIS) slice(dir, step, o);
 
   /* split triangles where a brush, spray or pattern changes colour inside them (each split edge is split for both of
      its triangles, so no cracks), down to each layer's finest size */
@@ -130,14 +168,6 @@ export function paintMesh(srcGeo, p, draft = false) {
           // near a stroke every triangle is split down to the finest size (thin triangles can cross it between samples)
           const c = P[0].map((v, i) => (v + P[1][i] + P[2][i]) / 3);
           if (strokeNear(c, { r: L.r + longest, segs: L.segs }) <= L.r + longest) { const j = len.indexOf(longest); marked.add(ek(t[j], t[(j + 1) % 3])); any = true; }
-        } else {
-          // patterns: an edge is split where its colour changes along it (several samples on long edges)
-          for (let j = 0; j < 3; j++) {
-            if (len[j] <= L.minEdge) continue;
-            const a = P[j], b = P[(j + 1) % 3], n = Math.min(24, Math.ceil(len[j] / L.minEdge)), v0 = pointValue(L, a);
-            for (let k = 1; k <= n; k++) { const q = a.map((v, i) => v + (b[i] - v) * k / n); if (pointValue(L, q) !== v0) { marked.add(ek(t[j], t[(j + 1) % 3])); any = true; break; } }
-          }
-          if (!any && pointValue(L, P[0].map((v, i) => (v + P[1][i] + P[2][i]) / 3)) !== pointValue(L, P[0])) { const j = len.indexOf(longest); marked.add(ek(t[j], t[(j + 1) % 3])); any = true; }
         }
         if (any) break;
       }

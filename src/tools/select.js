@@ -1,5 +1,6 @@
 // select tool: click picks a face, edge or corner; dragging draws a box that selects the whole parts inside it.
-// Shift+click picks the whole part and Shift+drag carries it; Ctrl+click adds or removes. Shares hotbar slot 1 with Move.
+// Double-click (or Alt+click) picks the whole part and Alt+drag carries it; Ctrl+click adds or removes.
+// (Shift is left alone: it flies you down.) Shares hotbar slot 1 with Move.
 // Selected parts and components get the move arrows; E extrudes selected faces; Alt+scroll tapers them.
 import { doc, partById, ext, bbox, groupBox, compPts, compName } from '../model.js';
 import { st, selectOnly, toggleSelect, selIds, selectComps, toggleComp, compKey } from '../state.js';
@@ -9,6 +10,7 @@ import { castComp, aimPx, toScreen, pointer } from '../aim.js';
 import { emit } from '../events.js';
 import { partName, ACCENT, scaleFactor, gizmoTip, carryAim } from './shared.js';
 
+let lastClick = { pid: null, at: 0 }; // for double-click
 // largest extent of the selected components' points
 function compsSize() {
   const pts = st.comps.flatMap(c => { const q = compPts(partById(c.pid), c); return q ? q.pts : []; }); if (pts.length < 2) return 0;
@@ -29,7 +31,7 @@ function partsInside(r) {
 
 export default {
   id: 'select', name: 'Select', gizmo: true,
-  hint: 'Click picks a face, edge or corner. Drag a box to select whole parts. Shift+click picks the whole part; Shift+drag carries it. Ctrl+click adds or removes. Drag the arrows to move what is selected, E extrudes selected faces, Alt+scroll tapers faces or resizes parts. Press 1 again for Move.',
+  hint: 'Click picks a face, edge or corner. Double-click (or Alt+click) picks the whole part; Alt+drag carries it. Drag a box to select whole parts. Ctrl+click adds or removes. Drag the arrows to move what is selected, E extrudes selected faces, Alt+scroll tapers faces or resizes parts. Press 1 again for Move.',
   icon: '<path d="M5 3l13 7-6 1.5L9.5 18z"/><path d="M14 14l5 5" opacity=".6"/><path d="M3 21h4M3 17v4" opacity=".6"/>',
   castOpts: () => ({ holes: true }),
   aim(hit) {
@@ -41,14 +43,14 @@ export default {
     if (p.locked) { setGhost('', null); return [partName(p)]; }
     const q = compPts(p, comp);
     setGhost('sc' + compKey(comp) + JSON.stringify(q && q.pts), g => { if (q) ghostComp(g, q, ACCENT); });
-    return [compName(comp), 'click selects · Shift+click the whole part'];
+    return [compName(comp), 'click selects · double-click the whole part'];
   },
-  // press: remember what was under the aim; a drag decides between carrying (Shift on a part) and box select
-  down(e) { return { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, at: aimPx(), pick: castComp({ holes: true }), mode: null }; },
+  // press: remember what was under the aim; a drag decides between carrying (Alt on a part) and box select
+  down(e) { return { alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, at: aimPx(), pick: castComp({ holes: true }), mode: null }; },
   drag(g, dist) {
     if (!g.mode && dist > 5) {
       const p = g.pick.comp && partById(g.pick.comp.pid);
-      if (g.shift && p) { if (p.locked) { g.mode = 'none'; return emit('toast', 'That part is locked'); } pickUp(p.id); g.mode = 'carry'; emit('ui'); }
+      if (g.alt && p) { if (p.locked) { g.mode = 'none'; return emit('toast', 'That part is locked'); } pickUp(p.id); g.mode = 'carry'; emit('ui'); }
       else g.mode = !pointer.locked && g.at ? 'box' : 'none'; // in mouse-look a plain drag just turns the view
     }
     if (g.mode === 'box') { const m = aimPx(); if (m) { st.boxSel = [g.at[0], g.at[1], m[0], m[1]]; emit('boxsel', st.boxSel); } }
@@ -61,9 +63,10 @@ export default {
       emit('ui'); if (ids.length) emit('toast', `${ids.length} part${ids.length === 1 ? '' : 's'} selected`); return;
     }
     if (g.mode === 'none' || moved) return;
-    const c = g.pick.comp, p = c && partById(c.pid);
+    const c = g.pick.comp, p = c && partById(c.pid), now = performance.now(), dbl = p && lastClick.pid === p.id && now - lastClick.at < 500;
+    lastClick = { pid: p ? p.id : null, at: dbl ? 0 : now };
     if (!p) { if (!g.ctrl) selectOnly(null); }
-    else if (g.shift) { if (g.ctrl) toggleSelect(p.id); else selectOnly(p.id); }
+    else if (g.alt || dbl) { if (g.ctrl) toggleSelect(p.id); else selectOnly(p.id); } // the whole part
     else if (g.ctrl) { if (st.selSet.size) toggleSelect(p.id); else toggleComp(c); }
     else selectComps([c]);
     emit('ui');
