@@ -5,6 +5,7 @@ import { st, prefs, oc, selIds, pruneSelection } from './state.js';
 import * as view from './view.js';
 import * as camera from './camera.js';
 import { cast } from './aim.js';
+import * as geomEngine from './geom.js';
 import { lastSnap } from './grid.js';
 import { TOOLS, toolById, setTool } from './tools/index.js';
 import { bindInput, keys, castOptsNow, act } from './input.js';
@@ -71,7 +72,8 @@ function loop(t) {
 
 /* boot */
 const ro = new ResizeObserver(camera.resize); ro.observe(view.canvas);
-function start(hot) {
+async function start(hot) {
+  await geomEngine.initEngine(); // load Manifold before the first rebuild
   const d = validDoc(hot) ? hot : io.loadSaved() || sample();
   replaceDoc(d);
   io.loadPrefs(TOOLS.map(t => t.id));
@@ -85,7 +87,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, projectJson: io.projectJson, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, projectJson: io.projectJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray())
 };

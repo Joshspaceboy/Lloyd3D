@@ -20,7 +20,7 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 | `model.js` | The document: plain JSON parts, palette, version; part helpers (`ext`, `bbox`) | Hold three.js objects or UI state |
 | `state.js` | Editor state (active tool and shape, snapping, selection, camera, held part, gizmo drag) and per-browser `prefs` (hotbar layout, units, view colours) | Hold document data |
 | `ops.js` | The only code that changes the model; each change is one `commit()` (one undo step) | Touch the scene or the DOM |
-| `geom.js` | Pure geometry: part → mesh, hole cutting, overhang faces | Read the model directly |
+| `geom.js` | Pure geometry: part → mesh, hole cutting and export unions with the Manifold engine (WebAssembly; every Manifold object must be `.delete()`d; three-bvh-csg only as fallback), overhang faces | Read the model directly |
 | `view.js` | three.js scene from the model: plate, parts, ghosts, cursor, grid patch | Change the model |
 | `camera.js` | Fly camera, ortho views, player scale, framing | Change the model |
 | `aim.js` | Pointer state and `cast()`, the aim ray | Contain tool logic |

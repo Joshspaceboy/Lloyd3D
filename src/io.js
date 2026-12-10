@@ -1,7 +1,7 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
 import { doc, snapshot, validDoc, hexOk, SAVE_VERSION } from './model.js';
-import { solidGeo } from './geom.js';
+import { solidGeo, unionGeometries } from './geom.js';
 import { emit } from './events.js';
 
 import { prefs, DEFAULT_HOTBAR } from './state.js';
@@ -96,8 +96,13 @@ function zip(files) {
   const all = [...parts, ...central, new Uint8Array(e.buffer)], out = new Uint8Array(all.reduce((s, p) => s + p.length, 0)); let o = 0;
   for (const p of all) { out.set(p, o); o += p.length; } return out;
 }
+// one watertight shell per filament slot (Manifold union); separate shells if the union isn't possible
+function mergeBySlot(items) {
+  const slots = [...new Set(items.map(i => i.slot))];
+  return slots.flatMap(s => { const geos = items.filter(i => i.slot === s).map(i => i.geo), u = unionGeometries(geos); return u ? [{ slot: s, geo: u }] : geos.map(geo => ({ slot: s, geo })); });
+}
 export function makeBundle() {
-  const items = solidsForExport(); if (!items.length) return null;
+  const items = mergeBySlot(solidsForExport()); if (!items.length) return null;
   return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode('part.3mf keeps one object per filament slot with its colour. part.stl is all solids in one file. Units: mm, Z up. Made with Lloyd3D.\n') }]);
 }
 export async function exportFiles() {

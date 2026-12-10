@@ -3,7 +3,9 @@
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
-const out = await build({ entryPoints: ['src/main.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false });
+// the Manifold engine's .wasm is embedded as bytes; its Node-only imports are never reached in the browser
+const out = await build({ entryPoints: ['src/main.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false,
+  loader: { '.wasm': 'binary' }, external: ['node:module', 'node:url', 'node:fs', 'node:path', 'module', 'fs', 'path', 'url'] });
 const js = out.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const html = readFileSync('src/index.html', 'utf8');
 if (!html.includes('/*APP*/')) throw new Error('src/index.html is missing the /*APP*/ placeholder');

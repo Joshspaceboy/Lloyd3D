@@ -27,6 +27,7 @@ await wait(1500);
 await L("document.getElementById('intro').hidden = true; __lloyd.st.cursorMode = true");
 
 check('boots with the sample bracket', (await parts()) === 6);
+check('Manifold engine loaded', (await L('__lloyd.engine()')) === 'Manifold');
 
 await L("__lloyd.setView('top')"); await wait(300);
 check('top view', (await L('__lloyd.st.view')) === 'top');

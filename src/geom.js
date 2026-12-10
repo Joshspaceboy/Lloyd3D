@@ -1,7 +1,12 @@
-// geom: pure geometry. Part -> three.js geometry, hole cutting (CSG), overhang detection.
+// geom: pure geometry. Part -> three.js geometry, hole cutting, export unions, overhang detection.
 // Takes parts as arguments; never reads the model directly and keeps only a cache.
+// Engine: Manifold (WebAssembly, always-watertight booleans). three-bvh-csg is kept only as a fallback
+// if Manifold fails to load or rejects a shape.
 import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
+import ManifoldModule from 'manifold-3d/manifold.js';
+import manifoldWasm from 'manifold-3d/manifold.wasm';
+import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bbox, overlap } from './model.js';
 
 const V3 = THREE.Vector3;
@@ -23,18 +28,60 @@ export function geoOf(p, grow = 0) {
 const ev = new Evaluator(); ev.useGroups = false;
 const cache = new Map(); // part id -> { key, geo, edges }
 
+/* Manifold engine. Every Manifold and Mesh object lives in WebAssembly memory and must be .delete()d. */
+let M = null; // the loaded Manifold module, or null (fallback engine in use)
+export async function initEngine() {
+  try { const mod = await ManifoldModule({ wasmBinary: manifoldWasm, locateFile: () => 'manifold.wasm' }); mod.setup(); M = mod; }
+  catch (e) { console.warn('Manifold failed to load; using the fallback engine', e); M = null; }
+  return !!M;
+}
+export const engineName = () => M ? 'Manifold' : 'fallback';
+// three.js geometry -> Manifold (vertices welded so the mesh is closed)
+function toManifold(g) {
+  const w = g.clone(); w.deleteAttribute('normal'); w.deleteAttribute('uv');
+  const m = mergeVertices(w); w.dispose();
+  const mesh = new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array) });
+  m.dispose(); return new M.Manifold(mesh);
+}
+// Manifold -> non-indexed three.js geometry; normals smooth on curves, sharp on edges over 30°
+function fromManifold(man) {
+  const mesh = man.getMesh(), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mesh.vertProperties), 3)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.triVerts), 1));
+  const out = toCreasedNormals(g, Math.PI / 6); g.dispose(); return out;
+}
+function cutWithManifold(p, hs) {
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    let a = track(toManifold(geoOf(p)));
+    if (hs.length) { const cutters = M.Manifold.union(hs.map(h => track(toManifold(geoOf(h, 0.02))))); track(cutters); a = track(a.subtract(cutters)); }
+    if (a.status && a.status() !== 'NoError' && a.status().value !== 0) throw new Error('Manifold status ' + a.status());
+    return fromManifold(a);
+  } finally { keep.forEach(o => o.delete()); }
+}
+function cutWithFallback(p, hs) {
+  let a = new Brush(geoOf(p)); a.updateMatrixWorld();
+  if (!hs.length) return a.geometry.toNonIndexed();
+  for (const h of hs) { const b = new Brush(geoOf(h, 0.02)); b.updateMatrixWorld(); try { a = ev.evaluate(a, b, SUBTRACTION); } catch (e) { console.warn('CSG failed', e); } }
+  return a.geometry;
+}
+// merge several solid geometries into one watertight shell (for export); falls back to plain concatenation
+export function unionGeometries(geos) {
+  if (!M || geos.length < 2) return null;
+  const keep = []; const track = o => (keep.push(o), o);
+  try { return fromManifold(track(M.Manifold.union(geos.map(g => track(toManifold(g)))))); }
+  catch (e) { console.warn('Union failed; exporting separate shells', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
+
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), hs = holes.filter(h => overlap(bb, bbox(h)));
-  const key = JSON.stringify([p.type, p.p, p.s, p.d, p.h, p.axis, hs.map(h => [h.type, h.p, h.s, h.d, h.h, h.axis])]);
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.h, q.axis, q.sides];
+  const key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
-  let a = new Brush(geoOf(p)); a.updateMatrixWorld();
-  let geo;
-  if (!hs.length) geo = a.geometry.toNonIndexed();
-  else {
-    for (const h of hs) { const b = new Brush(geoOf(h, 0.02)); b.updateMatrixWorld(); try { a = ev.evaluate(a, b, SUBTRACTION); } catch (e) { console.warn('CSG failed', e); } }
-    geo = a.geometry;
-  }
+  let geo = null;
+  if (M) { try { geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
+  if (!geo) geo = cutWithFallback(p, hs);
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   const pg = geoOf(p), entry = { key, geo, edges: new THREE.EdgesGeometry(pg, 25) }; pg.dispose();
