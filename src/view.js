@@ -73,6 +73,7 @@ const ovhMat = new THREE.MeshBasicMaterial({ color: 0xff2e4d, transparent: true,
 const model = new THREE.Group(); scene.add(model);
 export let pickables = [];    // meshes the aim ray can hit; userData.pid = part id, userData.hole = true for hole ghosts
 export let overhangCount = 0; // red triangles when the overhang check is on
+export let modelVersion = 0;  // goes up on every rebuild (walk.js rebuilds its collider when it changes)
 const holeViews = new Map(); // hole id -> [mesh, outline]; meshes stay aimable while invisible
 let revealKey = null;
 // draw hole outlines: all of them when st.showHoles, otherwise only the ids given (aimed at or selected)
@@ -83,7 +84,7 @@ export function revealHoles(ids) {
 export const holeOutlineVisible = id => { const v = holeViews.get(id); return !!(v && v[0].visible); };
 export function rebuild() {
   for (const o of [...model.children]) { model.remove(o); if (o.userData.own) o.geometry.dispose(); }
-  pickables = []; overhangCount = 0; holeViews.clear(); revealKey = null;
+  pickables = []; overhangCount = 0; holeViews.clear(); revealKey = null; modelVersion++;
   const holes = doc.parts.filter(p => p.kind === 'hole'), solidBoxes = doc.parts.filter(p => p.kind === 'solid').map(bbox);
   pruneCache(new Set(doc.parts.filter(p => p.kind === 'solid').map(p => p.id)));
   for (const p of doc.parts) {

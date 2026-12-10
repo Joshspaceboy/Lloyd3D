@@ -323,6 +323,33 @@ await page.keyboard.press('q'); await wait(300);
 check('Q switches between cursor and mouse-look', (await L('__lloyd.st.cursorMode')) !== cm || (await L('!!document.pointerLockElement')));
 await L('document.pointerLockElement && document.exitPointerLock(); __lloyd.st.cursorMode = true'); await wait(200);
 check('fly view renders', (await L('__lloyd.st.view')) === 'fly');
+// walk mode: gravity, collision, step-up, double-tap Space to fly, growth blocked in tight spots, pop-out
+await page.click('#sample'); await wait(200); await page.mouse.move(640, 400);
+await page.keyboard.press('v'); await wait(200);
+check('V turns on walk mode', (await L('__lloyd.walker.on')) && /Walk/.test(await L("document.getElementById('hMode').textContent")));
+await L('__lloyd.st.scale = 1; __lloyd.fly.pos.set(0, 30, 30); __lloyd.fly.yaw = 0; __lloyd.fly.pitch = 0; __lloyd.walker.vel.set(0, 0, 0)'); await wait(1500);
+check('you fall and stand on the plate', Math.abs((await L('__lloyd.fly.pos.y')) - 16.2) < 0.01 && (await L('__lloyd.walker.grounded')), String(await L('__lloyd.fly.pos.y')));
+await page.keyboard.down('KeyW'); await wait(2500); await page.keyboard.up('KeyW'); await wait(300);
+const wp = await L('__lloyd.fly.pos.toArray()');
+check('walking steps up onto the base and stops at the wall', Math.abs(wp[1] - 21.2) < 0.01 && Math.abs(wp[2] + 7) < 0.05, JSON.stringify(wp));
+await page.keyboard.press('Space'); await wait(120); await page.keyboard.press('Space'); await wait(100);
+check('double-tap Space starts flying', await L('__lloyd.walker.flying'));
+await page.keyboard.down('Space'); await wait(500); await page.keyboard.up('Space');
+check('Space flies up', (await L('__lloyd.fly.pos.y')) > 40);
+await page.keyboard.press('Space'); await wait(120); await page.keyboard.press('Space'); await wait(1500);
+check('double-tap again drops you back onto the part', !(await L('__lloyd.walker.flying')) && Math.abs((await L('__lloyd.fly.pos.y')) - 21.2) < 0.01, String(await L('__lloyd.fly.pos.y')));
+await L('__lloyd.st.scale = 0.1; __lloyd.fly.pos.set(-20, 1.62, 3); __lloyd.walker.vel.set(0, 0, 0)'); await wait(400);
+for (let i = 0; i < 25; i++) { await page.mouse.wheel(0, 100); await wait(25); }
+await wait(200);
+check('you can grow inside a hole only until you fill it', (await L('__lloyd.st.scale')) < 0.75 && (await L('__lloyd.st.scale')) > 0.5 && /No room/.test(await L("document.getElementById('toast').textContent")), String(await L('__lloyd.st.scale')));
+check('growing keeps your feet where they were', Math.abs((await L('__lloyd.fly.pos.y')) - 16.2 * (await L('__lloyd.st.scale'))) < 1e-6);
+await L('__lloyd.st.scale = 1; __lloyd.fly.pos.set(-60, 16.2, 40); __lloyd.walker.vel.set(0, 0, 0)'); await wait(500);
+await L("__lloyd.setTool('shape'); __lloyd.st.shape = 'box'; __lloyd.st.box = [30, 30, 30]; __lloyd.fly.pitch = -1.5"); await wait(300);
+await page.mouse.move(640, 400); await wait(100); await page.mouse.down(); await page.mouse.up(); await wait(500);
+check('you can build while walking, and a part placed on you pops you up onto it', (await L('__lloyd.doc().parts.length')) === 7 && Math.abs((await L('__lloyd.fly.pos.y')) - 46.2) < 0.05, String(await L('__lloyd.fly.pos.y')));
+await page.keyboard.press('z'); await wait(150); await L("__lloyd.st.box = [20, 10, 20]");
+await page.click('#vfly'); await wait(150);
+check('the Fly button leaves walk mode', !(await L('__lloyd.walker.on')));
 await page.screenshot({ path: fileURLToPath(new URL('./last-run.png', import.meta.url)) });
 
 check('no page errors', errors.length === 0, errors.join(' | '));

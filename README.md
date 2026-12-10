@@ -39,6 +39,10 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | H | Hole mode |
 | C | Next filament colour |
 | Tab | Fly, Top, Front, Right views |
+| V (or the Walk button) | Walk mode: gravity and collision with your model, like Minecraft creative |
+| Space / double-tap Space (walk) | Jump / start or stop flying (Space up, Shift down) |
+| Double-tap W / Shift (walk) | Sprint / sneak |
+| Scroll (walk) | Grow or shrink about your feet; growing stops when there's no room |
 | Ctrl + Z / Ctrl + Y (or Ctrl + Shift + Z) | Undo / redo (plain Z / Y work too) |
 | Ctrl + C / Ctrl + X / Ctrl + V | Copy, cut, paste the selected parts (with their holes); paste lands where you aim |
 | F | Frame the model |
@@ -47,7 +51,7 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 
 ## What works now (v0.3)
 
-A Select tool that picks faces, edges and corners (with box select, Shift to take the whole part and Ctrl to add), editable solids (moving an edge or corner, extruding with E or tapering a face turns a box or prism into one), fly camera with player scale and a Q cursor toggle, a rearrangeable 9-slot hotbar, one Shape tool (box, cylinder, n-sided prism) with a shape wheel, live mirror symmetry, project files, snap grid plus snapping to part corners, edges, face and hole centres, holes (drill presets M2–M6, heat-set, self-tap), push/pull, move with XYZ arrows and a coordinate box, multi-select, hide and lock, paint with 8 filament slots, measure, top/front/right views, editable bed size, mm or inches, background and plate colours, overhang check, and export to a zip holding a 3MF (colours per slot) and an STL.
+Walk mode (gravity, jumping, stepping up ledges, collision with the real cut model, Minecraft-style double-tap flying, and you can still build and paint), copy, cut and paste, a Select tool that picks faces, edges and corners (with box select, Shift to take the whole part and Ctrl to add), editable solids (moving an edge or corner, extruding with E or tapering a face turns a box or prism into one), fly camera with player scale and a Q cursor toggle, a rearrangeable 9-slot hotbar, one Shape tool (box, cylinder, n-sided prism) with a shape wheel, live mirror symmetry, project files, snap grid plus snapping to part corners, edges, face and hole centres, holes (drill presets M2–M6, heat-set, self-tap), push/pull, move with XYZ arrows and a coordinate box, multi-select, hide and lock, paint with 8 filament slots, measure, top/front/right views, editable bed size, mm or inches, background and plate colours, overhang check, and export to a zip holding a 3MF (colours per slot) and an STL.
 
 Coming next: more shapes, smooth blend, text, STL/OBJ import, Line and Modeling tools (Catmull-Rom, Bezier, rows), gears and screw holes, split with pegs, lamp hollowing.
 

@@ -23,6 +23,7 @@ Dependencies run one way: `input` → `tools` → `ops` → `model`. `view`, `ui
 | `geom.js` | Pure geometry: part → mesh, hole cutting and export unions with the Manifold engine (WebAssembly; every Manifold object must be `.delete()`d; three-bvh-csg only as fallback), overhang faces | Read the model directly |
 | `view.js` | three.js scene from the model: plate, parts, ghosts, cursor, grid patch | Change the model |
 | `camera.js` | Fly camera, ortho views, player scale, framing | Change the model |
+| `walk.js` | Walk mode: player capsule, gravity, collision with the drawn solids (three-mesh-bvh), double-tap flying, resizing about the feet | Change the model |
 | `aim.js` | Pointer state and `cast()`, the aim ray | Contain tool logic |
 | `tools/<name>.js` | One tool each: `castOpts`, `aim`, `primary`, `secondary`, optional `scroll`, `gizmo`, `down`/`drag`/`up` (see `tools/shared.js`). Tools sharing a hotbar slot are listed in `GROUPS` in `tools/index.js` | Call another tool's code (shared helpers go in `shared.js`) |
 | `input.js` | Keys, mouse, pointer lock; routes clicks to the active tool | Contain tool logic |

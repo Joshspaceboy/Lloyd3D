@@ -43,4 +43,6 @@ export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, pl
 
 // fly camera (perspective) and ortho camera (top/front/right) positions
 export const fly = { pos: new THREE.Vector3(95, 75, 120), yaw: 0, pitch: 0 };
+// walk mode (walk.js): on, flying (double-tap Space), sprint (double-tap W), grounded, velocity in mm/s
+export const walker = { on: false, flying: false, sprint: false, grounded: false, vel: new THREE.Vector3() };
 export const oc = { c: new THREE.Vector3(0, 15, 0), mpp: 0.3 }; // mpp = mm per screen pixel

@@ -1,7 +1,7 @@
 // camera: fly camera, ortho views, player scale, framing and resizing.
 import * as THREE from 'three';
 import { doc, bbox } from './model.js';
-import { st, fly, oc } from './state.js';
+import { st, fly, oc, walker } from './state.js';
 import { canvas, renderer, persp, ortho, invalidateGhost, invalidateGrid } from './view.js';
 import { emit } from './events.js';
 
@@ -63,9 +63,10 @@ export function zoomOrtho(f, mouse) {
 export function stepOrtho(f) { oc.mpp = Math.min(20, Math.max(0.004, oc.mpp * f)); }
 export function look(dx, dy, sens) { fly.yaw -= dx * sens; fly.pitch = Math.max(-1.55, Math.min(1.55, fly.pitch - dy * sens)); }
 
-// move the camera from held keys (a Set of KeyboardEvent.code)
+// move the camera from held keys (a Set of KeyboardEvent.code); in walk mode walk.js moves it instead
 export function moveCamera(dt, keys) {
-  if (st.view === 'fly') {
+  if (st.view === 'fly' && walker.on) applyFlyCam();
+  else if (st.view === 'fly') {
     const sp = 90 * st.scale * dt, f = new V3(-Math.sin(fly.yaw), 0, -Math.cos(fly.yaw)), r = new V3(Math.cos(fly.yaw), 0, -Math.sin(fly.yaw)), m = new V3();
     if (keys.has('KeyW')) m.add(f); if (keys.has('KeyS')) m.sub(f); if (keys.has('KeyD')) m.add(r); if (keys.has('KeyA')) m.sub(r);
     if (keys.has('Space')) m.y += 1; if (keys.has('ShiftLeft') || keys.has('ShiftRight')) m.y -= 1;

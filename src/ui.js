@@ -1,6 +1,7 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
 import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, ROUND } from './model.js';
-import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR } from './state.js';
+import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
+import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel } from './units.js';
@@ -33,7 +34,7 @@ export function showTip(lines) {
 }
 
 export function syncHud() {
-  $('hMode').textContent = { fly: 'Fly', top: 'Top view', front: 'Front view', right: 'Right view' }[st.view];
+  $('hMode').textContent = st.view === 'fly' && walker.on ? (walker.flying ? 'Walk · flying' : 'Walk') : { fly: 'Fly', top: 'Top view', front: 'Front view', right: 'Right view' }[st.view];
   $('hLock').textContent = st.view !== 'fly' ? 'Wheel zoom · right-drag or WASD pan' : pointer.locked ? 'Q frees the cursor' : st.cursorMode ? (pointer.lockOk ? 'Cursor · Q for mouse-look · right-drag to look' : 'Cursor mode: right-drag to look') : 'Click the view or press Q for mouse-look';
   $('hYou').textContent = st.view === 'fly' ? 'You' : 'Zoom';
   $('hScale').textContent = st.view === 'fly' ? (st.scale < 1 ? st.scale.toFixed(2) : st.scale.toFixed(st.scale < 10 ? 2 : 1)) + '×' : fmt(1 / oc.mpp) + ' px/mm';
@@ -42,7 +43,7 @@ export function syncHud() {
   $('hHole').hidden = !(st.hole && st.tool === 'shape'); $('hHole').classList.add('hole');
   const sy = [st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean); $('hSym').hidden = !sy.length; $('hSym').textContent = 'Mirror ' + sy.join(' + ');
 }
-export function syncView() { VIEWS.forEach(k => $('v' + k).classList.toggle('on', k === st.view)); }
+export function syncView() { VIEWS.forEach(k => $('v' + k).classList.toggle('on', k === st.view && !(k === 'fly' && walker.on))); $('vwalk').classList.toggle('on', st.view === 'fly' && walker.on); }
 
 /* hotbar: 9 slots from prefs.hotbar. Drag a slot onto another to swap, a tool chip onto a slot to place it,
    or a slot onto the tool list to empty it. */
@@ -161,7 +162,7 @@ export function syncPanel() {
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
   }
-  syncHud();
+  syncHud(); syncView();
 }
 export function syncWarn() {
   const bw = bedWorld(), e = 1e-6;
@@ -271,7 +272,8 @@ export function bindPanel() {
   $('saveProj').onclick = saveProject;
   $('openProj').onclick = () => $('openFile').click();
   $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
-  VIEWS.forEach(v => $('v' + v).onclick = () => { setView(v); syncHud(); });
+  VIEWS.forEach(v => $('v' + v).onclick = () => { if (v === 'fly') setWalk(false); setView(v); syncView(); syncHud(); });
+  $('vwalk').onclick = () => { setWalk(true); syncView(); syncHud(); };
   $('undo').onclick = ops.undo; $('redo').onclick = ops.redo;
   $('helpBtn').onclick = () => { $('intro').hidden = false; $('go').focus(); };
   $('go').onclick = () => { $('intro').hidden = true; if (st.view === 'fly' && !st.cursorMode) emit('requestLock'); canvas.focus(); };

@@ -1,6 +1,7 @@
 // input: keyboard, mouse and pointer lock. Routes clicks to the active tool; holds no tool logic.
 import * as THREE from 'three';
-import { st, prefs, selIds, selectOnly } from './state.js';
+import { st, prefs, selIds, selectOnly, walker } from './state.js';
+import { setWalk, walkKey, walkScale } from './walk.js';
 import { kids, groupBox, twinIds, compsCentre, clipboardOf } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
@@ -138,7 +139,8 @@ export function bindInput() {
     e.preventDefault();
     if (e.altKey) { const t = toolById(st.tool); if (t.scroll) t.scroll(e.deltaY < 0 ? 1 : -1); return; } // Alt+scroll: tool resize
     const f = Math.pow(1.12, Math.sign(e.deltaY));
-    if (st.view === 'fly') { const h = cast({ holes: false }); setScale(st.scale * f, h ? h.point : null); }
+    if (st.view === 'fly' && walker.on) walkScale(f); // walking: grow or shrink about your feet
+    else if (st.view === 'fly') { const h = cast({ holes: false }); setScale(st.scale * f, h ? h.point : null); }
     else zoomOrtho(f, pointer.mouse);
     emit('ui');
   }, { passive: false });
@@ -169,9 +171,11 @@ export function bindInput() {
     if (['tab', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     if (!(gest && e.key === 'Shift')) keys.add(e.code);
     if (e.repeat) return;
+    if (walker.on && st.view === 'fly') walkKey(e.code); // double-tap Space flies, double-tap W sprints
     const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit) hotbarDown(e, +digit[1] - 1);
     else if (k === 'q') toggleCursor();
+    else if (k === 'v') { setWalk(!(walker.on && st.view === 'fly')); emit('toast', walker.on ? 'Walk mode: double-tap Space to fly' : 'Fly mode'); }
     else if (k === 'tab') { setView(VIEWS[(VIEWS.indexOf(st.view) + (e.shiftKey ? 3 : 1)) % 4]); emit('ui'); }
     else if (k === 'g') { st.snap = !st.snap; invalidateGrid(); emit('ui'); }
     else if (k === '[' || k === ']') { const g = curGrid(), i = GRIDS.indexOf(g); st.autoGrid = false; st.grid = GRIDS[Math.max(0, Math.min(5, (i < 0 ? 2 : i) + (k === ']' ? 1 : -1)))]; invalidateGrid(); emit('ui'); }

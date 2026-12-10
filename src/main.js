@@ -1,7 +1,8 @@
 // main: wires the modules together, runs the frame loop and boots the app.
 import * as THREE from 'three';
 import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox, compPts, compsCentre } from './model.js';
-import { st, prefs, oc, selIds, pruneSelection, pruneComps } from './state.js';
+import { st, prefs, oc, selIds, pruneSelection, pruneComps, walker, fly } from './state.js';
+import { stepWalk } from './walk.js';
 import * as view from './view.js';
 import * as camera from './camera.js';
 import { cast } from './aim.js';
@@ -75,6 +76,7 @@ function showSelectionAndGizmo() {
 let last = performance.now();
 function loop(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  if (st.view === 'fly' && walker.on) stepWalk(dt, keys);
   camera.moveCamera(dt, keys); tick(); view.render(camera.cam());
   requestAnimationFrame(loop);
 }
@@ -96,7 +98,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, projectJson: io.projectJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, walker, fly, redraw: () => refresh(), projectJson: io.projectJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray())
 };
