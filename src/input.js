@@ -1,13 +1,13 @@
 // input: keyboard, mouse and pointer lock. Routes clicks to the active tool; holds no tool logic.
 import * as THREE from 'three';
 import { st, prefs, selIds, selectOnly } from './state.js';
-import { kids, groupBox, twinIds, compsCentre } from './model.js';
+import { kids, groupBox, twinIds, compsCentre, clipboardOf } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
 import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick, GROUPS } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById } from './model.js';
 import { on, emit } from './events.js';
@@ -149,6 +149,21 @@ export function bindInput() {
     if (e.key === 'Alt') e.preventDefault();
     const k0 = e.key.toLowerCase(); // stops the browser menu taking focus (Alt+scroll swaps shapes)
     if ((e.ctrlKey || e.metaKey) && (k0 === 's' || k0 === 'o')) { e.preventDefault(); emit(k0 === 's' ? 'saveProject' : 'openProject'); return; } // Ctrl+S, Ctrl+O
+    // standard shortcuts: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+C copy, Ctrl+X cut, Ctrl+V paste (parts)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'c', 'x', 'v'].includes(k0)) {
+      e.preventDefault(); if (e.repeat && k0 !== 'z' && k0 !== 'y') return;
+      if (k0 === 'z') { if (e.shiftKey) redo(); else undo(); }
+      else if (k0 === 'y') redo();
+      else if (k0 === 'v') pasteParts(st.clip, cast({ holes: false }));
+      else {
+        const ids = st.selSet.size ? selIds() : [...new Set(st.comps.map(c => c.pid))]; // components copy their parts
+        if (!ids.length) return emit('toast', `Select parts first, then Ctrl+${k0.toUpperCase()}`);
+        st.clip = clipboardOf(ids);
+        if (k0 === 'x') { deleteParts(ids); emit('toast', `Cut ${st.clip.length} part${st.clip.length === 1 ? '' : 's'}`); }
+        else emit('toast', `Copied ${st.clip.length} part${st.clip.length === 1 ? '' : 's'}`);
+      }
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (['tab', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();

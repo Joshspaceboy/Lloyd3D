@@ -39,7 +39,8 @@ Open `docs/index.html` in a browser, or the hosted version on GitHub Pages once 
 | H | Hole mode |
 | C | Next filament colour |
 | Tab | Fly, Top, Front, Right views |
-| Z / Y | Undo / redo |
+| Ctrl + Z / Ctrl + Y (or Ctrl + Shift + Z) | Undo / redo (plain Z / Y work too) |
+| Ctrl + C / Ctrl + X / Ctrl + V | Copy, cut, paste the selected parts (with their holes); paste lands where you aim |
 | F | Frame the model |
 | Esc | Cancel a move, or clear the selection |
 | Ctrl + S / Ctrl + O | Save / open a project file (.lloyd3d.json); you can also drop one on the window |

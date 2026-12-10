@@ -1,8 +1,8 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
 import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot } from './model.js';
-import { st, selectOnly } from './state.js';
-import { curGrid } from './grid.js';
+import { st, selectOnly, toggleSelect } from './state.js';
+import { curGrid, placeCenter } from './grid.js';
 import { r3 } from './units.js';
 import { emit } from './events.js';
 
@@ -169,6 +169,28 @@ export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => 
 export function openDoc(d) {
   const n = normalizeDoc(d); selectOnly(null);
   commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; }); emit('loaded');
+}
+// Ctrl+V: paste copies of clipboard parts (from clipboardOf) as one step. With a hit they sit on the aimed face,
+// centred on the aim; otherwise beside the originals. Holes stay with their copied part, whole mirror groups stay
+// linked, and the pasted parts become the selection.
+export function pasteParts(list, hit) {
+  if (!list.length) return emit('toast', 'Nothing copied yet: select parts and press Ctrl+C');
+  const bs = list.map(bbox), mn = [0, 1, 2].map(i => Math.min(...bs.map(b => b.min[i]))), mx = [0, 1, 2].map(i => Math.max(...bs.map(b => b.max[i])));
+  const size = mx.map((v, i) => v - mn[i]), c = mn.map((v, i) => (v + mx[i]) / 2);
+  const at = hit ? placeCenter(hit, size, false) : [c[0] + Math.max(5, Math.round(size[0] + 5)), c[1], c[2]];
+  const delta = at.map((v, i) => r3(v - c[i]));
+  commit(() => {
+    const ids = new Map(list.map(p => [p.id, doc.nextId++])), top = [];
+    for (const src of list) {
+      const p = JSON.parse(JSON.stringify(src)); p.id = ids.get(src.id); delete p.locked; delete p.hidden;
+      p.p = p.p.map((v, i) => r3(v + delta[i]));
+      p.parent = ids.has(src.parent) ? ids.get(src.parent) : null;
+      if (p.sym != null) { p.sym = ids.get(src.sym); p.symc = [r3(p.symc[0] + delta[0]), r3(p.symc[1] + delta[2])]; }
+      doc.parts.push(p); if (p.parent === null) top.push(p.id);
+    }
+    selectOnly(null); top.forEach(toggleSelect);
+  });
+  emit('toast', `Pasted ${list.length} part${list.length === 1 ? '' : 's'}`);
 }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; }); }

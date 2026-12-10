@@ -100,6 +100,14 @@ export function compsCentre(comps) {
 }
 export const compName = c => { const p = partById(c.pid), n = p ? (p.kind === 'hole' ? 'hole' : typeName(p).toLowerCase()) + ' ' + p.id : '?';
   return (c.k === 'v' ? 'Corner' : c.k === 'e' ? 'Edge' : p && p.type === 'cyl' ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
+// copies of parts for the clipboard: the parts plus the holes attached to them. Mirror links are kept only when
+// the whole mirror group is copied.
+export function clipboardOf(ids) {
+  const set = new Set(); ids.forEach(id => { if (partById(id)) { set.add(id); kids(id).forEach(k => set.add(k.id)); } });
+  const list = doc.parts.filter(p => set.has(p.id)).map(p => JSON.parse(JSON.stringify(p)));
+  list.forEach(p => { if (p.sym != null && doc.parts.some(q => q.sym === p.sym && !set.has(q.id))) { delete p.sym; delete p.mir; delete p.symc; } });
+  return list;
+}
 export function overlap(a, b) { for (let i = 0; i < 3; i++) if (a.max[i] < b.min[i] || a.min[i] > b.max[i]) return false; return true; }
 
 export function sample() {

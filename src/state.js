@@ -10,6 +10,7 @@ export const st = {
   shape: 'box', // active shape inside the Shape tool
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
+  clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V
   boxSel: null,      // box select in progress: [x0, y0, x1, y1] canvas pixels
   drag: null,        // gizmo drag in progress: { ids, before, orig, axis }
   sym: { x: false, y: false, c: [0, 0] } // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c

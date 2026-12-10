@@ -272,6 +272,27 @@ const [ha, hb] = await L('JSON.stringify(__lloyd.doc().parts.slice(-2))').then(J
 check('a hole drilled with symmetry is mirrored into the same part', (await parts()) === nh + 2 && ha.p[0] === -15 && hb.p[0] === 15 && ha.parent === 1 && hb.parent === 1, JSON.stringify([ha, hb]));
 await page.click('#symX'); await wait(100);
 
+// copy, cut, paste and the standard undo/redo shortcuts
+await L("__lloyd.setTool('move'); __lloyd.st.comps = []; __lloyd.st.selSet = new Set([1]); __lloyd.st.sel = 1");
+await page.mouse.move(300, 560); await page.keyboard.press('Control+c'); await wait(100);
+check('Ctrl+C copies the selected part with its holes', (await L('__lloyd.st.clip.length')) === (await L('__lloyd.doc().parts.filter(p => p.id === 1 || p.parent === 1).length')));
+const nc = await parts(), clipN = await L('__lloyd.st.clip.length');
+await at([-40, 0, 60]); await page.keyboard.press('Control+v'); await wait(200);
+const pasted = await L('JSON.stringify(__lloyd.doc().parts.slice(-' + clipN + '))').then(JSON.parse), base = pasted.find(p => p.parent === null);
+check('Ctrl+V pastes the copy where you aim, sitting on the plate', (await parts()) === nc + clipN && base && Math.abs(base.p[0] + 40) < 1.01 && Math.abs(base.p[2] - 60) < 1.01 && Math.abs(base.p[1] - base.s[1] / 2) < 1e-9, JSON.stringify(base));
+check('pasted holes belong to the pasted part, which is selected', pasted.filter(p => p.kind === 'hole').every(h => h.parent === base.id) && JSON.stringify(await L('[...__lloyd.st.selSet]')) === JSON.stringify([base.id]));
+await page.keyboard.press('Control+x'); await wait(200);
+check('Ctrl+X cuts it', (await parts()) === nc);
+await page.keyboard.press('Control+z'); await wait(200);
+check('Ctrl+Z undoes', (await parts()) === nc + clipN);
+await page.keyboard.press('Control+y'); await wait(200);
+check('Ctrl+Y redoes', (await parts()) === nc);
+await page.keyboard.press('Control+z'); await wait(150); await page.keyboard.press('Control+Shift+z'); await wait(200);
+check('Ctrl+Shift+Z redoes too', (await parts()) === nc);
+await page.keyboard.press('Control+v'); await wait(200);
+check('the cut parts can be pasted again', (await parts()) === nc + clipN);
+await page.keyboard.press('Control+z'); await wait(200);
+
 const proj = await L('__lloyd.projectJson()'), nBefore = await parts();
 await page.mouse.move(300, 560);
 const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
