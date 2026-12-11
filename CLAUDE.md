@@ -8,7 +8,7 @@ Lloyd3D is a voxel-game-style (Minecraft + Axiom) 3D modeler for 3D printing. Th
 2. **Name the blast radius.** List the files and functions that will change. Touch only those.
 3. **Edit, never rebuild.** Never rewrite a working module wholesale. A new tool is a new file in `src/tools/` plus one line in `src/tools/index.js`.
 4. **Data changes are additive.** New part fields get defaults; old saved models must still load (`SAVE_VERSION` in `src/model.js`).
-5. **Run the checks for this change only.** Put the change's checks in their own file, `tests/checks/<name>.mjs`, and run just that with `npm run check -- <name>` (seconds, on a fresh page with the sample). Run the full suite (`npm test`, about 3 minutes) only when Joshua asks, which he does for bugs. Fix anything that broke before committing. Every new tool gets a check file.
+5. **Run the checks for this change only.** Put the change's checks in their own file, `tests/checks/<name>.mjs`, and run just that with `npm run check -- <name>` (seconds, on a fresh page with the sample). Run the full suite (`npm test`, about 10 minutes) only when Joshua asks, which he does for bugs. Fix anything that broke before committing. Every new tool gets a check file.
 6. **Log it.** Add a line to the change log in the design doc.
 
 ## Modules (src/)
