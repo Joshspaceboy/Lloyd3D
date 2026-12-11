@@ -1,7 +1,7 @@
 // aim: pointer state and the aim ray. cast() returns the hit the active tool works on.
 import * as THREE from 'three';
 import { st } from './state.js';
-import { canvas, pickables, gizmoPickables, handles } from './view.js';
+import { canvas, pickables, gizmoPickables, handles, wallHit } from './view.js';
 import { cam, reach } from './camera.js';
 import { axisN } from './grid.js';
 import { partById, polyOf, CAPPED, compPts, POINTED, pointsOf } from './model.js';
@@ -24,7 +24,9 @@ export function cast(opts = {}) {
   ray.setFromCamera(ndc, cam());
   ray.far = st.view === 'fly' ? reach() : Infinity;
   const list = pickables.filter(m => (opts.holes || !m.userData.hole) && !(opts.exclude && opts.exclude.has(m.userData.pid)));
-  const hits = ray.intersectObjects(list, false);
+  const hits = ray.intersectObjects(list, false), wall = wallHit(ray.ray);
+  // a build wall in front of every part: build against it (it is a surface, not a part)
+  if (wall && wall.distance <= ray.far && (!hits.length || wall.distance < hits[0].distance)) return { point: wall.point, n: wall.n, nn: wall.n.clone(), pid: null, floor: false, wall: true };
   if (hits.length) { const h = hits[0]; return { point: h.point.clone(), n: axisN(h.face.normal), nn: h.face.normal.clone().normalize(), fi: h.faceIndex, pid: h.object.userData.pid, floor: false }; }
   const nrm = st.view === 'front' ? new V3(0, 0, 1) : st.view === 'right' ? new V3(1, 0, 0) : new V3(0, 1, 0);
   const p = new V3();

@@ -336,6 +336,15 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   </section>
 
   <section>
+    <h2>Build walls <small>not printed</small></h2>
+    <label class="ck"><input type="checkbox" id="wallX"> X wall (runs left–right)</label>
+    <div class="f2" id="wallXF" hidden><label class="fl" title="Where the wall stands, front to back: 0 = through the bed's centre"><span>At Y <span class="u">mm</span></span><input class="inp" id="wallXAt" type="number" step="any"></label></div>
+    <label class="ck"><input type="checkbox" id="wallY"> Y wall (runs front–back)</label>
+    <div class="f2" id="wallYF" hidden><label class="fl" title="Where the wall stands, left to right: 0 = through the bed's centre"><span>At X <span class="u">mm</span></span><input class="inp" id="wallYAt" type="number" step="any"></label></div>
+    <p class="hint">A see-through wall to build against: shapes, sketches, lines and points land on it like on the floor. It is a helper only, never part of the model or the export.</p>
+  </section>
+
+  <section>
     <h2>Hotbar <small>drag to arrange</small></h2>
     <div id="toolChips" class="chips"></div>
     <p class="hint">Drag a tool onto a hotbar slot. Drag one slot onto another to swap, or a slot back here to empty it.</p>

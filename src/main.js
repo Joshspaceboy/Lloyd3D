@@ -49,7 +49,7 @@ function tick() {
   st.aim = null;
   const sp = view.showAimMarker(hit); if (sp) ui.showPos(sp);
   const target = hit && hit.pid ? partById(hit.pid) : null;
-  showSelectionAndGizmo(); view.showSymmetry();
+  showSelectionAndGizmo(); view.showSymmetry(); view.showWalls();
   // hole outlines: the aimed hole and selected holes
   const reveal = new Set(selIds()); if (target && target.kind === 'hole') reveal.add(target.id); view.revealHoles(reveal);
   const tip = tool.aim(hit, target) || [];

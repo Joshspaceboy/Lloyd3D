@@ -320,6 +320,43 @@ export function showSymmetry() {
   if (s.y) add(-w / 2, s.c[1], w / 2, s.c[1]);
 }
 
+/* build walls (st.walls): see-through vertical walls with a grid, to build against; the aim lands on them (aim.js)
+   but they are not part of the model */
+const wallGroup = new THREE.Group(); scene.add(wallGroup);
+let wallKey = '';
+export function showWalls() {
+  const s = st.walls, [w, d, h] = doc.bed, key = JSON.stringify([s, w, d, h]); if (key === wallKey) return; wallKey = key;
+  for (const o of [...wallGroup.children]) { wallGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); }
+  const add = (len, at, along) => { // along: 'x' runs left-right (plane z = at), 'z' runs front-back (plane x = at)
+    const g = new THREE.Group(), mesh = new THREE.Mesh(new THREE.PlaneGeometry(len, h), new THREE.MeshBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+    mesh.raycast = () => {}; g.add(mesh);
+    const lines = []; // grid lines every 10 mm from the bed centre for (let u = -Math.floor(len / 20) * 10; u <= len / 2 + 1e-6; u += 10) lines.push(new V3(u, -h / 2, 0), new V3(u, h / 2, 0));
+    for (let v = 0; v <= h + 1e-6; v += 10) lines.push(new V3(-len / 2, v - h / 2, 0), new V3(len / 2, v - h / 2, 0));
+    g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines), new THREE.LineBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.35, depthWrite: false })));
+    if (along === 'x') g.position.set(0, h / 2, at); else { g.position.set(at, h / 2, 0); g.rotation.y = Math.PI / 2; }
+    g.children.forEach(o => { o.raycast = () => {}; }); wallGroup.add(g);
+  };
+  // printer Y is world -z
+  if (s.x) add(w, -s.xAt, 'x');
+  if (s.y) add(d, s.yAt, 'z');
+  wallGroup.children.forEach(g => g.children.forEach(o => { o.userData.wall = true; }));
+}
+// where the ray (three.js Ray) first meets an active build wall inside the bed: { point, n (facing the ray's start),
+// distance } or null
+export function wallHit(R) {
+  const s = st.walls, [w, d, h] = doc.bed; let best = null;
+  const test = (n, c, k, half) => { // plane: n · p = c; the wall runs along world axis k for half either side of the centre
+    const den = n.dot(R.direction); if (Math.abs(den) < 1e-9) return;
+    const t = (c - n.dot(R.origin)) / den; if (t <= 0) return;
+    const p = R.origin.clone().addScaledVector(R.direction, t);
+    if (p.y < 0 || p.y > h || Math.abs(p.getComponent(k)) > half + 1e-6) return;
+    if (!best || t < best.distance) best = { point: p, n: den < 0 ? n.clone() : n.clone().negate(), distance: t };
+  };
+  if (s.x) test(new V3(0, 0, 1), -s.xAt, 0, w / 2);
+  if (s.y) test(new V3(1, 0, 0), s.yAt, 2, d / 2);
+  return best;
+}
+
 /* measure line */
 export const measLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fe3ff, depthTest: false }));
 measLine.renderOrder = 11; scene.add(measLine);

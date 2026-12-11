@@ -46,7 +46,10 @@ export const st = {
   drag: null,        // gizmo drag in progress: { ids, before, orig, axis }
   scaling: null,     // Scale tool drag in progress: { ids, own, before, orig, label } (ops.beginScale)
   scaleHoles: false, // Scale tool: resize the holes attached to the parts too (otherwise they only move with them)
-  sym: { x: false, y: false, c: [0, 0] } // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c
+  sym: { x: false, y: false, c: [0, 0] }, // symmetry planes: mirror across printer X and/or Y, through world (x, z) = c
+  // build walls: helper walls to build against (not part of the model). x = the wall running along printer X, at
+  // printer Y = xAt (mm); y = the wall running along printer Y, at printer X = yAt. 0 = through the bed's centre
+  walls: { x: false, y: false, xAt: 0, yAt: 0 }
 };
 
 /* selection */

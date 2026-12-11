@@ -159,6 +159,9 @@ export function syncPanel() {
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} ${lp ? 'points' : 'faces, edges or corners'}`) + ' selected. '
     + (lp ? 'Drag the arrows (or type in the box) to move, E adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
   $('ptThF').hidden = !lineOnly; if (lineOnly) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
+  // build walls
+  $('wallX').checked = st.walls.x; $('wallY').checked = st.walls.y; $('wallXF').hidden = !st.walls.x; $('wallYF').hidden = !st.walls.y;
+  setLen('wallXAt', st.walls.xAt); setLen('wallYAt', st.walls.yAt);
   // Modify slot settings
   setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep;
   setVal('cpN', st.copies.n); setVal('cpDeg', st.copies.deg); setLen('cpRise', st.copies.rise); $('cpTurn').checked = st.copies.turn;
@@ -566,6 +569,11 @@ export function bindPanel() {
     });
   }
   document.querySelectorAll('#skMode button').forEach(b => b.onclick = () => { st.sketch.mode = b.dataset.v; emit('ui'); });
+  // build walls: a checkbox puts the wall up through the bed's centre and shows where it stands, to move it
+  $('wallX').onchange = () => { st.walls.x = $('wallX').checked; emit('ui'); };
+  $('wallY').onchange = () => { st.walls.y = $('wallY').checked; emit('ui'); };
+  $('wallXAt').onchange = () => { const v = numLen('wallXAt'); if (v !== null && isFinite(v)) st.walls.xAt = v; emit('ui'); };
+  $('wallYAt').onchange = () => { const v = numLen('wallYAt'); if (v !== null && isFinite(v)) st.walls.yAt = v; emit('ui'); };
   // Modify slot: the tools' settings, and a part's twist and revolve angle
   $('rvDeg').onchange = () => { const v = num('rvDeg'); if (v > 0) st.revolve.deg = Math.min(360, v); emit('ui'); };
   $('rvKeep').onchange = () => { st.revolve.keep = $('rvKeep').checked; emit('ui'); };
