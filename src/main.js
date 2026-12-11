@@ -13,6 +13,7 @@ import { bindInput, keys, castOptsNow, act } from './input.js';
 import * as ui from './ui.js';
 import * as io from './io.js';
 import { cancelHold } from './ops.js';
+import * as ops from './ops.js';
 import { on } from './events.js';
 
 /* event wiring */
@@ -107,6 +108,16 @@ window.__lloyd = {
   st, prefs, walker, fly, heldKeys: () => [...keys], paintedSlots: view.paintedSlots, redraw: () => refresh(), projectJson: io.projectJson, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
-  bbox: id => bbox(partById(id)),
+  bbox: id => bbox(partById(id)), ops,
+  // a drawn solid's volume (mm³), triangle count and open edges (0 = watertight), from its cut surface
+  solidInfo: id => {
+    const c = geomEngine.cachedGeo(id); if (!c) return null; const a = c.geo.attributes.position, ix = c.geo.index, n = ix ? ix.count : a.count, key = k => [a.getX(k), a.getY(k), a.getZ(k)].map(v => Math.round(v * 1e4)).join(), edges = new Map();
+    let vol = 0; for (let t = 0; t < n; t += 3) {
+      const k = [0, 1, 2].map(j => ix ? ix.getX(t + j) : t + j), [p, q, r] = k.map(v => [a.getX(v), a.getY(v), a.getZ(v)]);
+      vol += (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6;
+      const w = k.map(key); for (let j = 0; j < 3; j++) { const e = w[j] + '|' + w[(j + 1) % 3], back = w[(j + 1) % 3] + '|' + w[j]; if (edges.get(back) > 0) edges.set(back, edges.get(back) - 1); else edges.set(e, (edges.get(e) || 0) + 1); }
+    }
+    let open = 0; edges.forEach(v => { open += v; }); return { vol: +vol.toFixed(2), tris: n / 3, open, blended: !!c.blended };
+  },
   memory: () => ({ ...view.renderer.info.memory, calls: view.renderer.info.render.calls, objects: view.scene.children.length, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null }) // for leak checks
 };

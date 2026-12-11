@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
@@ -188,6 +188,11 @@ export function syncPanel() {
     if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
     $('pTextF').hidden = multi || p.type !== 'text'; if (p.type === 'text') syncTextFields('ptx', p);
     $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.type === 'text' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
+    // smooth blend: one radius for every selected solid (blank when they differ); says when there is nothing to melt into
+    const sols = ids.map(partById).filter(q => q && q.kind === 'solid'), bl = sols.map(q => q.blend || 0);
+    $('pBlendF').hidden = !sols.length; if (sols.length) { if (bl.every(v => v === bl[0])) setLen('pbl', bl[0]); else setVal('pbl', ''); }
+    const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
+    $('pBlendT').hidden = !lone.length; $('pBlendT').textContent = 'Smooth blend rounds the seam where a part touches or overlaps another solid' + (multi ? '; some of these touch nothing yet.' : '; this one touches nothing yet.');
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
     $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
@@ -492,6 +497,7 @@ export function bindPanel() {
   $('pUnstretch').onclick = () => { if (st.sel) ops.clearStretch(st.sel); };
   const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, $('phop').value); };
   ['phw', 'phop'].forEach(id => $(id).onchange = hollowIn);
+  $('pbl').onchange = () => { const r = numLen('pbl'); if (r === null || r < 0) return syncPanel(); ops.setBlend(selIds(), Math.min(r, 50)); };
   ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {
     const p = partById(st.sel); if (!p) return; const a = ['prx', 'pry', 'prz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
     ops.turnPart(p.id, rotFromPrinter(a));

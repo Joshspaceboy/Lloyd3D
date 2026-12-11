@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf, matVec } from './model.js';
+import { doc, bbox, cuttersOf, blendPartners, matVec } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
@@ -143,7 +143,9 @@ export function rebuild() {
   for (const p of doc.parts) {
     if (p.hidden) continue; // hidden parts are not drawn or aimable (hidden holes still cut)
     if (p.kind === 'solid') {
-      const c = solidGeo(p, cuttersOf(p, holes)), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
+      // a smooth blend waits while something is being dragged or scaled (it takes a moment to work out): sharp seams
+      // until you let go
+      const c = solidGeo(p, cuttersOf(p, holes), st.drag || st.scaling ? [] : blendPartners(p, holes)), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
       // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
       // painted surface on top, which can then change while you paint without the aim needing a new tree
       if (c.slots && !pe) colourSlots(c); // an imported mesh drawn in its own colours

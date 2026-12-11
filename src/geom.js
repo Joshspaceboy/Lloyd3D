@@ -7,6 +7,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { MeshBVH } from 'three-mesh-bvh';
 import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes } from './model.js';
 import { layoutText } from './text.js';
 
@@ -70,9 +71,9 @@ function placeBase(p, base, grow) {
 }
 // an indexed mesh as separate triangles whose corner normals are smooth across gentle bends and sharp across
 // creases over 30° (what toCreasedNormals does, but straight from the shared corners, so a million triangles take a
-// fraction of a second): each corner averages the faces round its corner that bend less than 30° from its own face
-function creasedMesh(v, ix) {
-  const nt = ix.length / 3, nv = v.length / 3, fn = new Float32Array(nt * 3), fu = new Float32Array(nt * 3), cos = Math.cos(Math.PI / 6);
+// fraction of a second): each corner averages the faces round its corner that bend less than 30° (or crease) from its own face
+function creasedMesh(v, ix, crease = Math.PI / 6) {
+  const nt = ix.length / 3, nv = v.length / 3, fn = new Float32Array(nt * 3), fu = new Float32Array(nt * 3), cos = Math.cos(crease);
   for (let t = 0; t < nt; t++) {
     const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3, ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
     const x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx, L = Math.hypot(x, y, z) || 1;
@@ -281,36 +282,146 @@ export function unionColoured(items) {
   finally { keep.forEach(o => o.delete()); }
 }
 
-// a solid part with every overlapping hole cut out; cached until the part or its holes change
-export function solidGeo(p, holes) {
-  const bb = bbox(p), inner = innerOf(p), hs = holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []);
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al];
-  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0]);
-  const c = cache.get(p.id); if (c && c.key === key) return c;
-  // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting
-  // again, which matters for big imported meshes; view.js refits the aim's search tree when it sees `moved`
-  const rel = q => { const k = shapeKey(q); k[1] = q.p.map((v, i) => +(v - p.p[i]).toFixed(5)); return k; };
-  const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0]);
-  if (c && c.relKey === relKey) {
-    const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);
-    c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; return c;
-  }
+// cut a part by its holes: { geo, slots } (slots = a slot per triangle for an imported mesh with colours, else null)
+function cutPart(p, hs, tri) {
   let geo = null, slots = null;
   if (p.type === 'mesh' && !hs.length) { geo = geoOf(p); slots = tri; } // nothing cuts an imported mesh: its own surface as it is (no engine round trip)
   else if (M) { try { if (tri) ({ geo, slots } = cutColoured(p, hs, tri)); else geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
   if (!geo) { geo = cutWithFallback(p, hs); if (tri && !hs.length) slots = tri; } // the fallback keeps triangle order only when nothing cuts it
+  return { geo, slots };
+}
+const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
+const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al];
+
+/* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
+   Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
+   and only the fillet is kept (the part outside both, plus a skin that sinks into them so the union is sound).
+   Manifold.levelSet samples it on a grid; the fillet minus the partner is added to the part. */
+const BLEND_CREASE = Math.PI / 4; // shading and outlines on a blended part: smooth across bends under 45°
+const BLEND_RAYS = [[0.5376, 0.6213, 0.5704], [-0.7071, 0.3162, 0.6325], [0.2673, -0.8018, 0.5345]].map(d => new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(...d).normalize()));
+// signed distance to a closed surface (positive inside, as levelSet wants), or null when farther than far;
+// the nearest surface point is left in .at and its face's outward normal in .n
+function sdfOf(geo) {
+  const bvh = new MeshBVH(geo, { indirect: true }), pos = geo.attributes.position, ix = geo.index;
+  const q = new THREE.Vector3(), hit = { point: new THREE.Vector3() }, tri = new THREE.Triangle(), bc = new THREE.Vector3(), n = new THREE.Vector3();
+  const corner = (t, j, v) => v.fromBufferAttribute(pos, ix ? ix.getX(t * 3 + j) : t * 3 + j);
+  const f = (x, y, z, far) => {
+    q.set(x, y, z); if (!bvh.closestPointToPoint(q, hit, 0, far)) return null;
+    const t = hit.faceIndex, d = hit.distance;
+    corner(t, 0, tri.a); corner(t, 1, tri.b); corner(t, 2, tri.c); tri.getBarycoord(hit.point, bc); tri.getNormal(n); if (d < 1e-7) return 0;
+    // nearest point inside a face: that face says which side; on an edge or corner, three rays vote (inside = odd crossings)
+    if (Math.min(bc.x, bc.y, bc.z) > 1e-3) return n.dot(q.sub(hit.point)) < 0 ? d : -d;
+    let odd = 0; for (const r of BLEND_RAYS) { r.origin.set(x, y, z); odd += bvh.raycast(r, THREE.DoubleSide).length & 1; }
+    return odd >= 2 ? d : -d;
+  };
+  f.at = hit.point; f.n = n; return f;
+}
+// the fillet between surfaces gA (this part) and gB (a partner) as a Manifold (caller deletes), outside B, or null
+function filletPiece(gA, gB, da, r, edge, A) {
+  gA.computeBoundingBox(); gB.computeBoundingBox();
+  const a = gA.boundingBox, b = gB.boundingBox, pad = 1.3 * r + 3 * edge, min = [], max = [];
+  for (let i = 0; i < 3; i++) { min.push(Math.max(a.min.getComponent(i), b.min.getComponent(i)) - pad); max.push(Math.min(a.max.getComponent(i), b.max.getComponent(i)) + pad); if (min[i] >= max[i]) return null; }
+  // the fillet's surface sits `sink` below the true seam, so where it thins out it dips into the shapes at an angle and
+  // the boolean traces a clean line there (a sliver too thin for the grid would come out ragged); it ends where the
+  // blend zone does, out of sight, inside them (sink deep, below the grid's zigzag along that crease). The seam is worked out with a slightly bigger radius R so that, sunk, it still reaches as far
+  // into the corner as a radius-r round would (for flat faces it is exactly that round, lowered)
+  const db = sdfOf(gB), skin = 2 * edge, sink = edge / 2, R = r + sink * Math.SQRT2 / (Math.SQRT2 - 1), far = 1.3 * R + skin + edge;
+  const ca = new THREE.Vector3(), cb = new THREE.Vector3(), na = new THREE.Vector3(), nb = new THREE.Vector3(), c = new THREE.Vector3(), out = new THREE.Vector3();
+  // > 0 inside the fillet: inside the smooth union, at most `skin` deep in either shape, where the seam bulges
+  const f = ([x, y, z]) => {
+    const p = da(x, y, z, far); if (p === null) return -far; // far from this part's surface: no fillet here
+    ca.copy(da.at); na.copy(da.n); const q = db(x, y, z, far); if (q === null) return -far; cb.copy(db.at); nb.copy(db.n);
+    const mx = Math.max(p, q), h = Math.max(R - Math.abs(p - q), 0) / R; if (h <= 0) return Math.min(mx - sink, skin - mx, R - Math.abs(p - q));
+    // the rolling-ball test, so only inside corners fill: the ball of radius r touching the nearest surface just behind
+    // this point; if it fits clear of both shapes (faces running flush, an outside corner, the far side of a thin
+    // plate) the point stays open and the bulge fades away
+    let w = 1;
+    if (p <= 0 || q <= 0) {
+      const onA = p > 0 ? true : q > 0 ? false : -p <= -q, d = Math.abs(onA ? p : q);
+      c.copy(onA ? ca : cb); out.set(x, y, z).sub(c); if (d > 1e-5) out.multiplyScalar((p > 0 || q > 0 ? -1 : 1) / d); else out.copy(onA ? na : nb);
+      out.multiplyScalar(r).add(c); const ab = da(out.x, out.y, out.z, 2 * r), bb = db(out.x, out.y, out.z, 2 * r);
+      const clear = Math.min(ab === null ? 2 * r : -ab, bb === null ? 2 * r : -bb), k = Math.min(1, Math.max(0, (r - clear - 0.02 * r) / (0.08 * r)));
+      w = k * k * (3 - 2 * k);
+    }
+    const bulge = w * R * 0.5 * (1 + h - Math.sqrt(1 - h * (h - 2)));
+    return Math.min(mx + bulge - sink, skin - mx, R - Math.abs(p - q));
+  };
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const L = track(M.Manifold.levelSet(f, { min, max }, edge, 0, edge / 40)), B = track(toManifold(gB)), out = track(L.subtract(B));
+    // keep only the pieces that really join this part (a thin partner can bulge on its far side too)
+    const good = out.decompose().filter(piece => { track(piece); const i = track(piece.intersect(A)); return i.volume() > skin * skin * edge; });
+    return good.length ? M.Manifold.union(good) : null;
+  } finally { keep.forEach(o => o.delete()); }
+}
+// the part's cut surface with its fillets added and its holes cut again; { geo, slots }
+function blendOn(p, base, slots, partnerGeos, hs) {
+  const r = p.blend, edge = Math.min(1, Math.max(0.2, r / 3)), keep = []; const track = o => (keep.push(o), o);
+  try {
+    // the part keeps each triangle's slot through the union (its own mesh ID and face IDs); fillets take the part's slot
+    const w = base.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
+    const m = mergeVertices(w); w.dispose(); const nt = m.index.count / 3, id = M.Manifold.reserveIDs(1);
+    let A = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array),
+      runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) }))); m.dispose();
+    const da = sdfOf(base), pieces = [];
+    for (const g of partnerGeos) { const f = filletPiece(base, g, da, r, edge, A); if (f) pieces.push(track(f)); }
+    if (!pieces.length) return null;
+    let u = track(M.Manifold.union([A, ...pieces]));
+    if (hs.length) u = track(u.subtract(track(M.Manifold.union(hs.map(h => track(toManifold(geoOf(h, 0.02))))))));
+    // tiny sealed bubbles the grid can leave at the seam are separate inside-out shells: drop them
+    const shells = u.decompose(); shells.forEach(track); const solid = shells.filter(s => s.volume() > 0);
+    if (solid.length < shells.length) u = track(M.Manifold.union(solid));
+    const out = u.getMesh(), n = out.triVerts.length / 3, own = p.color || 0, sl = slots ? new Uint8Array(n).fill(own) : null;
+    if (sl) for (let k = 0; k < out.runOriginalID.length; k++) if (out.runOriginalID[k] === id) for (let t = out.runIndex[k] / 3; t < out.runIndex[k + 1] / 3; t++) sl[t] = slots[out.faceID[t]] ?? own;
+    const vp = out.vertProperties, np = out.numProp, pa = new Float32Array(vp.length / np * 3); for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+    // a fillet meets the faces at up to about 30°: shaded smooth across that, so the seam reads as one surface
+    return { geo: creasedMesh(pa, out.triVerts, BLEND_CREASE), slots: sl };
+  } catch (e) { console.warn('Smooth blend failed; showing the part without it', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
+// a partner's own cut surface (before any blend of its own, so two blended parts don't wait on each other)
+const bases = new Map(); // part id -> { key, geo }
+function baseOf(q, qholes) {
+  if (!(q.blend > 0)) return solidGeo(q, qholes).geo; // not blended itself: its drawn surface is its base
+  const hs = holesOn(q, qholes), tri = triSlots(q), key = JSON.stringify([shapeKey(q), hs.map(shapeKey), !!M]);
+  const b = bases.get(q.id); if (b && b.key === key) return b.geo;
+  if (b) b.geo.dispose();
+  const geo = cutPart(q, hs, tri).geo; bases.set(q.id, { key, geo }); return geo;
+}
+
+// a solid part with every overlapping hole cut out, and its smooth blend with its partners ([{ part, holes }], the
+// solids it touches, found by the caller: model.blendPartners); cached until any of them change
+export function solidGeo(p, holes, partners = []) {
+  const hs = holesOn(p, holes), blend = M && p.blend > 0 && partners.length ? partners : null;
+  const pk = blend ? blend.map(({ part: q, holes: qh }) => [q.id, shapeKey(q), holesOn(q, qh).map(shapeKey)]) : 0;
+  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, pk]);
+  const c = cache.get(p.id); if (c && c.key === key) return c;
+  // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting
+  // again, which matters for big imported meshes; view.js refits the aim's search tree when it sees `moved`
+  const rel = q => { const k = shapeKey(q); k[1] = q.p.map((v, i) => +(v - p.p[i]).toFixed(5)); return k; };
+  const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, blend ? blend.map(({ part: q, holes: qh }) => [rel(q), holesOn(q, qh).map(rel)]) : 0]);
+  if (c && c.relKey === relKey) {
+    const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);
+    c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; return c;
+  }
+  let { geo, slots } = cutPart(p, hs, tri), blended = false;
+  if (blend) {
+    const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
+    if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
+  }
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
   const many = geo.attributes.position.count > 450000;
-  const entry = { key, relKey, at: p.p.slice(), geo, slots, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, 25) };
+  const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended ? BLEND_CREASE * 180 / Math.PI : 25) };
   cache.set(p.id, entry); return entry;
 }
 export const cachedGeo = id => cache.get(id);
 // drop cache entries for parts that are gone or are no longer solid
 export function pruneCache(keepIds) {
   for (const id of [...cache.keys()]) if (!keepIds.has(id)) { const c = cache.get(id); c.geo.dispose(); c.edges.dispose(); cache.delete(id); }
+  for (const id of [...bases.keys()]) if (!keepIds.has(id)) { bases.get(id).geo.dispose(); bases.delete(id); }
 }
 
 function supported(a, b, c, boxes) {

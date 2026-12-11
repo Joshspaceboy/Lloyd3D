@@ -24,7 +24,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'wall', 'open', 'blend', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -250,6 +250,11 @@ export function clearStretch(id) {
 export function setHollow(ids, wall, open) {
   const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text'].includes(p.type) && !p.locked); if (!ps.length) return;
   commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
+}
+// smooth blend radius in mm on solids (0 removes it)
+export function setBlend(ids, r) {
+  const ps = ids.map(partById).filter(p => p && p.kind === 'solid' && !p.locked); if (!ps.length) return;
+  commit(() => ps.forEach(p => { if (r > 0) p.blend = r3(r); else delete p.blend; }));
 }
 export function duplicatePart(id) {
   const p = partById(id); if (!p) return;

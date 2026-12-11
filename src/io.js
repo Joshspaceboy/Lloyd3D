@@ -1,6 +1,6 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
-import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson } from './model.js';
+import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, blendPartners, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson } from './model.js';
 import { solidGeo, unionGeometries, unionColoured } from './geom.js';
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
@@ -60,7 +60,7 @@ export function loadSaved() {
 function solidsForExport(ids) {
   const holes = doc.parts.filter(p => p.kind === 'hole'), only = ids ? new Set(ids) : null;
   return doc.parts.filter(p => p.kind === 'solid' && (!only || only.has(p.id))).map(p => {
-    const c = solidGeo(p, cuttersOf(p, holes)), geo = c.geo;
+    const c = solidGeo(p, cuttersOf(p, holes), blendPartners(p, holes)), geo = c.geo;
     if (p.paint && p.paint.length) { const r = paintMesh(geo, p, c.slots); return { slot: p.color, geo: r.geo, slots: r.slots }; }
     if (c.slots) return { slot: p.color, geo, slots: c.slots }; // an imported mesh's own colours
     return { slot: p.color, geo };

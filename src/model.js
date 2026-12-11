@@ -218,6 +218,12 @@ export function clipboardOf(ids) {
 }
 // the holes that cut part p: a hole made by Make pocket spares the part it was shaped from (h.spare = that id)
 export const cuttersOf = (p, holes) => holes.filter(h => h.spare !== p.id);
+// the solids a smooth-blended part melts into (every other shown solid within its blend radius), each with its holes
+export function blendPartners(p, holes) {
+  if (!(p.blend > 0) || p.kind !== 'solid') return [];
+  const b = bbox(p), r = p.blend, near = { min: b.min.map(v => v - r), max: b.max.map(v => v + r) };
+  return doc.parts.filter(q => q !== p && q.kind === 'solid' && !q.hidden && overlap(near, bbox(q))).map(q => ({ part: q, holes: cuttersOf(q, holes) }));
+}
 export function overlap(a, b) { for (let i = 0; i < 3; i++) if (a.max[i] < b.min[i] || a.min[i] > b.max[i]) return false; return true; }
 
 export function sample() {
