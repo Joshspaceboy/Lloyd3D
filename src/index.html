@@ -221,6 +221,23 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
     <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
     <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div data-for="revolve" id="revolveToolF">
+      <div class="f2"><label class="fl" title="How far round the part is turned: 360 = all the way">Angle °<input class="inp" id="rvDeg" type="number" step="15" min="1" max="360"></label></div>
+      <label class="ck"><input type="checkbox" id="rvKeep"> Keep the original</label>
+    </div>
+    <div data-for="copies" id="copiesToolF">
+      <div class="seg" id="cpMode"><button data-v="line" title="Copies spaced evenly up to where you click">Line</button><button data-v="circle" title="Copies round the point you click">Circle</button></div>
+      <div class="f3"><label class="fl" title="How many in all, counting the original">Count<input class="inp" id="cpN" type="number" step="1" min="2" max="200"></label><label class="fl" id="cpDegL" title="How far round the copies go: 360 = a full circle">Angle °<input class="inp" id="cpDeg" type="number" step="15" min="1" max="3600"></label><label class="fl" id="cpRiseL" title="How far each copy rises along the axis: a spiral, like a staircase"><span>Rise <span class="u">mm</span></span><input class="inp" id="cpRise" type="number" step="any"></label></div>
+      <label class="ck" id="cpTurnL"><input type="checkbox" id="cpTurn"> Turn the copies to face round the circle</label>
+    </div>
+    <div data-for="twist" id="twistToolF">
+      <div class="f2"><label class="fl" title="How far it turns from one end to the other">Twist °<input class="inp" id="twA" type="number" step="15"></label></div>
+      <p class="hint">About the part's own axis:</p><div class="seg" id="twAx"><button data-v="0">X</button><button data-v="2">Y</button><button data-v="1">Z</button></div>
+    </div>
+    <div data-for="mirror" id="mirrorToolF">
+      <p class="hint">The mirror faces along:</p><div class="seg" id="mrAx"><button data-v="0">X</button><button data-v="2">Y</button><button data-v="1">Z</button></div>
+      <div class="seg" id="mrCopy"><button data-v="1">Mirrored copy</button><button data-v="0">Flip</button></div>
+    </div>
     <div data-for="sketch" id="sketchToolF">
       <div class="seg" id="skMode"><button data-v="pull" title="After closing the outline, move to pull it up and click">Pull up</button><button data-v="path" title="After closing the outline, draw the path it follows">Along a path</button></div>
       <div class="f2"><label class="fl" title="How the outline runs between its corners">Outline<select class="inp" id="skPc"></select></label><label class="fl" title="How the path runs between its points">Path<select class="inp" id="skPcurve"></select></label></div>
@@ -284,6 +301,8 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl" title="Height of the capital letters"><span>Letters <span class="u">mm</span></span><input class="inp" id="ptxFs" type="number" step="any" min="0.5"></label><label class="fl" title="How far the letters stand up (or cut in)"><span>Thick <span class="u">mm</span></span><input class="inp" id="ptxH" type="number" step="any" min="0.1"></label><label class="fl">Align<select class="inp" id="ptxAl"><option value="l">Left</option><option value="c">Centre</option><option value="r">Right</option></select></label></div>
     </div>
     <div class="f2" id="pMoreF"><label class="fl" id="pd2L"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="pd2" type="number" step="any" min="0"></label><label class="fl" id="peL" title="1 = round, lower = boxier">Roundness<input class="inp" id="pe" type="number" step="0.05" min="0.1" max="1"></label></div>
+    <div class="f2" id="pTwistF"><label class="fl" title="Turns the part from one end to the other about one of its own axes; 0 = none">Twist °<input class="inp" id="ptw" type="number" step="15"></label><label class="fl">About<select class="inp" id="ptwAx"><option value="0">X</option><option value="2">Y</option><option value="1">Z (up)</option></select></label></div>
+    <div class="f2" id="pRevF"><label class="fl" title="How far round the shape goes: 360 = all the way">Revolved °<input class="inp" id="prvDeg" type="number" step="15" min="1" max="360"></label></div>
     <div id="pExtF">
       <div class="f2"><label class="fl" title="How the outline runs between its corners">Outline<select class="inp" id="pexPc"></select></label><label class="fl" title="How the path runs between its points">Path<select class="inp" id="pexPcurve"></select></label></div>
       <div class="f3"><label class="fl" id="pexHL" title="How far a straight pull goes"><span>Height <span class="u">mm</span></span><input class="inp" id="pexH" type="number" step="any"></label><label class="fl" title="How far the outline turns from start to end">Twist °<input class="inp" id="pexTw" type="number" step="any"></label><label class="fl" title="How big the outline is at the end: 0.5 = half size (a taper)">End ×<input class="inp" id="pexSct" type="number" step="0.05" min="0.01"></label></div>

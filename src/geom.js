@@ -9,11 +9,11 @@ import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec } from './curves.js';
 import { buildModel } from './surfaces.js';
-import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem } from './sweep.js';
+import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } from './sweep.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -26,6 +26,7 @@ export function geoOf(p, grow = 0) {
   else if (p.type === 'line') g = lineGeo(p, grow);
   else if (p.type === 'model') g = modelGeo(p, grow);
   else if (p.type === 'extrude') g = sweepGeo(p, grow);
+  else if (p.type === 'revolve') g = revolveGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
@@ -294,7 +295,7 @@ function shapeGeo(p) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude'].includes(p.type)) return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
@@ -445,7 +446,7 @@ function cutPart(p, hs, tri) {
   return { geo, slots };
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
-const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : 0];
+const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
@@ -533,6 +534,71 @@ function blendOn(p, base, slots, partnerGeos, hs) {
   } catch (e) { console.warn('Smooth blend failed; showing the part without it', e); return null; }
   finally { keep.forEach(o => o.delete()); }
 }
+/* Twist (Modify slot): a part turned more and more along one of its own axes, by twist.a degrees from one end to the
+   other (twist.ax: 0 x, 1 y, 2 z of the part before its rot). Applied to the cut surface, so its holes twist with it;
+   the surface is first split into short edges so it bends smoothly. */
+function twistOn(p, geo, slots) {
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const R = p.rot ? rotMat(p.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1], ax = p.twist.ax ?? 1, e = extSquare(p), len = e[ax] || 1, a = p.twist.a * Math.PI / 180;
+    const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
+    const m = mergeVertices(w); w.dispose(); const nt = m.index.count / 3, id = M.Manifold.reserveIDs(1);
+    const A = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array),
+      runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) }))); m.dispose();
+    const fine = track(A.refineToLength(Math.max(0.4, Math.max(...e) / 60)));
+    const [i, j] = [[1, 2], [2, 0], [0, 1]][ax], c = p.p;
+    const out = track(fine.warp(v => {
+      const d = [v[0] - c[0], v[1] - c[1], v[2] - c[2]], L = [R[0] * d[0] + R[3] * d[1] + R[6] * d[2], R[1] * d[0] + R[4] * d[1] + R[7] * d[2], R[2] * d[0] + R[5] * d[1] + R[8] * d[2]]; // into the part's own frame
+      const t = a * Math.min(1, Math.max(0, (L[ax] + len / 2) / len)), cs = Math.cos(t), sn = Math.sin(t), u = L[i], w2 = L[j];
+      L[i] = u * cs - w2 * sn; L[j] = u * sn + w2 * cs;
+      v[0] = c[0] + R[0] * L[0] + R[1] * L[1] + R[2] * L[2]; v[1] = c[1] + R[3] * L[0] + R[4] * L[1] + R[5] * L[2]; v[2] = c[2] + R[6] * L[0] + R[7] * L[1] + R[8] * L[2];
+    })).getMesh();
+    const n = out.triVerts.length / 3, own = p.color || 0, sl = slots ? new Uint8Array(n).fill(own) : null;
+    if (sl) for (let k = 0; k < out.runOriginalID.length; k++) if (out.runOriginalID[k] === id) for (let t = out.runIndex[k] / 3; t < out.runIndex[k + 1] / 3; t++) sl[t] = slots[out.faceID[t]] ?? own;
+    const vp = out.vertProperties, np = out.numProp, pa = new Float32Array(vp.length / np * 3); for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+    return { geo: creasedMesh(pa, out.triVerts, BLEND_CREASE), slots: sl };
+  } catch (e) { console.warn('Twist failed; showing the part without it', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
+/* Revolve parts (Modify slot): a cross-section sec (polygons of [r, y]: r out from the axis, y along it) turned deg
+   degrees about the axis through o (ax along it, ar = where 0° points). */
+const revolveBase = new Map();
+function revolveGeo(p, grow) {
+  const key = JSON.stringify([p.sec, p.deg, p.ax, p.ar, p.o, grow]); let base = revolveBase.get(key);
+  if (!base) {
+    if (!M || !p.sec || !p.sec.length) return emptyGeo();
+    const keep = []; const track = o => (keep.push(o), o);
+    try {
+      let cs = track(new M.CrossSection(p.sec, 'NonZero')); if (grow) cs = track(cs.offset(grow / 2, 'Round'));
+      const R = Math.max(1, ...p.sec.flat().map(w => w[0])), segs = Math.max(24, Math.min(160, Math.ceil(2 * Math.PI * R / 0.8)));
+      const m = track(cs.revolve(segs, Math.min(360, Math.max(1, p.deg || 360)))), { X, Y, Z } = revolveFrame(p), o = p.o || [0, 0, 0];
+      // engine frame: x out along ar, y = ax × ar, z along ax
+      const out = track(m.warp(v => { const x = v[0], y = v[1], z = v[2]; for (let k = 0; k < 3; k++) v[k] = o[k] + X[k] * x + Y[k] * y + Z[k] * z; })).getMesh();
+      const np = out.numProp, vp = out.vertProperties, n = vp.length / np, vv = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) { vv[k * 3] = vp[k * np]; vv[k * 3 + 1] = vp[k * np + 1]; vv[k * 3 + 2] = vp[k * np + 2]; }
+      base = creasedMesh(vv, out.triVerts, Math.PI / 6);
+    } catch (e) { console.warn('Revolve failed', e); base = emptyGeo(); }
+    finally { keep.forEach(o => o.delete()); }
+    revolveBase.set(key, base); if (revolveBase.size > 32) { const old = revolveBase.keys().next().value; revolveBase.get(old).dispose(); revolveBase.delete(old); }
+  }
+  return placeBase(p, base, 0);
+}
+// the cross-section of a cut surface (world) through the plane holding the axis (point o, direction ax) and pointing
+// out along ar: polygons of [r, y] on the ar side (what the Revolve tool turns); [] when the plane misses it
+export function sectionOf(geo, o, ax, ar) {
+  if (!M) return [];
+  const keep = []; const track = o2 => (keep.push(o2), o2);
+  try {
+    const { X, Y, Z } = revolveFrame({ ax, ar }), w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
+    const m = mergeVertices(w); w.dispose();
+    const A = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array) }))); m.dispose();
+    // into a frame where the section plane is z = 0: x along ar, y along ax, z = across
+    const F = track(A.warp(v => { const d = [v[0] - o[0], v[1] - o[1], v[2] - o[2]]; v[0] = d[0] * X[0] + d[1] * X[1] + d[2] * X[2]; v[1] = d[0] * Z[0] + d[1] * Z[1] + d[2] * Z[2]; v[2] = -(d[0] * Y[0] + d[1] * Y[1] + d[2] * Y[2]); }));
+    const cs = track(F.slice(0)), right = track(track(M.CrossSection.square([1e5, 1e5])).translate([0, -5e4])), half = track(cs.intersect(right));
+    return half.toPolygons().map(poly => poly.map(([x, y]) => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4])).filter(poly => poly.length >= 3);
+  } catch (e) { console.warn('Section failed', e); return []; }
+  finally { keep.forEach(o2 => o2.delete()); }
+}
 // a partner's own cut surface (before any blend of its own, so two blended parts don't wait on each other)
 const bases = new Map(); // part id -> { key, geo }
 function baseOf(q, qholes) {
@@ -563,6 +629,7 @@ export function solidGeo(p, holes, partners = []) {
     const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
     if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
   }
+  if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported

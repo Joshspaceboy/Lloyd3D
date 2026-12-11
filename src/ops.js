@@ -4,7 +4,7 @@ import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, gro
 import { textSize, readFont } from './text.js';
 import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
-import { sweepBounds, sweepProblem } from './sweep.js';
+import { sweepBounds, sweepProblem, revolveBounds } from './sweep.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -27,7 +27,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'wall', 'open', 'blend', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -56,7 +56,7 @@ function copyShape(t, s, f, c) {
   t.p = mirrorP(s.p, f, c);
   if (oneWay(s)) { const m = mirrorTurn(s, f), r = rotOf(m.T); if (r.every(v => Math.abs(v) < 1e-6)) delete t.rot; else t.rot = r; mapPaint(t, w => matVec(m.paint, w)); return; }
   if (t.rot) t.rot = mirrorRot(t.rot, f);
-  if (['mesh', 'text', 'line', 'model', 'extrude'].includes(t.type)) { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
+  if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(t.type)) { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
   mapPaint(t, w => [w[0] * f[0], w[1], w[2] * f[1]]);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
   if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
@@ -150,7 +150,7 @@ export function pushPull(aim, dir) {
     return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step)));
   }
   commit(() => {
-    if (['mesh', 'text', 'line', 'model', 'extrude'].includes(p.type)) { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
+    if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
     if (Array.isArray(p.s) || p.axis === AX[k]) {
       const lk = Array.isArray(p.s) ? 's' : p.type === 'torus' ? 't' : 'h', cur = lk === 's' ? p.s[k] : p[lk], nv = r3(cur + dir * step); if (nv < 0.1) return;
       if (lk === 's') p.s[k] = nv; else p[lk] = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
@@ -232,7 +232,7 @@ export function fixInches(id) {
 // sized parts: { w, d, h } printer size (and e, roundness); round parts: { dia, h, axis } (and d2, a cone's top Ø;
 // a torus takes h as its ring thickness). Keeps the minimum corner in place; a turned part keeps its centre.
 function setSize(p, v) {
-  if (['mesh', 'line', 'model', 'extrude'].includes(p.type)) { const c = p.sc || [1, 1, 1], want = [v.w, v.h, v.d]; p.sc = c.map((s, i) => Math.sign(s || 1) * want[i] / p.ms[i]); return; }
+  if (['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) { const c = p.sc || [1, 1, 1], want = [v.w, v.h, v.d]; p.sc = c.map((s, i) => Math.sign(s || 1) * want[i] / p.ms[i]); return; }
   if (Array.isArray(p.s)) p.s = [v.w, v.h, v.d];
   else { p.d = v.dia; if (p.type === 'torus') p.t = Math.min(v.h, r3(v.dia / 2 - 0.05)); else p.h = v.h; if (v.axis) p.axis = v.axis; }
   if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides);
@@ -251,7 +251,7 @@ export function clearStretch(id) {
 }
 // hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
 export function setHollow(ids, wall, open) {
-  const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text', 'line', 'model', 'extrude'].includes(p.type) && !p.locked); if (!ps.length) return;
+  const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type) && !p.locked); if (!ps.length) return;
   commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
 }
 // smooth blend radius in mm on solids (0 removes it)
@@ -306,7 +306,7 @@ function grownBy(p, fit) {
   const q = JSON.parse(JSON.stringify(p)); delete q.wall; delete q.open; // the pocket is the whole outside shape
   if (Array.isArray(q.s)) q.s = q.s.map(v => r3(v + 2 * fit));
   else if (q.type === 'line') { q.th = r3(q.th + 2 * fit); if (q.pth) q.pth = q.pth.map(v => r3(v + 2 * fit)); if (q.ft) q.ft = r3(q.ft + 2 * fit); tidyLine(q); }
-  else if (['mesh', 'text', 'model', 'extrude'].includes(q.type)) { const sc = q.sc || [1, 1, 1]; q.sc = sc.map((v, i) => v * (q.ms[i] * Math.abs(v) + 2 * fit) / Math.max(1e-6, q.ms[i] * Math.abs(v))); }
+  else if (['mesh', 'text', 'model', 'extrude', 'revolve'].includes(q.type)) { const sc = q.sc || [1, 1, 1]; q.sc = sc.map((v, i) => v * (q.ms[i] * Math.abs(v) + 2 * fit) / Math.max(1e-6, q.ms[i] * Math.abs(v))); }
   else if (q.type === 'poly') { const e = ext(p); q.v = q.v.map(w => w.map((x, i) => r3(x * (e[i] + 2 * fit) / (e[i] || 1)))); }
   else if (q.type === 'torus') { q.d = r3(q.d + 2 * fit); q.t = r3(q.t + 2 * fit); }
   else { q.d = r3(q.d + 2 * fit); q.h = r3(q.h + 2 * fit); if (q.type === 'cone') q.d2 = r3((q.d2 || 0) + 2 * fit); }
@@ -415,7 +415,7 @@ function stretchShape(p, u, f) {
   if (j < 0) return false; // not along one of the part's own axes (a turned part in a group)
   const pj = w => { const n = w.slice(); n[j] *= f; return n; };
   if (Array.isArray(p.s)) { p.s[j] = r3(Math.max(0.1, p.s[j] * f)); mapPaint(p, pj); return true; }
-  if (['mesh', 'text', 'line', 'model', 'extrude'].includes(p.type)) { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
+  if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
   const ax = AX.indexOf(p.axis), stretchBy = () => { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => Math.abs(v - 1) < 1e-6)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; };
   // along the axis: a ring's tube goes oval, and so does a capsule pushed shorter than it is wide (or already squashed)
   if (j === ax && (p.type === 'torus' || (p.type === 'capsule' && ((p.sc && p.sc[j] !== 1) || Math.max(p.h, p.d) * f < p.d)))) return stretchBy();
@@ -475,6 +475,7 @@ function scalePart(p, f, pivot) {
   if (Array.isArray(p.s)) p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
   else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
   else if (p.type === 'mesh') { p.sc = (p.sc || [1, 1, 1]).map(v => +(v * f).toFixed(6)); if (p.sc.every(v => v === 1)) delete p.sc; }
+  else if (p.type === 'revolve') { p.sec = p.sec.map(poly => poly.map(w => w.map(x => r3(x * f)))); p.o = (p.o || [0, 0, 0]).map(x => r3(x * f)); p.ms = p.ms.map(v => +(v * f).toFixed(4)); }
   else if (p.type === 'extrude') { p.path = p.path.map(w => w.map(x => r3(x * f))); p.prof = p.prof.map(w => w.map(x => r3(x * f))); p.ms = p.ms.map(v => +(v * f).toFixed(4)); }
   else if (p.type === 'model') { p.rows = p.rows.map(r => r.map(w => w.map(x => r3(x * f)))); if (p.th) p.th = r3(Math.max(0.1, p.th * f)); p.ms = p.ms.map(v => +(v * f).toFixed(4)); }
   else if (p.type === 'line') { p.pts = p.pts.map(w => w.map(x => r3(x * f))); p.th = r3(Math.max(0.1, p.th * f)); if (p.pth) p.pth = p.pth.map(v => r3(Math.max(0.1, v * f))); if (p.ft) p.ft = r3(Math.max(0.1, p.ft * f)); p.ms = p.ms.map(v => +(v * f).toFixed(4)); } // the line itself grows, so its thickness stays true
@@ -498,17 +499,88 @@ export function scaleHeld(f) {
    size before sc (like text), so moving, scaling, mirroring and pockets treat a line like any sized part */
 const scl1 = (p, w) => p.sc ? w.map((x, i) => x / p.sc[i]) : w; // undo a part's stretch on a vector
 function tidyLine(p) {
-  const b = p.type === 'model' ? modelBounds(p) : p.type === 'extrude' ? sweepBounds(p) : lineBounds(p), c = b.min.map((v, i) => (v + b.max[i]) / 2), wc = matVec(p.rot ? rotMat(p.rot) : ID3, p.sc ? c.map((v, i) => v * p.sc[i]) : c);
+  const b = p.type === 'model' ? modelBounds(p) : p.type === 'extrude' ? sweepBounds(p) : p.type === 'revolve' ? revolveBounds(p) : lineBounds(p), c = b.min.map((v, i) => (v + b.max[i]) / 2), wc = matVec(p.rot ? rotMat(p.rot) : ID3, p.sc ? c.map((v, i) => v * p.sc[i]) : c);
   const shift = w => w.map((x, j) => r3(x - c[j]));
-  if (p.type === 'model') p.rows = p.rows.map(r => r.map(shift)); else if (p.type === 'extrude') p.path = p.path.map(shift); else p.pts = p.pts.map(shift);
+  if (p.type === 'model') p.rows = p.rows.map(r => r.map(shift)); else if (p.type === 'extrude') p.path = p.path.map(shift); else if (p.type === 'revolve') p.o = shift(p.o || [0, 0, 0]); else p.pts = p.pts.map(shift);
   p.p = p.p.map((v, j) => r3(v + wc[j]));
   p.ms = b.max.map((v, i) => +Math.max(0.01, v - b.min[i]).toFixed(4)); mapPaint(p, w => w.map((x, j) => x - c[j]));
 }
 // a new line (or model: Modeling tool) from world points (spec: its settings with pts or rows in world mm); returns
 // the spec ready for addPart
 export function lineSpec(spec) {
-  const q = JSON.parse(JSON.stringify(spec)); q.type = q.rows ? 'model' : q.prof ? 'extrude' : 'line'; q.p = [0, 0, 0]; tidyLine(q); return q;
+  const q = JSON.parse(JSON.stringify(spec)); q.type = q.rows ? 'model' : q.prof ? 'extrude' : q.sec ? 'revolve' : 'line'; q.p = [0, 0, 0]; tidyLine(q); return q;
 }
+/* Modify slot: revolve, copies along a line or circle, twist, mirror */
+// rotation matrix for angle t (radians) about unit axis a (world)
+export function axisTurn(a, t) {
+  const [x, y, z] = a, c = Math.cos(t), s = Math.sin(t), C = 1 - c;
+  return [c + x * x * C, x * y * C - z * s, x * z * C + y * s, y * x * C + z * s, c + y * y * C, y * z * C - x * s, z * x * C - y * s, z * y * C + x * s, c + z * z * C];
+}
+// copies of the parts ids (and the holes on them): one copy per transform { M (rotation), pivot, d (move after) };
+// the copies are plain parts (no mirror links) and become the selection
+export function copyParts(ids, xforms) {
+  const set = moveSet(ids); if (!set.length) return emit('toast', 'Select the parts to copy first');
+  if (!xforms.length) return;
+  commit(() => {
+    const made = [];
+    for (const x of xforms) {
+      const map = new Map(set.map(id => [id, doc.nextId++]));
+      for (const id of set) {
+        const src = partById(id), p = JSON.parse(JSON.stringify(src)); p.id = map.get(id); delete p.locked; delete p.hidden; delete p.sym; delete p.mir; delete p.symc;
+        p.parent = map.has(src.parent) ? map.get(src.parent) : src.kind === 'hole' ? src.parent : null;
+        if (p.spare != null) { if (map.has(src.spare)) p.spare = map.get(src.spare); else delete p.spare; }
+        if (x.M) turnBy(p, x.M, x.pivot); if (x.d) p.p = p.p.map((v, i) => r3(v + x.d[i]));
+        doc.parts.push(p); if (!map.has(src.parent)) made.push(p.id);
+      }
+    }
+    selectOnly(null); made.forEach(toggleSelect);
+  });
+  emit('toast', `${xforms.length} cop${xforms.length === 1 ? 'y' : 'ies'} made`);
+}
+// mirror parts across the plane square to world axis k (0 x, 1 y, 2 z) at coordinate at; copy = mirrored copies
+// (else the parts flip over to the other side). A flip upside down is a half turn about x and a flip in z.
+export function mirrorParts(ids, k, at, copy) {
+  const set = moveSet(ids); if (!set.length) return emit('toast', 'Select the parts to mirror first');
+  const flip = (t, s) => {
+    if (k === 1) { turnBy(t, [1, 0, 0, 0, -1, 0, 0, 0, -1], [0, at, 0]); const s2 = JSON.parse(JSON.stringify(t)); copyShape(t, s2, [1, -1], [0, 0]); }
+    else copyShape(t, s, k === 0 ? [-1, 1] : [1, -1], k === 0 ? [at, 0] : [0, at]);
+  };
+  commit(() => {
+    if (!copy) { set.forEach(id => { const p = partById(id); flip(p, JSON.parse(JSON.stringify(p))); }); return; }
+    const map = new Map(set.map(id => [id, doc.nextId++])), made = [];
+    for (const id of set) {
+      const src = partById(id), p = JSON.parse(JSON.stringify(src)); p.id = map.get(id); delete p.locked; delete p.hidden; delete p.sym; delete p.mir; delete p.symc;
+      p.parent = map.has(src.parent) ? map.get(src.parent) : src.kind === 'hole' ? src.parent : null;
+      if (p.spare != null) { if (map.has(src.spare)) p.spare = map.get(src.spare); else delete p.spare; }
+      flip(p, src); doc.parts.push(p); if (!map.has(src.parent)) made.push(p.id);
+    }
+    selectOnly(null); made.forEach(toggleSelect);
+  });
+  emit('toast', copy ? 'Mirrored copy made' : 'Mirrored');
+}
+// twist (degrees from end to end about the part's own axis ax: 0 x, 1 y, 2 z); 0 removes it. merge: Alt+scroll steps
+export function setTwist(ids, a, ax, merge) {
+  const ps = ids.map(partById).filter(p => p && !p.locked); if (!ps.length) return emit('toast', 'That part is locked');
+  const go = () => ps.forEach(p => { const t = r3(a(p)); if (!t) delete p.twist; else p.twist = { a: t, ax: ax ?? (p.twist ? p.twist.ax : 1) }; });
+  if (merge) commitMerged('twist:' + ids.join(), go); else commit(go);
+}
+// revolve: a new revolved part from a cross-section (Revolve tool; sec from geom.sectionOf) about the axis through
+// world point o (ax up it, ar out toward the part); the source part and its holes go unless keep
+export function revolvePart(id, v, keep) {
+  const src = partById(id); if (!src) return; if (src.locked) return emit('toast', 'That part is locked');
+  if (!v.sec.length) return emit('toast', 'The axis doesn\'t pass beside the part: click beside it (the part is turned about that line)');
+  const spec = lineSpec({ sec: v.sec, deg: v.deg, ax: v.ax, ar: v.ar, o: v.o, kind: src.kind, color: src.color, parent: src.kind === 'hole' ? src.parent : null });
+  commit(() => {
+    if (!keep) { const gone = new Set([id, ...kids(id).map(k => k.id)]); doc.parts = doc.parts.filter(q => !gone.has(q.id)); }
+    spec.id = doc.nextId++; doc.parts.push(spec); selectOnly(spec.id);
+  });
+  emit('toast', `Revolved ${Math.round(v.deg)}°`);
+}
+export function setRevolve(ids, deg) {
+  const ps = ids.map(partById).filter(p => p && p.type === 'revolve' && !p.locked); if (!ps.length || !(deg > 0)) return;
+  commit(() => ps.forEach(p => { p.deg = Math.min(360, r3(deg)); tidyLine(p); }));
+}
+
 // the settings of extrusions: outline curve pc, path curve pcurve, twist tw (degrees), end scale sct, and height h
 // (a straight pull: the path's end moves along it)
 export function setExtrude(ids, v) {

@@ -159,6 +159,12 @@ export function syncPanel() {
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} ${lp ? 'points' : 'faces, edges or corners'}`) + ' selected. '
     + (lp ? 'Drag the arrows (or type in the box) to move, E adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
   $('ptThF').hidden = !lineOnly; if (lineOnly) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
+  // Modify slot settings
+  setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep;
+  setVal('cpN', st.copies.n); setVal('cpDeg', st.copies.deg); setLen('cpRise', st.copies.rise); $('cpTurn').checked = st.copies.turn;
+  ['cpDegL', 'cpRiseL', 'cpTurnL'].forEach(id => { $(id).hidden = st.copies.mode !== 'circle'; });
+  setVal('twA', st.twist.a);
+  for (const [seg, v] of [['cpMode', st.copies.mode], ['twAx', String(st.twist.ax)], ['mrAx', String(st.mirror.ax)], ['mrCopy', st.mirror.copy ? '1' : '0']]) document.querySelectorAll(`#${seg} button`).forEach(b => b.classList.toggle('on', b.dataset.v === v));
   syncLineFields('ln', st.line); syncModelFields('md', st.modeling); syncExtFields('sk', st.sketch, st.sketch.h);
   document.querySelectorAll('#skMode button').forEach(b => b.classList.toggle('on', b.dataset.v === st.sketch.mode));
   document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
@@ -200,10 +206,12 @@ export function syncPanel() {
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
     const sup = p.type === 'supersphere' || p.type === 'superellipse';
-    $('pBoxF').hidden = multi || !(Array.isArray(p.s) || ['mesh', 'line', 'model'].includes(p.type));
+    $('pBoxF').hidden = multi || !(Array.isArray(p.s) || ['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type));
     $('pLineF').hidden = !ids.every(id => (partById(id) || {}).type === 'line'); if (p.type === 'line') syncLineFields('pln', p);
     $('pModelF').hidden = !ids.every(id => (partById(id) || {}).type === 'model'); if (p.type === 'model') syncModelFields('pmd', p);
     $('pExtF').hidden = !ids.every(id => (partById(id) || {}).type === 'extrude');
+    $('pTwistF').hidden = multi; if (!multi) { setVal('ptw', p.twist ? p.twist.a : 0); if (p.twist) setVal('ptwAx', p.twist.ax ?? 1); } // with no twist yet the axis stays as chosen
+    $('pRevF').hidden = p.type !== 'revolve'; if (p.type === 'revolve') setVal('prvDeg', p.deg || 360);
     if (p.type === 'extrude') syncExtFields('pex', p, p.path.length === 2 ? Math.hypot(...p.path[1].map((x, i) => x - p.path[0][i])) : null);
     // an imported mesh: where it came from, how many triangles, whether it is closed, and the inch fix
     $('pMeshF').hidden = multi || p.type !== 'mesh';
@@ -228,7 +236,7 @@ export function syncPanel() {
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
     $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
-    if (Array.isArray(p.s) || ['mesh', 'line', 'model'].includes(p.type)) { const s = sizePrinter(['mesh', 'line', 'model'].includes(p.type) ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
+    if (Array.isArray(p.s) || ['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) { const s = sizePrinter(['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type) ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     $('pcol').hidden = !multi && p.kind === 'hole';
@@ -558,6 +566,18 @@ export function bindPanel() {
     });
   }
   document.querySelectorAll('#skMode button').forEach(b => b.onclick = () => { st.sketch.mode = b.dataset.v; emit('ui'); });
+  // Modify slot: the tools' settings, and a part's twist and revolve angle
+  $('rvDeg').onchange = () => { const v = num('rvDeg'); if (v > 0) st.revolve.deg = Math.min(360, v); emit('ui'); };
+  $('rvKeep').onchange = () => { st.revolve.keep = $('rvKeep').checked; emit('ui'); };
+  $('cpN').onchange = () => { const v = Math.round(num('cpN')); if (v >= 2) st.copies.n = Math.min(200, v); emit('ui'); };
+  $('cpDeg').onchange = () => { const v = num('cpDeg'); if (v > 0) st.copies.deg = v; emit('ui'); };
+  $('cpRise').onchange = () => { const v = numLen('cpRise'); if (v !== null && isFinite(v)) st.copies.rise = v; emit('ui'); };
+  $('cpTurn').onchange = () => { st.copies.turn = $('cpTurn').checked; emit('ui'); };
+  $('twA').onchange = () => { const v = num('twA'); if (v !== null) st.twist.a = v; emit('ui'); };
+  const seg = (id, set) => document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => { set(b.dataset.v); emit('ui'); });
+  seg('cpMode', v => { st.copies.mode = v; }); seg('twAx', v => { st.twist.ax = +v; }); seg('mrAx', v => { st.mirror.ax = +v; }); seg('mrCopy', v => { st.mirror.copy = v === '1'; });
+  $('ptw').onchange = $('ptwAx').onchange = () => { const v = num('ptw'); if (v === null) return syncPanel(); ops.setTwist(selIds(), () => v, +$('ptwAx').value); };
+  $('prvDeg').onchange = () => { const v = num('prvDeg'); if (v > 0) ops.setRevolve(selIds(), v); else syncPanel(); };
   $('ptTh').onchange = () => { const d = numLen('ptTh'); if (!(d > 0)) return syncPanel(); ops.setPointThickness(st.comps, d); };
   $('pbl').onchange = () => { const r = numLen('pbl'); if (r === null || r < 0) return syncPanel(); ops.setBlend(selIds(), Math.min(r, 50)); };
   ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {

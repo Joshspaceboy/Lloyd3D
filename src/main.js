@@ -108,7 +108,7 @@ window.__lloyd = {
   st, prefs, walker, fly, heldKeys: () => [...keys], paintedSlots: view.paintedSlots, redraw: () => refresh(), projectJson: io.projectJson, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
-  bbox: id => bbox(partById(id)), ops,
+  bbox: id => bbox(partById(id)), ops, geomCache: id => geomEngine.cachedGeo(id), selIds,
   // a drawn solid's volume (mm³), triangle count and open edges (0 = watertight), from its cut surface
   solidInfo: id => {
     const c = geomEngine.cachedGeo(id); if (!c) return null; const a = c.geo.attributes.position, ix = c.geo.index, n = ix ? ix.count : a.count, key = k => [a.getX(k), a.getY(k), a.getZ(k)].map(v => Math.round(v * 1e4)).join(), edges = new Map();

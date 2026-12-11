@@ -26,6 +26,12 @@ export const st = {
   // sketch in progress: { stage outline/pull/path, o, n, u, v (its plane), pts (outline [u, v]), path (world) }
   sketch: { pc: 'straight', mode: 'pull', pcurve: 'catmull', h: 10, tw: 0, sct: 1 },
   sketchDraft: null,
+  // Modify slot settings: revolve angle (and keep the profile), copies (line or circle, count, angle round, rise
+  // per copy, turn them), twist (degrees, world axis 0 x / 1 y / 2 z), mirror (world axis, copy or flip)
+  revolve: { deg: 360, keep: false },
+  copies: { mode: 'circle', n: 6, deg: 360, rise: 0, turn: true },
+  twist: { a: 90, ax: 1 },
+  mirror: { ax: 0, copy: true },
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V

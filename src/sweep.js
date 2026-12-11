@@ -78,3 +78,21 @@ export function sweepMesh(q) {
   if (vol < 0) for (let t = 0; t < tri.length; t += 3) { const x = tri[t + 1]; tri[t + 1] = tri[t + 2]; tri[t + 2] = x; }
   return { pos, tri };
 }
+
+/* Revolve parts (Modify slot): a cross-section sec (polygons of [r, y]) turned deg degrees about an axis through o
+   (ax along the axis, ar = the direction 0° points out along). */
+// the axis frame: X out along ar (made square to the axis), Y = ax × ar, Z along ax
+export function revolveFrame(q) {
+  const Z = unit(q.ax || [0, 1, 0]), ar = q.ar || [1, 0, 0], X0 = sub(ar, mul(Z, dot(ar, Z))), X = len(X0) > 1e-9 ? unit(X0) : unit(cross(Math.abs(Z[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1], Z));
+  return { X, Y: cross(Z, X), Z };
+}
+// bounding box { min, max } of a revolve part (its section's corners swept round, sampled every few degrees)
+export function revolveBounds(q) {
+  const { X, Y, Z } = revolveFrame(q), o = q.o || [0, 0, 0], deg = Math.min(360, Math.max(1, q.deg || 360)), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  const angles = []; for (let k = 0; k <= 72; k++) angles.push(deg * k / 72); [0, 90, 180, 270].forEach(a => { if (a <= deg) angles.push(a); });
+  for (const poly of q.sec || []) for (const [r, y] of poly) for (const a of angles) {
+    const t = a * Math.PI / 180, w = add(o, add(add(mul(X, r * Math.cos(t)), mul(Y, r * Math.sin(t))), mul(Z, y)));
+    for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], w[i]); max[i] = Math.max(max[i], w[i]); }
+  }
+  return isFinite(min[0]) ? { min, max } : { min: [0, 0, 0], max: [0, 0, 0] };
+}
