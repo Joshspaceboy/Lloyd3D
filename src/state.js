@@ -34,6 +34,9 @@ export const st = {
   mirror: { ax: 0, copy: true },
   // Mold and Chisel: the pen (ball, cube, disc, blade), its size and how deep it sinks into the surface (mm)
   pen: { type: 'ball', size: 4, depth: 1 },
+  // Scale picture (tools/refscale.js): the reference image being scaled, the tool to go back to, the points clicked
+  // on it and the distance between them
+  refScale: null,
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V

@@ -273,7 +273,7 @@ export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => 
 // open a project file's document (one undo step back to what was there)
 export function openDoc(d) {
   const n = normalizeDoc(d); selectOnly(null);
-  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.patterns = n.patterns; }); emit('loaded');
+  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.patterns = n.patterns; doc.refs = n.refs; }); emit('loaded');
 }
 // Ctrl+V: paste copies of clipboard parts (from clipboardOf) as one step. With a hit they sit on the aimed face,
 // centred on the aim; otherwise beside the originals. Holes stay with their copied part, whole mirror groups stay
@@ -352,7 +352,41 @@ export function endStroke() { const s = st.stroke; st.stroke = null; if (s && s.
 export function savePattern(pat) { commit(() => { doc.patterns = [...(doc.patterns || []), JSON.parse(JSON.stringify(pat))]; }); }
 export function deletePattern(i) { commit(() => { doc.patterns = doc.patterns.filter((_, j) => j !== i); }); }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
-export function clearAll() { commit(() => { doc.parts = []; }); }
+export function clearAll() { commit(() => { doc.parts = []; doc.refs = []; }); }
+
+/* reference images (doc.refs, see model.js): pictures pinned in the world to trace over, never printed */
+// where a reference picture of this face goes at first: lying on the plate, or standing at the back or far side of the
+// bed (behind the model from the front and right views), its bottom on the plate
+function refHome(face, w, a) {
+  const [bw, bd] = doc.bed, h = w * a;
+  return face === 'front' ? [0, r3(h / 2), r3(-bd / 2)] : face === 'side' ? [r3(-bw / 2), r3(h / 2), 0] : [0, 0, 0];
+}
+// add a picture (a key in the image library, pixel size pw × ph) as a reference image facing `face`, sized to sit on the
+// bed; returns its id
+export function addRef(img, name, pw, ph, face = 'top') {
+  const [bw, bd, bh] = doc.bed, a = ph / pw, room = face === 'top' ? [bw, bd] : face === 'front' ? [bw, bh] : [bd, bh];
+  const w = r3(Math.min(room[0] * 0.8, room[1] * 0.8 / a)), id = doc.nextId;
+  commit(() => { doc.nextId++; doc.refs = [...(doc.refs || []), { id, img, name, face, c: refHome(face, w, a), w, a: +a.toFixed(6), turn: 0, op: 0.6 }]; });
+  return id;
+}
+// change a reference image's fields; a new face moves it to that face's home spot. Slider moves join one undo step.
+export function setRef(id, f) {
+  const r = (doc.refs || []).find(x => x.id === id); if (!r) return;
+  const go = () => {
+    const q = doc.refs.find(x => x.id === id), onPlate = q.face !== 'top' && Math.abs(q.c[1] - q.w * q.a / 2) < 1e-3; // an upright picture standing on the plate keeps standing on it when resized
+    Object.assign(q, f);
+    if (f.face && !f.c) q.c = refHome(q.face, q.w, q.a); else if (f.w && !f.c && onPlate) q.c = [q.c[0], r3(q.w * q.a / 2), q.c[2]];
+    ['hidden', 'over', 'flip'].forEach(k => { if (q[k] === false) delete q[k]; });
+  };
+  if ('op' in f && Object.keys(f).length === 1) commitMerged('refop' + id, go); else commit(go);
+}
+export function delRef(id) { commit(() => { doc.refs = (doc.refs || []).filter(r => r.id !== id); }); }
+// scale a reference image by k about a point on it (that point stays put): two points measured on the picture, then
+// their real distance
+export function scaleRef(id, k, about) {
+  if (!(k > 0) || !isFinite(k)) return;
+  commit(() => { const q = doc.refs.find(x => x.id === id); if (!q) return; q.w = r3(q.w * k); q.c = q.c.map((v, i) => r3(about[i] + (v - about[i]) * k)); });
+}
 
 // exact rotation: turn a part (and the holes attached to it) about its centre so its rot becomes `rot` (world Euler,
 // model.js). An editable solid keeps no rot, so for one `rot` is a turn from where it is now.

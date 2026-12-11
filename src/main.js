@@ -49,12 +49,12 @@ function tick() {
   st.aim = null;
   const sp = view.showAimMarker(hit); if (sp) ui.showPos(sp);
   const target = hit && hit.pid ? partById(hit.pid) : null;
-  showSelectionAndGizmo(); view.showSymmetry(); view.showWalls();
+  showSelectionAndGizmo(); view.showSymmetry(); view.showWalls(); view.showRefs();
   // hole outlines: the aimed hole and selected holes
   const reveal = new Set(selIds()); if (target && target.kind === 'hole') reveal.add(target.id); view.revealHoles(reveal);
   const tip = tool.aim(hit, target) || [];
   if (hit && lastSnap && !st.drag) tip.push('snap: ' + lastSnap);
-  if (st.tool !== 'measure') view.measLine.visible = false;
+  if (st.tool !== 'measure' && st.tool !== 'refscale') view.measLine.visible = false;
   ui.showTip(tip);
 }
 // screen position (page pixels) of a world point
@@ -124,6 +124,7 @@ window.__lloyd = {
     const shells = new Set(up.map((_, i) => find(i))).size;
     return { vol: +vol.toFixed(2), tris: n / 3, open, shells, blended: !!c.blended };
   },
+  refsShown: () => { let n = 0; view.scene.traverse(o => { if (o.isMesh && o.userData.ref) n++; }); return n; }, // reference pictures drawn
   wallLines: () => { const out = []; view.scene.traverse(o => { if (o.isLineSegments && o.parent && o.parent.children.some(c => c.userData.wall)) { const a = o.geometry.attributes.position; let v = 0, hz = 0; for (let i = 0; i < a.count; i += 2) { if (Math.abs(a.getX(i) - a.getX(i + 1)) < 1e-6) v++; else hz++; } out.push({ vertical: v, horizontal: hz }); } }); return out; }, // build-wall grid lines
   memory: () => ({ ...view.renderer.info.memory, calls: view.renderer.info.render.calls, objects: view.scene.children.length, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null }) // for leak checks
 };

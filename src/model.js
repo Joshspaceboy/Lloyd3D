@@ -11,13 +11,18 @@ export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '
 export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
 // patterns: saved texture-creator patterns { type, slots, size, angle } (see paint.js)
-export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), patterns: [] };
+/* refs: reference images, pictures pinned in the world to trace over (never printed). Each { id, img (key in the
+   image library), name, face 'top' | 'front' | 'side' (which view it faces: lying on the plate, or upright facing
+   the front or the right side), c (centre, world mm), w (width mm), a (height / width), turn (degrees about its own
+   facing), op (opacity 0.1–1), optional hidden, over (drawn through parts), flip (mirrored) } */
+export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), patterns: [], refs: [] };
 
 // a loaded document with defaults filled in for anything older saves lack
 export function normalizeDoc(d) {
   return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length >= 8 ? [...d.palette.slice(0, SLOTS), ...DEF_PAL.slice(d.palette.length)].slice(0, SLOTS) : DEF_PAL.slice(),
     bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice(),
-    patterns: Array.isArray(d.patterns) ? d.patterns : [] };
+    patterns: Array.isArray(d.patterns) ? d.patterns : [],
+    refs: Array.isArray(d.refs) ? d.refs.filter(r => r && typeof r.img === 'string' && Array.isArray(r.c) && r.w > 0 && r.a > 0) : [] };
 }
 export function replaceDoc(d) { doc = normalizeDoc(d); }
 
@@ -49,6 +54,20 @@ export function fontsJson(keys) { const o = {}; keys.forEach(k => { const f = fo
 export function loadFontsJson(o) { for (const [k, f] of Object.entries(o || {})) if (!fonts.has(k) && f && f.bytes) fonts.set(k, { name: f.name, bytes: unb64(f.bytes, Uint8Array) }); }
 export function meshesJson(keys) { const o = {}; keys.forEach(k => { const m = meshes.get(k); if (m) o[k] = { name: m.name, tris: m.tris, open: m.open, v: b64(m.v), i: b64(m.i), ...(m.c ? { c: b64(m.c), cols: m.cols } : {}) }; }); return o; }
 export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!meshes.has(k) && m && m.v && m.i) meshes.set(k, { v: unb64(m.v, Float32Array), i: unb64(m.i, Uint32Array), c: m.c ? unb64(m.c, Uint8Array) : null, cols: m.cols || null, name: m.name, tris: m.tris, open: m.open }); }
+/* image library: the pictures reference images show, kept beside the document like meshes (undo steps stay small).
+   key -> { name, url (data URL), pw, ph (pixels) } */
+export const images = new Map();
+const strHash = s => { let h = 0x811c9dc5; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+export function addImage(name, url, pw, ph) { const key = 'i' + strHash(url) + url.length.toString(36); if (!images.has(key)) images.set(key, { name, url, pw, ph }); return key; }
+export const imageKeys = refs => [...new Set((refs || []).map(r => r.img).filter(k => images.has(k)))];
+export function imagesJson(keys) { const o = {}; keys.forEach(k => { const m = images.get(k); if (m) o[k] = m; }); return o; }
+export function loadImagesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!images.has(k) && m && typeof m.url === 'string' && m.url.startsWith('data:image/')) images.set(k, { name: m.name, url: m.url, pw: m.pw, ph: m.ph }); }
+// a reference image's frame in the world: centre c, unit vectors right (u), up (v) and facing (n) as arrays
+export function refFrame(r) {
+  const base = r.face === 'front' ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]] : r.face === 'side' ? [[0, 0, -1], [0, 1, 0], [1, 0, 0]] : [[1, 0, 0], [0, 0, -1], [0, 1, 0]];
+  const t = (r.turn || 0) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t), [u0, v0, n] = base;
+  return { c: r.c, u: u0.map((x, i) => x * cs + v0[i] * sn), v: v0.map((x, i) => -u0[i] * sn + x * cs), n };
+}
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {

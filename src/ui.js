@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
@@ -15,7 +15,7 @@ import * as ops from './ops.js';
 import { exportFiles, saveProject, saveSelection, parseProject } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
-import { emit } from './events.js';
+import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 
@@ -65,7 +65,7 @@ export function buildBar() {
     b.ondragover = e => e.preventDefault();
     b.ondrop = e => { e.preventDefault(); dropOnSlot(+b.dataset.i, e.dataTransfer.getData('text/plain')); };
   });
-  $('toolChips').innerHTML = TOOLS.map(t => `<button class="chip-tool" draggable="true" data-t="${t.id}" title="Drag onto a hotbar slot"><svg viewBox="0 0 24 24">${t.icon}</svg>${t.name}</button>`).join('');
+  $('toolChips').innerHTML = TOOLS.filter(t => !t.hidden).map(t => `<button class="chip-tool" draggable="true" data-t="${t.id}" title="Drag onto a hotbar slot"><svg viewBox="0 0 24 24">${t.icon}</svg>${t.name}</button>`).join('');
   $('toolChips').querySelectorAll('.chip-tool').forEach(c => {
     c.ondragstart = e => e.dataTransfer.setData('text/plain', JSON.stringify({ tool: c.dataset.t }));
     c.onclick = () => setTool(c.dataset.t);
@@ -149,6 +149,81 @@ function lineFields(pre) {
   const thread = !on ? null : $(pre + 'ThrF').hidden ? d : { n: n >= 2 ? n : d.n, cd: cd > 0 ? cd : d.cd, tw: tw > 0 ? tw : d.tw };
   return { curve: $(pre + 'Curve').value, prof: $(pre + 'Prof').value, ends: $(pre + 'Ends').value, loop: $(pre + 'Loop').checked, th: th > 0 ? th : null, ft: ft > 0 ? ft : null, sag: sag > 1 ? sag : null, thread };
 }
+/* reference images (doc.refs): one card each in the World panel. Cards are rebuilt when pictures come or go and
+   otherwise only their values update (a field being typed in is left alone). */
+const FACES = [['top', 'Top', 'Lying on the plate, seen from the top view'], ['front', 'Front', 'Standing upright at the back of the bed, facing the front view'], ['side', 'Side', 'Standing upright at the far side of the bed, facing the right view']];
+let refCards = '';
+function syncRefs() {
+  const refs = doc.refs || [], key = refs.map(r => r.id + ':' + r.img).join();
+  if (key !== refCards) {
+    refCards = key;
+    $('refList').innerHTML = refs.map(r => `<div class="refCard" data-id="${r.id}">
+      <div class="refHead">${images.has(r.img) ? `<img src="${images.get(r.img).url}" alt="">` : ''}<span title="${esc(r.name)}">${esc(r.name)}</span><button class="mini" data-act="del" title="Remove this picture (undo brings it back)" aria-label="Remove ${esc(r.name)}">✕</button></div>
+      <div class="seg seg3">${FACES.map(([v, n, t]) => `<button data-act="face" data-v="${v}" title="${t}">${n}</button>`).join('')}</div>
+      <div class="f2"><label class="fl"><span>Width <span class="u">mm</span></span><input class="inp" data-k="w" type="number" step="any" min="0"></label><label class="fl"><span>Height <span class="u">mm</span></span><input class="inp" data-k="h" type="number" step="any" min="0"></label></div>
+      <div class="f3"><label class="fl" title="Centre, left to right"><span>X</span><input class="inp" data-k="x" type="number" step="any"></label><label class="fl" title="Centre, front to back"><span>Y</span><input class="inp" data-k="y" type="number" step="any"></label><label class="fl" title="Centre, height above the plate"><span>Z</span><input class="inp" data-k="z" type="number" step="any"></label></div>
+      <div class="f2"><label class="fl" title="Turn the picture about its own facing"><span>Turn °</span><input class="inp" data-k="turn" type="number" step="any"></label><label class="fl" title="How solid the picture looks"><span>Opacity</span><input data-k="op" type="range" min="0.1" max="1" step="0.05"></label></div>
+      <div class="f3"><label class="ck" title="Show the picture; hidden pictures are not aimed at"><input type="checkbox" data-k="show"> Show</label><label class="ck" title="Draw the picture over parts, so you can see it through the model"><input type="checkbox" data-k="over"> Over parts</label><label class="ck" title="Mirror the picture left to right"><input type="checkbox" data-k="flip"> Mirror</label></div>
+      <div class="btns"><button class="btn" data-act="scale" title="Click two points on the picture you know the real distance between, then type that distance">Scale by two points</button><button class="btn" data-act="look" title="Switch to the view the picture faces">Look at it</button></div>
+    </div>`).join('');
+  }
+  for (const r of refs) {
+    const card = $('refList').querySelector(`.refCard[data-id="${r.id}"]`); if (!card) continue;
+    const set = (k, v) => { const el = card.querySelector(`[data-k="${k}"]`); if (el && el !== document.activeElement) { if (el.type === 'checkbox') el.checked = v; else el.value = v; } };
+    const P = toPrinter(r.c);
+    set('w', fmtLen(r.w)); set('h', fmtLen(r.w * r.a)); set('x', fmtLen(P[0])); set('y', fmtLen(P[1])); set('z', fmtLen(P[2])); set('turn', fmt(r.turn || 0)); set('op', r.op ?? 0.6);
+    set('show', !r.hidden); set('over', !!r.over); set('flip', !!r.flip);
+    card.querySelectorAll('[data-act="face"]').forEach(b => b.classList.toggle('on', b.dataset.v === r.face));
+  }
+}
+function refField(id, el) {
+  const r = (doc.refs || []).find(x => x.id === id); if (!r) return;
+  const k = el.dataset.k, v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value === '' ? null : +el.value;
+  if (k === 'show') return ops.setRef(id, { hidden: !v });
+  if (k === 'over' || k === 'flip') return ops.setRef(id, { [k]: v });
+  if (k === 'op') return ops.setRef(id, { op: Math.min(1, Math.max(0.1, v)) });
+  if (v === null || !isFinite(v)) return syncRefs();
+  if (k === 'w' && fromUnit(v) > 0) return ops.setRef(id, { w: fromUnit(v) });
+  if (k === 'h' && fromUnit(v) > 0) return ops.setRef(id, { w: fromUnit(v) / r.a });
+  if (k === 'turn') return ops.setRef(id, { turn: v });
+  if ('xyz'.includes(k)) { const P = toPrinter(r.c); P['xyz'.indexOf(k)] = fromUnit(v); return ops.setRef(id, { c: [P[0], P[2], -P[1]].map(t => Math.round(t * 1000) / 1000) }); }
+  syncRefs();
+}
+const VIEW_OF = { top: 'top', front: 'front', side: 'right' };
+function refAction(id, act, v) {
+  const r = (doc.refs || []).find(x => x.id === id); if (!r) return;
+  if (act === 'del') ops.delRef(id);
+  else if (act === 'face') ops.setRef(id, { face: v });
+  else if (act === 'look') setView(VIEW_OF[r.face]);
+  else if (act === 'scale') {
+    if (r.hidden) ops.setRef(id, { hidden: false });
+    const prev = st.tool === 'refscale' && st.refScale ? st.refScale.prev : st.tool;
+    st.refScale = { id, prev, pts: [], len: 0 }; setView(VIEW_OF[r.face]); setTool('refscale');
+  }
+}
+function applyRefScale() {
+  const S = st.refScale, real = numLen('rsLen'); if (!S || S.pts.length < 2 || !(real > 0)) return;
+  ops.scaleRef(S.id, real / S.len, S.pts[0]); toolById('refscale').cancel();
+  toast(`Picture scaled: those two points are now ${fmtLenU(real)} apart`);
+}
+// a picture file becomes a reference image (big pictures are scaled down to 2048 pixels across, which is plenty to trace)
+export async function addPicture(f) {
+  try {
+    const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(fr.error); fr.readAsDataURL(f); });
+    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    let pw = im.naturalWidth || 512, ph = im.naturalHeight || 512, data = url;
+    const MAX = 2048, k = Math.min(1, MAX / Math.max(pw, ph));
+    if (k < 1 || /svg/i.test(f.type)) { // an SVG becomes pixels too (textures can't draw it at any size)
+      pw = Math.round(pw * k); ph = Math.round(ph * k);
+      const c = document.createElement('canvas'); c.width = pw; c.height = ph; c.getContext('2d').drawImage(im, 0, 0, pw, ph);
+      data = /jpe?g/i.test(f.type) ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png');
+    }
+    const face = st.view === 'front' ? 'front' : st.view === 'right' ? 'side' : 'top', name = f.name.replace(/\.[^.]+$/, '');
+    ops.addRef(addImage(name, data, pw, ph), name, pw, ph, face);
+    toast(`${f.name} pinned as a reference image (${face === 'top' ? 'on the plate' : face === 'front' ? 'at the back, facing the front' : 'at the far side, facing the right side'}); set its size in the World panel`);
+  } catch (e) { toast(`${f.name} couldn't be read as a picture`); }
+}
+
 export function syncPanel() {
   const T = toolById(st.tool), title = T.sub ? `${T.name} · ${T.sub}` : T.name, slot = slotOf(st.tool);
   $('toolTitle').textContent = title; $('toolKey').textContent = slot >= 0 ? 'key ' + (slot + 1) : 'not on hotbar'; $('toolHint').textContent = T.hint; $('toolName').textContent = title;
@@ -167,6 +242,9 @@ export function syncPanel() {
   // build walls
   $('wallX').checked = st.walls.x; $('wallY').checked = st.walls.y; $('wallXF').hidden = !st.walls.x; $('wallYF').hidden = !st.walls.y;
   setLen('wallXAt', st.walls.xAt); setLen('wallYAt', st.walls.yAt);
+  syncRefs();
+  // Scale picture
+  if (st.refScale) { const S = st.refScale; $('rsNow').value = S.pts.length === 2 ? fmtLen(S.len) : ''; $('rsApply').disabled = S.pts.length < 2; $('rsLen').disabled = S.pts.length < 2; }
   // Mold and Chisel's pen
   setLen('penSize', st.pen.size); setLen('penDepth', st.pen.depth); document.querySelectorAll('#penType button').forEach(b => b.classList.toggle('on', b.dataset.v === st.pen.type));
   // Modify slot settings
@@ -364,7 +442,7 @@ export async function importFile(f) {
 const PICTURE = /\.(png|jpe?g|bmp|gif|webp|tga)$/i;
 export async function importFiles(files, open = false) {
   const list = [...files], mtls = list.filter(f => /\.mtl$/i.test(f.name)), meshFiles = list.filter(f => MESH_EXT.test(f.name)), pics = list.filter(f => PICTURE.test(f.name));
-  if (!meshFiles.length) { const f = list.find(g => /\.json$/i.test(g.name)) || list.find(g => !/\.mtl$/i.test(g.name) && !PICTURE.test(g.name)); if (f) return open ? openFile(f) : importFile(f); return toast('MTL files and pictures only hold colours: pick them together with their OBJ file, or drop the whole export folder'); }
+  if (!meshFiles.length) { const f = list.find(g => /\.json$/i.test(g.name)) || list.find(g => !/\.mtl$/i.test(g.name) && !PICTURE.test(g.name)); if (f) return open ? openFile(f) : importFile(f); if (pics.length && !mtls.length) { for (const p of pics) await addPicture(p); return; } return toast('MTL files and pictures only hold colours: pick them together with their OBJ file, or drop the whole export folder'); } // pictures on their own become reference images
   for (const f of meshFiles) await importMeshFile(f, mtls, pics);
 }
 // the files in a drop, going into dropped folders (a Mineways export keeps its textures in a folder beside the OBJ)
@@ -577,6 +655,16 @@ export function bindPanel() {
   }
   document.querySelectorAll('#skMode button').forEach(b => b.onclick = () => { st.sketch.mode = b.dataset.v; emit('ui'); });
   // build walls: a checkbox puts the wall up through the bed's centre and shows where it stands, to move it
+  // reference images
+  $('refAdd').onclick = () => $('refFile').click();
+  $('refFile').onchange = async () => { const fs = [...$('refFile').files]; $('refFile').value = ''; for (const f of fs) await addPicture(f); };
+  $('refList').onclick = e => { const b = e.target.closest('button'), card = e.target.closest('.refCard'); if (!b || !card) return; refAction(+card.dataset.id, b.dataset.act || null, b.dataset.v || null); };
+  $('refList').onchange = e => { const el = e.target, card = el.closest('.refCard'); if (card && el.dataset.k) refField(+card.dataset.id, el); };
+  $('refList').oninput = e => { const el = e.target, card = el.closest('.refCard'); if (card && el.dataset.k === 'op') refField(+card.dataset.id, el); };
+  $('rsApply').onclick = applyRefScale;
+  $('rsLen').onchange = applyRefScale;
+  $('rsCancel').onclick = () => { if (st.refScale) toolById('refscale').cancel(); };
+  on('refScaleReady', () => { if (document.pointerLockElement) document.exitPointerLock(); $('rsLen').disabled = false; $('rsLen').value = ''; setTimeout(() => $('rsLen').focus(), 0); });
   $('wallX').onchange = () => { st.walls.x = $('wallX').checked; emit('ui'); };
   $('wallY').onchange = () => { st.walls.y = $('wallY').checked; emit('ui'); };
   $('wallXAt').onchange = () => { const v = numLen('wallXAt'); if (v !== null && isFinite(v)) st.walls.xAt = v; emit('ui'); };

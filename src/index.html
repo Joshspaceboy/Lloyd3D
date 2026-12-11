@@ -157,6 +157,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .seg button{height:36px;border:0;background:var(--field);cursor:pointer;font-size:14px}
 .seg button.on{background:var(--acc);color:#1a0d02;font-weight:500}
 .seg button.on.h{background:var(--hole);color:#1d0503}
+.seg.seg3{grid-template-columns:repeat(3,1fr)}
+.refCard{border:1px solid var(--edge);border-radius:10px;padding:8px;margin-bottom:8px}
+.refHead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.refHead img{width:40px;height:40px;object-fit:cover;border-radius:6px;flex:none}
+.refHead span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refCard input[type=range]{width:100%}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
 .btn{height:40px;border-radius:9px;border:1px solid #363c45;background:#20242a;cursor:pointer;font-size:14px}
 .btn:hover{border-color:#59616d}
@@ -221,6 +227,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
     <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
     <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div data-for="refscale" id="refScaleF">
+      <div class="f2"><label class="fl" title="The real distance between the two points you clicked"><span>Real distance <span class="u">mm</span></span><input class="inp" id="rsLen" type="number" step="any" min="0"></label><label class="fl"><span>On the picture now</span><input class="inp" id="rsNow" disabled></label></div>
+      <div class="btns"><button class="btn" id="rsApply">Scale picture</button><button class="btn" id="rsCancel">Cancel</button></div>
+    </div>
     <div data-for="mold chisel" id="penToolF">
       <div class="seg" id="penType"><button data-v="ball" title="A round pen: smooth, rounded strokes">Ball</button><button data-v="cube" title="A square pen: square-edged strokes">Cube</button><button data-v="disc" title="A flat round pen: wide, shallow strokes">Disc</button><button data-v="blade" title="A thin flat pen: sharp, narrow strokes">Blade</button></div>
       <div class="f2"><label class="fl" title="How big the pen is (Alt+scroll)"><span>Size <span class="u">mm</span></span><input class="inp" id="penSize" type="number" step="any" min="0.4"></label><label class="fl" title="How far the pen sinks into the surface: more is a deeper cut, or a stroke more sunk into the part"><span>Depth <span class="u">mm</span></span><input class="inp" id="penDepth" type="number" step="any" min="0"></label></div>
@@ -350,6 +360,14 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <label class="ck"><input type="checkbox" id="wallY"> Y wall (runs front–back)</label>
     <div class="f2" id="wallYF" hidden><label class="fl" title="Where the wall stands, left to right: 0 = through the bed's centre"><span>At X <span class="u">mm</span></span><input class="inp" id="wallYAt" type="number" step="any"></label></div>
     <p class="hint">A see-through wall to build against: shapes, sketches, lines and points land on it like on the floor. It is a helper only, never part of the model or the export.</p>
+  </section>
+
+  <section>
+    <h2>Reference images <small>not printed</small></h2>
+    <div id="refList"></div>
+    <div class="btns"><button class="btn" id="refAdd" title="PNG, JPG, WebP, GIF, BMP or SVG. You can also drop pictures on the window">Add picture…</button></div>
+    <input type="file" id="refFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" multiple hidden>
+    <p class="hint">Pin a photo, drawing or blueprint in the world at a set size and trace over it with any tool: clicks land on it like on a build wall. Set its size by typing it, or with Scale by two points (two points you know the real distance between, like the ends of a ruler in the photo). Saved with the project, never printed.</p>
   </section>
 
   <section>

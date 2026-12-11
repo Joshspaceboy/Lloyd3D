@@ -1,6 +1,6 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
-import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, blendPartners, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson } from './model.js';
+import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, blendPartners, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson, images, imageKeys, imagesJson, loadImagesJson } from './model.js';
 import { solidGeo, unionGeometries, unionColoured } from './geom.js';
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
@@ -30,23 +30,25 @@ export function loadPrefs(knownTools) {
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} saveMeshes(); }
 
-/* imported meshes (and imported fonts, keyed 'font:' + key) are too big for localStorage: autosave keeps them in
-   IndexedDB, one record per key */
+/* imported meshes (and imported fonts, keyed 'font:' + key, and reference pictures, keyed 'img:' + key) are too big
+   for localStorage: autosave keeps them in IndexedDB, one record per key */
 const DB = 'lloyd3d', STORE = 'meshes';
 const openDb = () => new Promise((ok, no) => { if (!window.indexedDB) return no(new Error('no IndexedDB')); const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const stored = new Set(); let warnedDb = false;
 async function saveMeshes() {
-  const keys = [...meshKeys(doc.parts), ...fontKeys(doc.parts).map(k => 'font:' + k)].filter(k => !stored.has(k) && (k.startsWith('font:') ? fonts.has(k.slice(5)) : meshes.has(k))); if (!keys.length) return;
+  const keys = [...meshKeys(doc.parts), ...fontKeys(doc.parts).map(k => 'font:' + k), ...imageKeys(doc.refs).map(k => 'img:' + k)].filter(k => !stored.has(k) && libOf(k).lib.has(libOf(k).k)); if (!keys.length) return;
   keys.forEach(k => stored.add(k));
-  try { const db = await openDb(), tx = db.transaction(STORE, 'readwrite'); keys.forEach(k => tx.objectStore(STORE).put(k.startsWith('font:') ? fonts.get(k.slice(5)) : meshes.get(k), k)); await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); }); db.close(); }
+  try { const db = await openDb(), tx = db.transaction(STORE, 'readwrite'); keys.forEach(k => tx.objectStore(STORE).put(libOf(k).lib.get(libOf(k).k), k)); await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); }); db.close(); }
   catch (e) { keys.forEach(k => stored.delete(k)); if (!warnedDb) { warnedDb = true; emit('toast', 'Imported meshes can\'t be kept in this browser between visits: use File > Save project to keep them'); } }
 }
+// which library a stored record belongs to, and its key there
+const libOf = key => { const s = String(key); return s.startsWith('font:') ? { lib: fonts, k: s.slice(5) } : s.startsWith('img:') ? { lib: images, k: s.slice(4) } : { lib: meshes, k: s }; };
 // boot: bring back the meshes the saved model uses, and drop any the model no longer uses
 export async function loadSavedMeshes(d) {
-  const want = new Set([...meshKeys(d.parts), ...d.parts.filter(p => p.type === 'text' && /^f/.test(p.font || '')).map(p => 'font:' + p.font)]); if (!window.indexedDB) return;
+  const want = new Set([...meshKeys(d.parts), ...d.parts.filter(p => p.type === 'text' && /^f/.test(p.font || '')).map(p => 'font:' + p.font), ...(Array.isArray(d.refs) ? d.refs : []).map(r => 'img:' + r.img)]); if (!window.indexedDB) return;
   try {
     const db = await openDb(), tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
-    await new Promise(ok => { const r = st.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); if (want.has(c.key)) { const isFont = String(c.key).startsWith('font:'), lib = isFont ? fonts : meshes, k = isFont ? c.key.slice(5) : c.key; if (!lib.has(k)) lib.set(k, c.value); stored.add(c.key); } else c.delete(); c.continue(); }; r.onerror = () => ok(); });
+    await new Promise(ok => { const r = st.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); if (want.has(c.key)) { const { lib, k } = libOf(c.key); if (!lib.has(k)) lib.set(k, c.value); stored.add(c.key); } else c.delete(); c.continue(); }; r.onerror = () => ok(); });
     db.close();
   } catch (e) {}
 }
@@ -191,13 +193,13 @@ export async function exportFiles(ids) {
 
 /* project files: the whole document as JSON (.lloyd3d.json) */
 // a project file: the document plus the triangles of any imported meshes its parts use
-const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d, meshes: meshesJson(meshKeys(d.parts)), fonts: fontsJson(fontKeys(d.parts)) }, null, 1);
+const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d, meshes: meshesJson(meshKeys(d.parts)), fonts: fontsJson(fontKeys(d.parts)), images: imagesJson(imageKeys(d.refs)) }, null, 1);
 export const projectJson = () => wrapProject(JSON.parse(snapshot()));
 export function saveProject() { saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
 // a project file holding only the selected parts (with the holes attached to them), the palette, bed and patterns
 export function selectionJson(ids) {
   const parts = clipboardOf(ids); if (!parts.length) return null;
-  const d = JSON.parse(snapshot()); d.parts = parts; d.nextId = Math.max(...parts.map(p => p.id)) + 1; return wrapProject(d);
+  const d = JSON.parse(snapshot()); d.parts = parts; d.nextId = Math.max(...parts.map(p => p.id)) + 1; d.refs = []; return wrapProject(d);
 }
 export function saveSelection(ids) {
   const j = selectionJson(ids); if (!j) return emit('toast', 'Select parts first, then save the selection');
@@ -205,7 +207,7 @@ export function saveSelection(ids) {
 }
 // the document inside a project file's text, or null when it isn't a valid Lloyd3D project; its meshes join the library
 export function parseProject(text) {
-  try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; if (!validDoc(d)) return null; if (j.meshes) loadMeshesJson(j.meshes); if (j.fonts) loadFontsJson(j.fonts); return d; } catch (e) { return null; }
+  try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; if (!validDoc(d)) return null; if (j.meshes) loadMeshesJson(j.meshes); if (j.fonts) loadFontsJson(j.fonts); if (j.images) loadImagesJson(j.images); return d; } catch (e) { return null; }
 }
 
 // Saves through the Claude artifact downloads capability when present, otherwise a normal browser download.

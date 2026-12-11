@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf, blendPartners, matVec } from './model.js';
+import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
@@ -355,6 +355,47 @@ export function wallHit(R) {
   };
   if (s.x) test(new V3(0, 0, 1), -s.xAt, 0, w / 2);
   if (s.y) test(new V3(1, 0, 0), s.yAt, 2, d / 2);
+  return best;
+}
+
+/* reference images (doc.refs): pictures pinned in the world to trace over, see-through, with a thin frame; the aim
+   lands on them (aim.js) but they are not part of the model. One lying flush on the plate is drawn just above it and
+   left to the floor for aiming, so placing on it is placing on the plate. */
+const refGroup = new THREE.Group(); scene.add(refGroup);
+const textures = new Map(); // image key -> THREE.Texture, made once
+let refKey = '';
+function textureOf(key) {
+  if (!textures.has(key)) { const im = images.get(key); if (!im) return null; const t = new THREE.TextureLoader().load(im.url); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; textures.set(key, t); }
+  return textures.get(key);
+}
+const onPlate = r => r.face === 'top' && Math.abs(r.c[1]) < 0.01;
+export function showRefs() {
+  const refs = doc.refs || [], key = JSON.stringify(refs) + [...new Set(refs.map(r => r.img))].map(k => images.has(k)).join(); if (key === refKey) return; refKey = key;
+  for (const o of [...refGroup.children]) { refGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); }
+  for (const [k, t] of [...textures]) if (!refs.some(r => r.img === k)) { t.dispose(); textures.delete(k); }
+  for (const r of refs) {
+    if (r.hidden) continue;
+    const map = textureOf(r.img), w = r.w, h = r.w * r.a, F = refFrame(r), g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ map, color: map ? 0xffffff : 0x888888, transparent: true, opacity: r.op ?? 0.6, side: THREE.DoubleSide, depthWrite: false, depthTest: !r.over, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
+    const pic = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); pic.userData.ref = r.id; if (r.flip) pic.scale.x = -1;
+    const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([new V3(-w / 2, -h / 2, 0), new V3(w / 2, -h / 2, 0), new V3(w / 2, h / 2, 0), new V3(-w / 2, h / 2, 0)]), new THREE.LineBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: !r.over }));
+    g.add(pic, frame); g.children.forEach(o => { o.raycast = () => {}; o.renderOrder = r.over ? 9 : 1; });
+    g.matrixAutoUpdate = false; g.matrix.makeBasis(new V3(...F.u), new V3(...F.v), new V3(...F.n)).setPosition(F.c[0], F.c[1] + (onPlate(r) ? 0.02 : 0), F.c[2]);
+    g.userData.ref = r.id; refGroup.add(g);
+  }
+}
+// where the ray (three.js Ray) first meets a shown reference image (not one flush on the plate): { point, n (facing the
+// ray's start), distance, ref (its id) } or null
+export function refHit(R) {
+  let best = null;
+  for (const r of doc.refs || []) {
+    if (r.hidden || onPlate(r)) continue;
+    const F = refFrame(r), n = new V3(...F.n), den = n.dot(R.direction); if (Math.abs(den) < 1e-9) continue;
+    const c = new V3(...F.c), t = c.clone().sub(R.origin).dot(n) / den; if (t <= 0) continue;
+    const p = R.origin.clone().addScaledVector(R.direction, t), d = p.clone().sub(c);
+    if (Math.abs(d.dot(new V3(...F.u))) > r.w / 2 + 1e-6 || Math.abs(d.dot(new V3(...F.v))) > r.w * r.a / 2 + 1e-6) continue;
+    if (!best || t < best.distance) best = { point: p, n: den < 0 ? n.clone() : n.clone().negate(), distance: t, ref: r.id };
+  }
   return best;
 }
 
