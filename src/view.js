@@ -330,7 +330,8 @@ export function showWalls() {
   const add = (len, at, along) => { // along: 'x' runs left-right (plane z = at), 'z' runs front-back (plane x = at)
     const g = new THREE.Group(), mesh = new THREE.Mesh(new THREE.PlaneGeometry(len, h), new THREE.MeshBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
     mesh.raycast = () => {}; g.add(mesh);
-    const lines = []; // grid lines every 10 mm from the bed centre for (let u = -Math.floor(len / 20) * 10; u <= len / 2 + 1e-6; u += 10) lines.push(new V3(u, -h / 2, 0), new V3(u, h / 2, 0));
+    const lines = []; // a square grid, a line every 10 mm (1 cm): upright lines from the bed centre out, level lines from the plate up
+    for (let u = -Math.floor(len / 20) * 10; u <= len / 2 + 1e-6; u += 10) lines.push(new V3(u, -h / 2, 0), new V3(u, h / 2, 0));
     for (let v = 0; v <= h + 1e-6; v += 10) lines.push(new V3(-len / 2, v - h / 2, 0), new V3(len / 2, v - h / 2, 0));
     g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines), new THREE.LineBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.35, depthWrite: false })));
     if (along === 'x') g.position.set(0, h / 2, at); else { g.position.set(at, h / 2, 0); g.rotation.y = Math.PI / 2; }

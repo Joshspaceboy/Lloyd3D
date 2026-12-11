@@ -6,6 +6,8 @@ export default async ({ page, L, wait, click, parts, check }) => {
   const near = (a, b, e = 0.05) => Math.abs(a - b) < e;
   check('the walls start off, with their position fields hidden', !(await L('__lloyd.st.walls.x')) && await L("document.getElementById('wallXF').hidden && document.getElementById('wallYF').hidden"));
   await page.check('#wallX'); await wait(150);
+  const gl = await L('__lloyd.wallLines()');
+  check('the wall has a square centimetre grid (upright and level lines every 10 mm: 25 across a 256 mm bed, 26 up it)', gl.length === 1 && gl[0].vertical === 25 && gl[0].horizontal === 26, JSON.stringify(gl));
   check('ticking X wall puts it up, centred, and shows where it stands', (await L('__lloyd.st.walls.x')) === true && (await L('__lloyd.st.walls.xAt')) === 0 && await L("!document.getElementById('wallXF').hidden") && (await L("document.getElementById('wallXAt').value")) === '0');
   await page.fill('#wallXAt', '-40'); await page.press('#wallXAt', 'Enter'); await wait(150);
   check('its position can be typed (printer Y -40 = world z 40)', (await L('__lloyd.st.walls.xAt')) === -40);
