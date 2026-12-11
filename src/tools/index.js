@@ -14,6 +14,7 @@ import pattern from './pattern.js';
 import measure from './measure.js';
 import erase from './erase.js';
 import scale from './scale.js';
+import line from './line.js';
 import { partById, typeName } from '../model.js';
 import { st, prefs } from '../state.js';
 import { cancelHold } from '../ops.js';
@@ -21,7 +22,7 @@ import { invalidateGhost } from '../view.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
 
-export const TOOLS = [select, move, shape, drill, push, scale, paint, face, brush, spray, pattern, measure, erase];
+export const TOOLS = [select, move, shape, line, drill, push, scale, paint, face, brush, spray, pattern, measure, erase];
 export const toolById = id => TOOLS.find(t => t.id === id);
 // tools that share one hotbar slot (named by the first): press the slot key again for the next, hold it for a wheel.
 // The Shape tool works the same way with its shapes (shape.js).
@@ -38,6 +39,10 @@ export function setTool(id) { if (st.held) cancelHold(); st.tool = id; if (group
 export function pick() {
   const h = cast({ holes: true }); const p = h && h.pid ? partById(h.pid) : null; if (!p) return;
   if (p.kind === 'solid') st.active = p.color;
+  if (p.type === 'line') { // a line: its settings into the Line tool
+    ['curve', 'prof', 'th', 'ft', 'sag', 'ends'].forEach(k => { if (p[k] !== undefined) st.line[k] = p[k]; }); st.line.loop = !!p.loop;
+    if (p.kind === 'solid') st.active = p.color; st.hole = p.kind === 'hole'; if (st.tool !== 'line') setTool('line'); emit('ui'); return emit('toast', `Picked the line's settings and slot ${st.active + 1}`);
+  }
   if (p.type === 'poly' || p.type === 'mesh') { emit('ui'); return emit('toast', `Picked slot ${st.active + 1} (${p.type === 'mesh' ? 'an imported mesh' : 'an editable solid'} has no size to copy)`); }
   let id = p.type;
   if (p.type === 'box') st.box = p.s.slice(); else if (p.type === 'prism') st.prism = { d: p.d, h: p.h, axis: p.axis, sides: p.sides };

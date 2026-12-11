@@ -2,6 +2,7 @@
 // except moving a held part, which is recorded as a single step when it is dropped.
 import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, addMesh, meshes, nearestSlot, SLOTS, addFont } from './model.js';
 import { textSize, readFont } from './text.js';
+import { lineBounds } from './curves.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -24,7 +25,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'wall', 'open', 'blend', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'wall', 'open', 'blend', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -53,7 +54,7 @@ function copyShape(t, s, f, c) {
   t.p = mirrorP(s.p, f, c);
   if (oneWay(s)) { const m = mirrorTurn(s, f), r = rotOf(m.T); if (r.every(v => Math.abs(v) < 1e-6)) delete t.rot; else t.rot = r; mapPaint(t, w => matVec(m.paint, w)); return; }
   if (t.rot) t.rot = mirrorRot(t.rot, f);
-  if (t.type === 'mesh' || t.type === 'text') { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
+  if (t.type === 'mesh' || t.type === 'text' || t.type === 'line') { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
   mapPaint(t, w => [w[0] * f[0], w[1], w[2] * f[1]]);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
   if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
@@ -147,7 +148,7 @@ export function pushPull(aim, dir) {
     return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step)));
   }
   commit(() => {
-    if (p.type === 'mesh' || p.type === 'text') { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
+    if (p.type === 'mesh' || p.type === 'text' || p.type === 'line') { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
     if (Array.isArray(p.s) || p.axis === AX[k]) {
       const lk = Array.isArray(p.s) ? 's' : p.type === 'torus' ? 't' : 'h', cur = lk === 's' ? p.s[k] : p[lk], nv = r3(cur + dir * step); if (nv < 0.1) return;
       if (lk === 's') p.s[k] = nv; else p[lk] = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
@@ -229,7 +230,7 @@ export function fixInches(id) {
 // sized parts: { w, d, h } printer size (and e, roundness); round parts: { dia, h, axis } (and d2, a cone's top Ø;
 // a torus takes h as its ring thickness). Keeps the minimum corner in place; a turned part keeps its centre.
 function setSize(p, v) {
-  if (p.type === 'mesh') { const c = p.sc || [1, 1, 1], want = [v.w, v.h, v.d]; p.sc = c.map((s, i) => Math.sign(s || 1) * want[i] / p.ms[i]); return; }
+  if (p.type === 'mesh' || p.type === 'line') { const c = p.sc || [1, 1, 1], want = [v.w, v.h, v.d]; p.sc = c.map((s, i) => Math.sign(s || 1) * want[i] / p.ms[i]); return; }
   if (Array.isArray(p.s)) p.s = [v.w, v.h, v.d];
   else { p.d = v.dia; if (p.type === 'torus') p.t = Math.min(v.h, r3(v.dia / 2 - 0.05)); else p.h = v.h; if (v.axis) p.axis = v.axis; }
   if (p.type === 'prism' && v.sides >= 3) p.sides = Math.round(v.sides);
@@ -248,7 +249,7 @@ export function clearStretch(id) {
 }
 // hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
 export function setHollow(ids, wall, open) {
-  const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text'].includes(p.type) && !p.locked); if (!ps.length) return;
+  const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text', 'line'].includes(p.type) && !p.locked); if (!ps.length) return;
   commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
 }
 // smooth blend radius in mm on solids (0 removes it)
@@ -302,6 +303,7 @@ export function pasteParts(list, hit, keep = false) {
 function grownBy(p, fit) {
   const q = JSON.parse(JSON.stringify(p)); delete q.wall; delete q.open; // the pocket is the whole outside shape
   if (Array.isArray(q.s)) q.s = q.s.map(v => r3(v + 2 * fit));
+  else if (q.type === 'line') { q.th = r3(q.th + 2 * fit); if (q.pth) q.pth = q.pth.map(v => r3(v + 2 * fit)); if (q.ft) q.ft = r3(q.ft + 2 * fit); tidyLine(q); }
   else if (q.type === 'mesh' || q.type === 'text') { const sc = q.sc || [1, 1, 1]; q.sc = sc.map((v, i) => v * (q.ms[i] * Math.abs(v) + 2 * fit) / Math.max(1e-6, q.ms[i] * Math.abs(v))); }
   else if (q.type === 'poly') { const e = ext(p); q.v = q.v.map(w => w.map((x, i) => r3(x * (e[i] + 2 * fit) / (e[i] || 1)))); }
   else if (q.type === 'torus') { q.d = r3(q.d + 2 * fit); q.t = r3(q.t + 2 * fit); }
@@ -411,7 +413,7 @@ function stretchShape(p, u, f) {
   if (j < 0) return false; // not along one of the part's own axes (a turned part in a group)
   const pj = w => { const n = w.slice(); n[j] *= f; return n; };
   if (Array.isArray(p.s)) { p.s[j] = r3(Math.max(0.1, p.s[j] * f)); mapPaint(p, pj); return true; }
-  if (p.type === 'mesh' || p.type === 'text') { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
+  if (p.type === 'mesh' || p.type === 'text' || p.type === 'line') { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
   const ax = AX.indexOf(p.axis), stretchBy = () => { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => Math.abs(v - 1) < 1e-6)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; };
   // along the axis: a ring's tube goes oval, and so does a capsule pushed shorter than it is wide (or already squashed)
   if (j === ax && (p.type === 'torus' || (p.type === 'capsule' && ((p.sc && p.sc[j] !== 1) || Math.max(p.h, p.d) * f < p.d)))) return stretchBy();
@@ -471,6 +473,7 @@ function scalePart(p, f, pivot) {
   if (Array.isArray(p.s)) p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
   else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
   else if (p.type === 'mesh') { p.sc = (p.sc || [1, 1, 1]).map(v => +(v * f).toFixed(6)); if (p.sc.every(v => v === 1)) delete p.sc; }
+  else if (p.type === 'line') { p.pts = p.pts.map(w => w.map(x => r3(x * f))); p.th = r3(Math.max(0.1, p.th * f)); if (p.pth) p.pth = p.pth.map(v => r3(Math.max(0.1, v * f))); if (p.ft) p.ft = r3(Math.max(0.1, p.ft * f)); p.ms = p.ms.map(v => +(v * f).toFixed(4)); } // the line itself grows, so its thickness stays true
   else if (p.type === 'text') { p.fs = r3(Math.max(0.1, p.fs * f)); p.h = r3(Math.max(0.1, p.h * f)); p.ms = p.ms.map(v => +(v * f).toFixed(4)); } // the letters themselves grow, so their sizes stay true
   else { p.d = r3(Math.max(0.1, p.d * f)); ['h', 't'].forEach(k => { if (p[k] !== undefined) p[k] = r3(Math.max(0.1, p[k] * f)); }); if (p.d2) p.d2 = r3(p.d2 * f); }
 }
@@ -485,6 +488,56 @@ export function scaleParts(ids, f) {
 export function scaleHeld(f) {
   const hp = partById(st.held.id); if (!hp) return; const pivot = bottomCentre(bbox(hp));
   [hp, ...kids(hp.id)].forEach(p => scalePart(p, f, pivot)); syncFrom([hp.id, ...kids(hp.id).map(k => k.id)]); changed();
+}
+
+/* lines (Line tool): points pts relative to p, which stays at the centre of the line's bounding box; ms = that box's
+   size before sc (like text), so moving, scaling, mirroring and pockets treat a line like any sized part */
+const scl1 = (p, w) => p.sc ? w.map((x, i) => x / p.sc[i]) : w; // undo a part's stretch on a vector
+function tidyLine(p) {
+  const b = lineBounds(p), c = b.min.map((v, i) => (v + b.max[i]) / 2), wc = matVec(p.rot ? rotMat(p.rot) : ID3, p.sc ? c.map((v, i) => v * p.sc[i]) : c);
+  p.pts = p.pts.map(w => w.map((x, j) => r3(x - c[j]))); p.p = p.p.map((v, j) => r3(v + wc[j]));
+  p.ms = b.max.map((v, i) => +(v - b.min[i]).toFixed(4)); mapPaint(p, w => w.map((x, j) => x - c[j]));
+}
+// a new line from world points (spec: the line's settings with pts in world mm); returns the spec ready for addPart
+export function lineSpec(spec) {
+  const q = JSON.parse(JSON.stringify(spec)); q.type = 'line'; q.p = [0, 0, 0]; tidyLine(q); return q;
+}
+// the Line settings of a line part (curve, prof, th, loop, sag, ft, ends); a new thickness scales every point's own
+export function setLine(ids, v) {
+  const ps = ids.map(partById).filter(p => p && p.type === 'line' && !p.locked); if (!ps.length) return;
+  commit(() => ps.forEach(p => {
+    if (v.th > 0 && v.th !== p.th) { if (p.pth) p.pth = p.pth.map(x => r3(x * v.th / p.th)); p.th = r3(v.th); }
+    for (const k of ['curve', 'prof', 'ends']) if (v[k]) p[k] = v[k];
+    if (v.loop !== undefined) { if (v.loop) p.loop = true; else delete p.loop; }
+    if (v.sag > 1) p.sag = r3(v.sag); if (v.ft > 0) p.ft = r3(v.ft);
+    tidyLine(p);
+  }));
+}
+// E on a line's point: a new point right after it, one step further along the line (past the end it extends the
+// line); returns the new point's component so it can be selected and moved
+export function extrudeLinePoint(c, dist) {
+  const p = partById(c.pid); if (!p || p.type !== 'line') return null; if (p.locked) { emit('toast', 'That part is locked'); return null; }
+  const P = p.pts, i = c.i, last = i === P.length - 1, o = last ? P[i - 1] : P[i + 1];
+  const d = o ? P[i].map((x, k) => last ? x - o[k] : o[k] - x) : [1, 0, 0], L = Math.hypot(...d) || 1;
+  const step = last ? dist : Math.min(dist, L / 2), w = P[i].map((x, k) => x + d[k] / L * step);
+  commit(() => { p.pts.splice(i + 1, 0, w); if (p.pth) p.pth.splice(i + 1, 0, p.pth[i]); tidyLine(p); });
+  return { pid: p.id, k: 'v', i: i + 1 };
+}
+// remove points from lines (a line keeps at least 2)
+export function deleteLinePoints(comps) {
+  const ids = [...new Set(comps.map(c => c.pid))].map(partById).filter(p => p && p.type === 'line');
+  if (ids.some(p => p.locked)) return emit('toast', 'That part is locked');
+  if (ids.some(p => p.pts.length - comps.filter(c => c.pid === p.id).length < 2)) return emit('toast', 'A line needs at least 2 points (Delete the whole line by double-clicking it first)');
+  commit(() => ids.forEach(p => { const gone = new Set(comps.filter(c => c.pid === p.id).map(c => c.i)); p.pts = p.pts.filter((_, i) => !gone.has(i)); if (p.pth) p.pth = p.pth.filter((_, i) => !gone.has(i)); tidyLine(p); }));
+}
+// one point's own thickness (Ø mm); f scales it instead when given (Alt+scroll)
+export function setPointThickness(comps, d, f) {
+  const ps = [...new Set(comps.map(c => c.pid))].map(partById).filter(p => p && p.type === 'line' && !p.locked); if (!ps.length) return;
+  commitMerged('pth:' + comps.map(c => c.pid + ':' + c.i).join(), () => ps.forEach(p => {
+    const t = p.pth ? p.pth.slice() : p.pts.map(() => p.th);
+    comps.filter(c => c.pid === p.id).forEach(c => { t[c.i] = r3(Math.max(0.1, f ? t[c.i] * f : d)); });
+    if (t.every(v => v === p.th)) delete p.pth; else p.pth = t; tidyLine(p);
+  }));
 }
 
 /* components (faces, edges, corners; see model.js). Sliding a box face straight along its normal keeps the box,
@@ -509,6 +562,11 @@ const along = (delta, n) => { const L = Math.hypot(...delta), d = delta[0] * n[0
 const compIdx = (p, c) => c.k === 'f' ? polyOf(p).f[c.i] : c.k === 'e' ? c.i : [c.i];
 // move the components cs of part p by delta (world mm); p is edited in place
 function editComps(p, cs, delta) {
+  if (p.type === 'line') { // a line's points: the move in the line's own frame (unturned, unstretched)
+    const R = p.rot ? rotMat(p.rot) : null, d0 = R ? matVec(T3(R), delta) : delta, d = scl1(p, d0);
+    new Set(cs.filter(c => c.k === 'v').map(c => c.i)).forEach(i => { if (p.pts[i]) p.pts[i] = p.pts[i].map((x, j) => x + d[j]); });
+    tidyLine(p); return;
+  }
   if (cs.length === 1 && cs[0].k === 'f' && ['box', 'prism', 'cyl', 'cone'].includes(p.type)) {
     const c = cs[0], n0 = p.type === 'box' ? [0, 1, 2].map(k => k === c.i >> 1 ? (c.i & 1 ? 1 : -1) : 0) : c.i < 2 ? axisRot(p.axis, [0, c.i ? 1 : -1, 0]) : null, n = n0 && rotP(p, n0);
     const d = n && along(delta, n);

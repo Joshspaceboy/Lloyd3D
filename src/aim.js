@@ -4,7 +4,7 @@ import { st } from './state.js';
 import { canvas, pickables, gizmoPickables, handles } from './view.js';
 import { cam, reach } from './camera.js';
 import { axisN } from './grid.js';
-import { partById, polyOf, CAPPED } from './model.js';
+import { partById, polyOf, CAPPED, compPts } from './model.js';
 import { pickGeo } from './geom.js';
 
 const V3 = THREE.Vector3;
@@ -65,6 +65,11 @@ const pickMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicM
 let pickKey = '', pickFaces = [];
 export function castComp(opts = {}, facesOnly = false) {
   const hit = cast(opts), p = hit && hit.pid ? partById(hit.pid) : null; if (!p) return { hit, comp: null };
+  if (p.type === 'line') { // a line's points (within 12 px of the cursor); elsewhere on it, the whole line
+    const m = aimPx(); let best = null, bd = 12;
+    if (m) p.pts.forEach((w, i) => { const q = compPts(p, { k: 'v', i }), s = toScreen(q.pts[0]), d = Math.hypot(s[0] - m[0], s[1] - m[1]); if (s[2] < 1 && d < bd) { bd = d; best = { pid: p.id, k: 'v', i }; } });
+    return { hit, comp: best };
+  }
   const key = JSON.stringify(p, (k, v) => k === 'paint' ? undefined : v); // paint doesn't change faces (and can be large)
   if (key !== pickKey) { pickKey = key; pickMesh.geometry.dispose(); const g = pickGeo(p); pickMesh.geometry = g ? g.geo : new THREE.BufferGeometry(); pickFaces = g ? g.faceOf : null; }
   if (!pickFaces) return { hit, comp: null }; // a smooth shape: no faces, edges or corners to pick

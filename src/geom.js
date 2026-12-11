@@ -6,10 +6,12 @@ import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
-import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes } from './model.js';
 import { layoutText } from './text.js';
+import { sampleLine, isClosed, vec } from './curves.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -19,6 +21,7 @@ export function geoOf(p, grow = 0) {
   let g;
   if (p.type === 'mesh') g = meshGeo(p, grow);
   else if (p.type === 'text') g = textGeo(p, grow);
+  else if (p.type === 'line') g = lineGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
@@ -60,6 +63,83 @@ function textGeo(p, grow) {
     textBase.set(key, base); if (textBase.size > 64) { const old = textBase.keys().next().value; textBase.get(old).dispose(); textBase.delete(old); }
   }
   return placeBase(p, base, grow);
+}
+/* Line parts (Line tool): the curve (curves.js) sampled into a path, a cross-section (profile) ring at each sample
+   turned with the path (rotation-minimising frames, so a flat ribbon doesn't twist), and each pair of neighbouring
+   rings joined as one convex piece (their hull). Where the path bends sharply the pieces meet at a joint (a ball for a
+   round line), and round lines get round ends. All the pieces are joined in Manifold, so a line that crosses itself
+   (a knot) is still one watertight solid. */
+// ring corners in the profile's own plane (u along the frame's normal, v along its binormal), for radius r
+function profile2d(q, r, rMax) {
+  if (q.prof === 'square') return [[-r, -r], [r, -r], [r, r], [-r, r]];
+  if (q.prof === 'flat') { const t = (q.ft || 1) / 2; return [[-t, -r], [t, -r], [t, r], [-t, r]]; }
+  if (q.prof === 'tri') return [0, 1, 2].map(k => { const a = k * 2 * Math.PI / 3; return [r * Math.cos(a), r * Math.sin(a)]; }); // point up (along the normal), flat side down
+  const n = Math.max(12, Math.min(48, Math.ceil(2 * Math.PI * rMax / 0.5 / 4) * 4)), out = [];
+  for (let k = 0; k < n; k++) { const a = 2 * Math.PI * k / n; out.push([r * Math.cos(a), r * Math.sin(a)]); }
+  return out;
+}
+// turn v about unit axis a by angle t (Rodrigues)
+const rotAbout = (v, a, t) => { const c = Math.cos(t), s = Math.sin(t), d = vec.dot(a, v); return vec.add(vec.add(vec.mul(v, c), vec.mul(vec.cross(a, v), s)), vec.mul(a, d * (1 - c))); };
+// carry normal n from direction a to direction b (the smallest turn)
+function transport(n, a, b) { const ax = vec.cross(a, b), s = vec.len(ax), c = vec.dot(a, b); if (s < 1e-9) return c > 0 ? n : vec.mul(n, -1); return rotAbout(n, vec.mul(ax, 1 / s), Math.atan2(s, c)); }
+// the convex pieces of a line as lists of points (around the part's origin); grow thickens it (cutters)
+export function linePieces(q, grow = 0) {
+  const S = sampleLine(q).map(s => ({ ...s, r: s.r + grow / 2 })), closed = isClosed(q), m = S.length, rMax = Math.max(...S.map(s => s.r));
+  const round = !q.prof || q.prof === 'round', ball = (c, r, n0, t0) => { // a ball of radius r at c (its rings lined up with frame n0, t0)
+    const out = [], b0 = vec.cross(t0, n0), lat = 8, P = profile2d(q, 1, r);
+    for (let i = 1; i < lat; i++) { const a = Math.PI * i / lat - Math.PI / 2, cr = Math.cos(a) * r, h = Math.sin(a) * r; for (const [u, v] of P) out.push(vec.add(c, vec.add(vec.mul(t0, h), vec.add(vec.mul(n0, u * cr), vec.mul(b0, v * cr))))); }
+    out.push(vec.add(c, vec.mul(t0, r)), vec.add(c, vec.mul(t0, -r))); return out;
+  };
+  if (m === 1) return [ball(S[0].p, S[0].r, [0, 1, 0], [1, 0, 0])];
+  const segs = closed ? m : m - 1, dir = k => vec.unit(vec.sub(S[(k + 1) % m].p, S[k].p)), D = []; for (let k = 0; k < segs; k++) D.push(dir(k));
+  // a normal per segment, carried along the path; a loop spreads the left-over twist evenly so it closes cleanly
+  const up = Math.abs(D[0][1]) < 0.95 ? [0, 1, 0] : [1, 0, 0], N = [vec.unit(vec.sub(up, vec.mul(D[0], vec.dot(up, D[0]))))];
+  for (let k = 1; k < segs; k++) N.push(vec.unit(transport(N[k - 1], D[k - 1], D[k])));
+  if (closed && segs > 2) {
+    const back = vec.unit(transport(N[segs - 1], D[segs - 1], D[0])), tw = Math.atan2(vec.dot(vec.cross(back, N[0]), D[0]), vec.dot(back, N[0]));
+    for (let k = 1; k < segs; k++) N[k] = rotAbout(N[k], D[k], tw * k / segs);
+  }
+  const ringAt = (c, r, t, n) => { const nn = vec.unit(vec.sub(n, vec.mul(t, vec.dot(n, t)))), b = vec.cross(t, nn); return profile2d(q, r, rMax).map(([u, v]) => vec.add(c, vec.add(vec.mul(nn, u), vec.mul(b, v)))); };
+  // the ring a segment uses at sample k: square to the segment at a sharp bend, else square to the averaged direction
+  const bend = k => { const kin = (k - 1 + segs) % segs; return (closed || (k > 0 && k < m - 1)) && vec.dot(D[kin], D[k % segs]) < Math.cos(Math.PI / 60) && (S[k].sharp || vec.dot(D[kin], D[k % segs]) < Math.cos(Math.PI / 6)); };
+  const ringFor = (k, seg) => {
+    const kk = k % m, inside = closed || (kk > 0 && kk < m - 1);
+    if (!inside || bend(kk)) return ringAt(S[kk].p, S[kk].r, D[seg], N[seg]);
+    const kin = (kk - 1 + segs) % segs, t = vec.unit(vec.add(D[kin], D[kk % segs])); return ringAt(S[kk].p, S[kk].r, t, vec.add(N[kin], N[kk % segs]));
+  };
+  const pieces = [];
+  for (let k = 0; k < segs; k++) pieces.push([...ringFor(k, k), ...ringFor(k + 1, k)]);
+  for (let k = 0; k < m; k++) if ((closed || (k > 0 && k < m - 1)) && bend(k)) { // a joint fills the outside of the bend
+    const kin = (k - 1 + segs) % segs, a = ringAt(S[k].p, S[k].r, D[kin], N[kin]), b = ringAt(S[k].p, S[k].r, D[k % segs], N[k % segs]);
+    pieces.push(round ? [...a, ...b, ...ball(S[k].p, S[k].r, N[kin], D[kin])] : [...a, ...b]);
+  }
+  if (!closed && round && q.ends !== 'flat') { // round ends: half a ball on each end, lined up with the end ring
+    const cap = (k, seg, sgn) => { const c = S[k].p, r = S[k].r, t = vec.mul(D[seg], sgn); return [...ringAt(c, r, D[seg], N[seg]), ...ball(c, r, N[seg], t).filter(w => vec.dot(vec.sub(w, c), t) >= -1e-9)]; };
+    pieces.push(cap(0, 0, -1), cap(m - 1, segs - 1, 1));
+  }
+  return pieces;
+}
+const lineBase = new Map(); // shape key -> surface, built once (kept small: the newest 64)
+export const lineKey = (q, grow = 0) => JSON.stringify([q.pts, q.curve, q.th, q.pth, q.loop, q.sag, q.prof, q.ft, q.ends, grow]);
+function lineGeo(p, grow) {
+  const key = lineKey(p, grow); let base = lineBase.get(key);
+  if (!base) {
+    if (!M) return linePreview(p, grow); // no engine: the quick tube (fine to look at; holes may not cut it cleanly)
+    const keep = []; const track = o => (keep.push(o), o);
+    try {
+      const u = track(M.Manifold.union(linePieces(p, grow).map(pts => track(M.Manifold.hull(pts))))), out = u.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 1]; v[k * 3 + 2] = vp[k * np + 2]; }
+      base = creasedMesh(v, out.triVerts, Math.PI / 4);
+    } finally { keep.forEach(o => o.delete()); }
+    lineBase.set(key, base); if (lineBase.size > 64) { const old = lineBase.keys().next().value; lineBase.get(old).dispose(); lineBase.delete(old); }
+  }
+  return placeBase(p, base, 0);
+}
+// a quick look at a line while it is being drawn: each piece drawn as its own convex hull (three.js), around the origin
+export function linePreview(q, grow = 0) {
+  const geos = linePieces(q, grow).map(pts => new ConvexGeometry(pts.map(w => new V3(...w))));
+  const g = mergeGeometries(geos.map(x => x.toNonIndexed ? (x.index ? x.toNonIndexed() : x) : x).map(x => { x.deleteAttribute('uv'); return x; }), false); geos.forEach(x => x.dispose());
+  return g || new THREE.BufferGeometry();
 }
 // a base surface (around the origin) scaled by the part's sc (or grown for a pocket); a mirrored scale turns the
 // triangles round so they still face out
@@ -140,7 +220,7 @@ function shapeGeo(p) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text'].includes(p.type)) return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line'].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
@@ -291,7 +371,7 @@ function cutPart(p, hs, tri) {
   return { geo, slots };
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
-const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al];
+const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
@@ -413,8 +493,8 @@ export function solidGeo(p, holes, partners = []) {
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
-  const many = geo.attributes.position.count > 450000;
-  const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended ? BLEND_CREASE * 180 / Math.PI : 25) };
+  const many = geo.attributes.position.count > 450000 || (p.type === 'line' && (!p.prof || p.prof === 'round')); // ... nor does a round line (like a sphere, it has no edges)
+  const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
   cache.set(p.id, entry); return entry;
 }
 export const cachedGeo = id => cache.get(id);

@@ -1,6 +1,6 @@
 // input: keyboard, mouse and pointer lock. Routes clicks to the active tool; holds no tool logic.
 import * as THREE from 'three';
-import { st, prefs, selIds, selectOnly, walker } from './state.js';
+import { st, prefs, selIds, selectOnly, selectComps, walker } from './state.js';
 import { setWalk, walkKey, walkScale } from './walk.js';
 import { kids, groupBox, twinIds, compsCentre, clipboardOf, SLOTS } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
@@ -8,7 +8,7 @@ import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick, GROUPS, groupTool } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop, cancelScale } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop, cancelScale, deleteLinePoints, extrudeLinePoint } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById } from './model.js';
 import { on, emit } from './events.js';
@@ -196,7 +196,11 @@ export function bindInput() {
     else if (k === 'y') redo();
     else if (k === 'f') frame();
     else if (k === 'm') { if (e.shiftKey) st.sym.y = !st.sym.y; else st.sym.x = !st.sym.x; emit('ui'); emit('toast', `Symmetry ${[st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean).join(' + ') || 'off'}`); }
+    else if (k === 'backspace' && toolById(st.tool).back && toolById(st.tool).back()) return; // a tool's last step back (Line: the last point)
+    else if ((k === 'delete' || k === 'backspace') && st.comps.length && st.comps.every(c => c.k === 'v' && (partById(c.pid) || {}).type === 'line')) { deleteLinePoints(st.comps); selectComps([]); emit('ui'); }
     else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); else if (st.comps.length) emit('toast', 'Double-click to select the whole part, then Delete removes it'); }
+    else if (k === 'e' && toolById(st.tool).extrude && toolById(st.tool).extrude()) return; // a tool's own E (Line: a point straight out)
+    else if (k === 'e' && st.comps.length && st.comps.every(c => c.k === 'v' && (partById(c.pid) || {}).type === 'line')) { const c = extrudeLinePoint(st.comps[st.comps.length - 1], st.snap ? curGrid() : 1); if (c) { selectComps([c]); emit('ui'); } } // a line's point: a new point after it
     else if (k === 'e') { if (st.comps.length) { st.comps = st.comps.filter(c => c.k === 'f'); extrudeFaces(st.comps, st.snap ? curGrid() : 1); } else emit('toast', 'Pick a face with the Select tool, then E extrudes it'); }
     else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
     else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }
@@ -206,6 +210,7 @@ export function bindInput() {
       if (st.held) drop(); else if (st.selSet.size || st.comps.length) { selectOnly(null); emit('ui'); }
     }
     else if (k === 'escape') {
+      if (!gdrag && !gest && toolById(st.tool).cancel && toolById(st.tool).cancel()) return; // a tool drops what it has in progress
       if (gdrag) { gdrag = null; cancelDrag(); }
       else if (gest) { gest = null; if (st.held) cancelHold(); if (st.scaling) cancelScale(); st.boxSel = null; emit('boxsel', null); }
       else if (st.held) cancelHold(); else if (st.selSet.size || st.comps.length) { selectOnly(null); emit('ui'); }

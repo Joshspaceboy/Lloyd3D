@@ -5,7 +5,7 @@
 import { doc, partById, ext, bbox, groupBox, compPts, compName } from '../model.js';
 import { st, selectOnly, toggleSelect, selIds, selectComps, toggleComp, compKey } from '../state.js';
 import { setGhost, ghostBox, ghostComp } from '../view.js';
-import { pickUp, drop, cancelHold, scaleParts, scaleHeld, taperComps } from '../ops.js';
+import { pickUp, drop, cancelHold, scaleParts, scaleHeld, taperComps, setPointThickness } from '../ops.js';
 import { castComp, aimPx, toScreen, pointer } from '../aim.js';
 import { emit } from '../events.js';
 import { partName, ACCENT, scaleFactor, gizmoTip, carryAim } from './shared.js';
@@ -44,6 +44,10 @@ export default {
     const pick = castComp({ holes: true }), { comp } = pick, p = pickedPart(pick);
     if (!p) { setGhost('', null); return []; }
     if (p.locked) { setGhost('', null); return [partName(p)]; }
+    if (!comp && p.type === 'line') { // a line: its points show, so you can aim at one
+      const pts = p.pts.map((_, i) => compPts(p, { k: 'v', i }).pts[0]);
+      setGhost('sl' + p.id + JSON.stringify(pts), g => { ghostBox(g, bbox(p), ACCENT); ghostComp(g, { pts }, ACCENT); }); return [partName(p), 'click a point to pick it · click elsewhere for the whole line'];
+    }
     if (!comp) { setGhost('sw' + p.id + JSON.stringify(bbox(p)), g => ghostBox(g, bbox(p), ACCENT)); return [partName(p), 'click selects the whole part (a curved shape has no faces to pick)']; }
     const q = compPts(p, comp);
     setGhost('sc' + compKey(comp) + JSON.stringify(q && q.pts), g => { if (q) ghostComp(g, q, ACCENT); });
@@ -80,6 +84,7 @@ export default {
   // Alt+scroll: taper the selected components, or resize the carried part or the selected parts
   scroll(dir) {
     if (st.held) { const hp = partById(st.held.id); if (hp) scaleHeld(scaleFactor(Math.max(...ext(hp)), dir)); return; }
+    if (st.comps.length && st.comps.every(c => c.k === 'v' && (partById(c.pid) || {}).type === 'line')) return setPointThickness(st.comps, 0, dir > 0 ? 1.1 : 1 / 1.1); // a line's points: their own thickness
     if (st.comps.length) { const L = compsSize(); return L > 0 ? taperComps(st.comps, scaleFactor(L, dir)) : emit('toast', 'Taper needs a face or an edge'); }
     const ids = selIds(); if (!ids.length) return emit('toast', 'Select something first, then Alt+scroll');
     const bb = groupBox(ids); scaleParts(ids, scaleFactor(Math.max(...bb.max.map((v, i) => v - bb.min[i])), dir));

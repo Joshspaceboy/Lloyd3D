@@ -51,7 +51,7 @@ export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : p.type === 'text' ? typeof p.txt === 'string' && Array.isArray(p.ms) : true));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : p.type === 'text' ? typeof p.txt === 'string' && Array.isArray(p.ms) : p.type === 'line' ? Array.isArray(p.pts) && p.pts.length >= 1 && Array.isArray(p.ms) : true));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -81,9 +81,9 @@ export const ROUND = ['cyl', 'prism'];
 // oval ring or a flattened cone is exact. Sizes (d, d2, h, t) are before the stretch.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule'];
-export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text'];
+export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
-  mesh: 'Imported mesh', text: 'Text', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
+  mesh: 'Imported mesh', text: 'Text', line: 'Line', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 /* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning
@@ -122,7 +122,7 @@ const sclAbs = (p, w) => p.sc ? w.map((v, i) => v * Math.abs(p.sc[i])) : w;
 // extents before rot is applied
 export function extSquare(p) {
   if (Array.isArray(p.s)) return p.s.slice();
-  if (p.type === 'mesh' || p.type === 'text') return sclAbs(p, p.ms);
+  if (p.type === 'mesh' || p.type === 'text' || p.type === 'line') return sclAbs(p, p.ms);
   if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
@@ -189,6 +189,7 @@ export const CAPPED = ['cyl', 'cone'];
 export function compPts(p, c) {
   if (!p) return null;
   const W = w => w.map((x, j) => x + p.p[j]);
+  if (p.type === 'line') { const w = c.k === 'v' && p.pts[c.i]; return w ? { pts: [W(rotP(p, scl(p, w)))], n: null, idx: [c.i] } : null; } // a line's points
   if (CAPPED.includes(p.type)) {
     if (c.k !== 'f' || !(c.i >= 0 && c.i <= 2)) return null;
     const rOf = y => (y < 0 || p.type === 'cyl' ? p.d : p.d2 || 0) / 2;
@@ -207,7 +208,7 @@ export function compsCentre(comps) {
   return pts.length ? [0, 1, 2].map(i => pts.reduce((s, w) => s + w[i], 0) / pts.length) : null;
 }
 export const compName = c => { const p = partById(c.pid), n = p ? (p.kind === 'hole' ? 'hole' : typeName(p).toLowerCase()) + ' ' + p.id : '?';
-  return (c.k === 'v' ? 'Corner' : c.k === 'e' ? 'Edge' : p && CAPPED.includes(p.type) ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
+  return (c.k === 'v' ? (p && p.type === 'line' ? `Point ${c.i + 1}` : 'Corner') : c.k === 'e' ? 'Edge' : p && CAPPED.includes(p.type) ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
 // copies of parts for the clipboard: the parts plus the holes attached to them. Mirror links are kept only when
 // the whole mirror group is copied.
 export function clipboardOf(ids) {

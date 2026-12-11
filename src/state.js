@@ -15,7 +15,10 @@ export const st = {
     supersphere: { s: [20, 20, 20], e: 0.4 }, superellipse: { s: [20, 10, 20], e: 0.4 },
     text: { txt: 'Lloyd3D', font: 'montserrat', fs: 10, h: 2, al: 'c', turn: 0 } },
   hollow: { wall: 0, open: 'top' }, // Shape tool: hollow what you place (wall mm, 0 = solid; open 'top', 'both' or 'none')
-  pivot: 'base',     // Shape tool: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there
+  pivot: 'base',     // Shape and Line tools: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there
+  // Line tool: settings for the next line (part fields, model.js) and the line being drawn: { pts (world), pth, nrm }
+  line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round' },
+  lineDraft: null,
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V
@@ -54,7 +57,7 @@ export function toggleComp(c) { const k = compKey(c), had = st.comps.some(x => c
 export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = st.comps.filter(keep); }
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
-export const DEFAULT_HOTBAR = ['select', 'shape', null, null, 'push', 'drill', 'scale', 'paint', 'measure'];
+export const DEFAULT_HOTBAR = ['select', 'shape', 'line', null, 'push', 'drill', 'scale', 'paint', 'measure'];
 export const DEFAULT_PLATE_COLOR = '#7a5c30';
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
 export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, known: [] };

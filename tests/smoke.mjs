@@ -367,10 +367,10 @@ check('export builds a zip with 3MF and STL', zipOk);
 await page.click('#ovh'); await wait(300);
 check('overhang check runs', /triangle|No overhangs/.test(await L("document.getElementById('warn').textContent")));
 
-await page.dragAndDrop('#toolChips .chip-tool[data-t="erase"]', '#bar .slot[data-i="2"]'); await wait(150);
-check('dragging a tool onto an empty slot places it', (await L('__lloyd.prefs.hotbar[2]')) === 'erase');
-await page.dragAndDrop('#bar .slot[data-i="2"]', '#toolChips'); await wait(150);
-check('dragging a slot back to the list empties it', (await L('__lloyd.prefs.hotbar[2]')) === null);
+await page.dragAndDrop('#toolChips .chip-tool[data-t="erase"]', '#bar .slot[data-i="3"]'); await wait(150);
+check('dragging a tool onto an empty slot places it', (await L('__lloyd.prefs.hotbar[3]')) === 'erase');
+await page.dragAndDrop('#bar .slot[data-i="3"]', '#toolChips'); await wait(150);
+check('dragging a slot back to the list empties it', (await L('__lloyd.prefs.hotbar[3]')) === null);
 
 await L("__lloyd.setView('fly')"); await wait(300);
 const cm = await L('__lloyd.st.cursorMode');
