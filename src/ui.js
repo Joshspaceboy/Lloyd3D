@@ -249,13 +249,18 @@ function syncPaintPanel() {
 }
 
 /* floating coordinate box beside the move gizmo: ref = the world point it shows (the selection's minimum corner,
-   or the selected components' centre), what = its label */
+   or the selected components' centre), what = its label. Selected parts also show their size (the Scale tool's box:
+   a single turned part along its own sides) and a single part its rotation, both editable. */
 export function showCoordBox(ref, scr, what) {
   const box = $('coord'); if (!ref) { box.hidden = true; return; }
-  $('coordWhat').textContent = what;
+  $('coordWhat').textContent = what; $('coordWhat').title = what;
+  const ids = st.comps.length ? [] : selIds(), F = ids.length ? boxFrame(ids) : null, one = ids.length === 1 ? partById(ids[0]) : null;
+  $('coordSize').hidden = !F; if (F) [0, 2, 1].forEach((k, i) => setLen('cs' + 'xyz'[i], 2 * F.e[k]));
+  $('coordTurn').hidden = !one; if (one) rotToPrinter(one.type === 'poly' ? null : one.rot).forEach((v, i) => setVal('cr' + 'xyz'[i], v));
   box.hidden = false;
-  // below and right of the gizmo centre, where no arrow points
-  box.style.left = Math.max(8, Math.min(scr[0] + 30, window.innerWidth - box.offsetWidth - 8)) + 'px';
+  // below and right of the gizmo centre, where no arrow points, and clear of the side panel
+  const pr = $('panel').getBoundingClientRect(), right = !$('panel').hidden && pr.width ? pr.left : window.innerWidth;
+  box.style.left = Math.max(8, Math.min(scr[0] + 30, right - box.offsetWidth - 8)) + 'px';
   box.style.top = Math.max(8, Math.min(scr[1] + 56, window.innerHeight - box.offsetHeight - 160)) + 'px';
   const P = toPrinter(ref); setLen('cx', P[0]); setLen('cy', P[1]); setLen('cz', P[2]);
 }
@@ -424,6 +429,15 @@ export function bindPanel() {
     const bb = groupBox(ids); ops.moveParts(ids, [x - bb.min[0], z - bb.min[1], -(y + bb.max[2])]);
   };
   ['px', 'py', 'pz'].forEach(id => $(id).onchange = () => { const m = selMin(); moveSelTo(lenField('px', m[0]), lenField('py', m[1]), lenField('pz', m[2])); });
+  // the coordinate box's size and rotation rows: the same as typing in the Scale tool or the part panel
+  ['csx', 'csy', 'csz'].forEach((id, i) => $(id).onchange = () => {
+    const ids = selIds(), F = ids.length ? boxFrame(ids) : null, k = [0, 2, 1][i]; if (!F) return;
+    const v = lenField(id, 2 * F.e[k]); if (!(v > 0)) return syncPanel(); ops.scaleSelTo(ids, k, v, false);
+  });
+  ['crx', 'cry', 'crz'].forEach(id => $(id).onchange = () => {
+    const p = partById(st.sel); if (!p) return; const a = ['crx', 'cry', 'crz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
+    ops.turnPart(p.id, rotFromPrinter(a));
+  });
   ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => {
     if (!st.comps.length) { const m = selMin(); return moveSelTo(lenField('cx', m[0]), lenField('cy', m[1]), lenField('cz', m[2])); }
     // components: move them so their centre lands on the typed point

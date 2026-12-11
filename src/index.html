@@ -96,9 +96,12 @@ button,input,select{font:inherit;color:inherit}
 .locked #cross{display:block}
 #boxSel{position:fixed;border:1.5px dashed #ffb070;background:rgba(255,122,26,.08);pointer-events:none;z-index:3}
 #boxSel[hidden]{display:none}
-#coord{position:absolute;width:236px;padding:8px 10px 2px;z-index:2}
-#coord .ct{font-size:12px;color:var(--mute);margin-bottom:4px}
-#coord .inp{height:34px}
+#coord{position:absolute;width:226px;padding:5px 7px 6px;z-index:2}
+#coord .cr{display:grid;grid-template-columns:60px repeat(3,minmax(0,1fr));gap:3px;align-items:center;margin-top:3px}
+#coord .ch{margin-top:0;font-size:11px;color:var(--mute);text-align:center}
+#coord .cl{font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#coord .inp{height:24px;padding:0 4px;font-size:12px;border-radius:6px;-moz-appearance:textfield;appearance:textfield}
+#coord .inp::-webkit-inner-spin-button,#coord .inp::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .locked #coord input{pointer-events:none;opacity:.75}
 #wheel{position:absolute;left:50%;top:50%;width:240px;height:240px;margin:-120px 0 0 -120px;border-radius:50%;background:rgba(14,16,19,.82);border:1px solid var(--edge);pointer-events:none}
 #wheel .wi{position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:2px;padding:8px 10px;border-radius:12px;font-size:13px;color:#cfd4da}
@@ -114,9 +117,11 @@ button,input,select{font:inherit;color:inherit}
 <div id="cross"></div>
 <div id="wheel" hidden aria-label="Tool wheel"></div>
 <div id="boxSel" hidden></div>
-<div id="coord" class="glass" hidden aria-label="Selection position">
-  <div class="ct"><span id="coordWhat">Min corner</span> (<span class="u">mm</span>)</div>
-  <div class="f3"><label class="fl">X<input class="inp" id="cx" type="number" step="any"></label><label class="fl">Y<input class="inp" id="cy" type="number" step="any"></label><label class="fl">Z<input class="inp" id="cz" type="number" step="any"></label></div>
+<div id="coord" class="glass" hidden aria-label="Selection position, size and rotation">
+  <div class="cr ch"><span class="cl"><span class="u">mm</span></span><span>X</span><span>Y</span><span>Z</span></div>
+  <div class="cr"><span class="cl" id="coordWhat">Min corner</span><input class="inp" id="cx" type="number" step="any" aria-label="X"><input class="inp" id="cy" type="number" step="any" aria-label="Y"><input class="inp" id="cz" type="number" step="any" aria-label="Z"></div>
+  <div class="cr" id="coordSize"><span class="cl" title="Size along X, Y and Z (a turned part: along its own sides); typing stretches it like the Scale tool">Size</span><input class="inp" id="csx" type="number" step="any" min="0.1" aria-label="Size X"><input class="inp" id="csy" type="number" step="any" min="0.1" aria-label="Size Y"><input class="inp" id="csz" type="number" step="any" min="0.1" aria-label="Size Z"></div>
+  <div class="cr" id="coordTurn"><span class="cl" title="Rotation in degrees about X, then Y, then Z">Rotate °</span><input class="inp" id="crx" type="number" step="any" aria-label="Rotate X"><input class="inp" id="cry" type="number" step="any" aria-label="Rotate Y"><input class="inp" id="crz" type="number" step="any" aria-label="Rotate Z"></div>
 </div>
 <div id="tip"></div>
 <div id="toast" role="status"></div>
