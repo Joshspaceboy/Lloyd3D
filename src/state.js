@@ -20,7 +20,7 @@ export const st = {
   line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round', thread: null },
   lineDraft: null,
   // Modeling tool: settings for the next model (part fields) and the model being drawn: { rows, nrm (world) }
-  modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6 },
+  modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6, lift: 0 }, // lift: how far the point being placed sits off the surface (E / Shift+E)
   modelDraft: null,
   // Sketch tool: settings (outline curve pc, mode pull or path, path curve, height h, twist tw, end scale sct) and the
   // sketch in progress: { stage outline/pull/path, o, n, u, v (its plane), pts (outline [u, v]), path (world) }

@@ -77,6 +77,7 @@ export default {
     D.pts.pop(); D.pth.pop(); D.nrm.pop(); if (!D.pts.length) st.lineDraft = null; emit('ui'); return true;
   },
   finish() { return finishLine(false); },
+  leave() { if (st.lineDraft) finishLine(false); }, // switching tools: finish the line, or drop a single point
   cancel() { if (!st.lineDraft) return false; st.lineDraft = null; emit('ui'); emit('toast', 'Line dropped'); return true; },
   // E: a new point one grid step straight out from the last one (along the surface it was placed on)
   extrude() {

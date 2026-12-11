@@ -12,7 +12,8 @@
 //   up(g, moved, e)      on release, instead of primary()
 //   finish()          -> optional: Enter; finish what the tool has in progress (a drawn line or surface) and return
 //                        true, or return false to let Enter drop a carried part or clear the selection
-//   cancel(), back(), extrude(), path() -> optional: Esc, Backspace, E and P; return true when the tool used the key
+//   cancel(), back(), extrude(shift), path() -> optional: Esc, Backspace, E (Shift+E) and P; return true when the tool used the key
+//   leave() -> optional: the tool is being switched away from; finish or drop what it has in progress (nothing is left half-drawn)
 import { st } from '../state.js';
 import { curGrid, placeCenter, surfaceAt } from '../grid.js';
 import { doc, partById, ext, bbox, compPts } from '../model.js';

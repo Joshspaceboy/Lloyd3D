@@ -167,6 +167,7 @@ export function rebuild() {
 
 /* ghost: see-through preview of the pending action. Rebuilt only when its key changes. */
 const ghost = new THREE.Group(); scene.add(ghost);
+export const ghostShown = () => ghost.children.length; // how many pieces the ghost has (tests)
 let ghostKey = '';
 export function invalidateGhost() { ghostKey = ''; }
 export function setGhost(key, make) {

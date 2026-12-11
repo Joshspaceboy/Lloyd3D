@@ -1,8 +1,9 @@
 // modeling tool: click points in rows; rows are joined to their neighbours into a surface (st.modeling: the surface
-// type, closed rows, caps, thickness). Enter ends a row and Enter again finishes the model; clicking a row's first
-// point closes it into a ring. E carries on straight out from the last point, or, right after a row, copies that row
-// one grid step out (stack rings into a vase). Right click or Backspace takes the last point back, Esc drops it all.
-// Finished models are parts (type model, model.js); the Select tool moves, adds and removes their points.
+// type, closed rows, caps, thickness, lift). Enter ends a row and Enter again finishes the model; clicking a row's first
+// point closes it into a ring. E lifts the point being placed one grid step off the surface (Shift+E lowers it), so
+// rows can be drawn in the air; it never adds a point. Right click or Backspace takes the last point back, Esc drops it
+// all, and switching tools finishes the model (or drops it if it can't make a surface yet). Finished models are parts
+// (type model, model.js); the Select tool moves, adds and removes their points.
 import { doc, partById } from '../model.js';
 import { st } from '../state.js';
 import { snapPt, surfaceAt, curGrid } from '../grid.js';
@@ -23,7 +24,8 @@ function pointAt(hit) {
   const d = D(), row = d && cur(), m = aimPx();
   if (row && row.length >= 3 && m) { const s = toScreen(row[0]); if (s[2] < 1 && Math.hypot(s[0] - m[0], s[1] - m[1]) < 12) return { w: row[0].slice(), n: d.nrm[d.nrm.length - 1][0], close: true }; }
   const part = hit.pid ? partById(hit.pid) : null, sf = st.follow ? surfaceAt(hit, part) : null;
-  return { w: (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3), n: sf ? sf.n : hit.n.toArray() };
+  const on = (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3), n = sf ? sf.n : hit.n.toArray(), up = st.modeling.lift || 0;
+  return { w: up ? on.map((v, k) => r3(v + n[k] * up)) : on, n, on }; // on: the surface point under it (w is lifted off it)
 }
 // the settings plus rows so far (and the point under the aim), with empty rows left out
 function draftWith(pt) {
@@ -32,9 +34,11 @@ function draftWith(pt) {
   return { ...st.modeling, rows: rows.filter(r => r.length), loop: st.modeling.loop || !!(pt && pt.close) };
 }
 const endRow = () => { D().rows.push([]); D().nrm.push([]); };
-function finishModel() {
+function finishModel(leaving) {
   const q = { ...st.modeling, rows: D().rows.filter(r => r.length) }, why = modelProblem(q);
-  if (why) { emit('toast', why); return true; }
+  delete q.lift;
+  if (why && leaving) { st.modelDraft = null; emit('toast', `Unfinished model dropped: ${why.charAt(0).toLowerCase() + why.slice(1)}`); return true; }
+  if (why) { emit('toast', `${why} · Esc drops it`); return true; }
   if (!q.loop) delete q.loop;
   const spec = { ...q, kind: st.hole ? 'hole' : 'solid', color: st.active, parent: st.hole && D().on ? D().on : null };
   st.modelDraft = null; addPart(modelSpec(spec)); emit('toast', `Model with ${q.rows.length} row${q.rows.length === 1 ? '' : 's'}`); return true;
@@ -43,20 +47,21 @@ const surfName = () => (SURFS.find(s => s.id === st.modeling.surf) || SURFS[0]).
 
 export default {
   id: 'modeling', name: 'Modeling',
-  get sub() { return surfName() + (st.hole ? ' · carve' : ''); },
-  hint: 'Click points to make a row; Enter ends the row, and the next clicks start the next one. Rows are joined into a surface; Enter on an empty row finishes. Clicking a row\'s first point closes it into a ring (closed rows make a solid). E carries on straight out from the last point, or right after a row copies it one grid step out. Right click (or Backspace) takes the last point back, Esc drops it all. Open surfaces get the thickness set here. Move the points of a finished model with the Select tool.',
+  get sub() { return surfName() + (st.hole ? ' · carve' : '') + (st.modeling.lift ? ` · ${fmtLen(st.modeling.lift)} ${unitLabel()} up` : ''); },
+  hint: 'Click points to make a row; Enter ends the row, and the next clicks start the next one. Rows are joined into a surface; Enter on an empty row finishes. Clicking a row\'s first point closes it into a ring (closed rows make a solid). E lifts the point you are placing one grid step off the surface (Shift+E lowers it), so you can draw rows in the air, one above another; the lift stays until you change it. Right click (or Backspace) takes the last point back, Esc drops it all, and switching tools finishes the model. Open surfaces get the thickness set here. Move the points of a finished model with the Select tool.',
   icon: '<path d="M4 17c4-2 8-2 16 0M4 11c4-2 8-2 16 0M4 5c4-2 8-2 16 0"/><path d="M6 4v13M12 3v13M18 4v13" opacity=".55"/>',
   castOpts: () => ({ holes: false }),
   aim(hit) {
     const pt = pointAt(hit), q = draftWith(pt), colour = st.hole ? HOLE_RED : doc.palette[st.active];
     const rowsShown = (D() ? D().rows : [[]]).map((r, k, all) => k === all.length - 1 && pt && !pt.close ? [...r, pt.w] : r).filter(r => r.length);
     const ok = !modelProblem(q);
-    setGhost('mdl' + JSON.stringify(q) + colour, rowsShown.length ? g => {
+    setGhost('mdl' + JSON.stringify(q) + colour + (pt && st.modeling.lift ? pt.on : ''), rowsShown.length ? g => {
       if (ok) ghostSolid(g, modelPreview(q), colour); // the surface so far
       rowsShown.forEach((r, k) => { if (r.length > 1) ghostSolid(g, linePreview({ pts: r, curve: 'straight', th: 0.35, prof: 'round', loop: q.loop && r.length >= 3 && k < rowsShown.length - (pt && !pt.close ? 1 : 0) }), ACCENT); });
       ghostComp(g, { pts: rowsShown.flat() }, ACCENT);
+      if (pt && !pt.close && st.modeling.lift) ghostSolid(g, linePreview({ pts: [pt.on, pt.w], curve: 'straight', th: 0.25, prof: 'round' }), ACCENT); // a stem down to the surface under the lifted point
     } : null);
-    const d = D(), th = `${surfName().toLowerCase()}${q.loop ? ', closed rows' : ''}, ${fmtLen(st.modeling.th)} ${unitLabel()} thick`;
+    const d = D(), lift = st.modeling.lift ? ` · lifted ${fmtLen(st.modeling.lift)} ${unitLabel()} (E higher, Shift+E lower)` : ' · E lifts the point', th = `${surfName().toLowerCase()}${q.loop ? ', closed rows' : ''}, ${fmtLen(st.modeling.th)} ${unitLabel()} thick${lift}`;
     if (!d) return hit ? ['Click to start the first row', th] : [];
     const r = cur(), rn = d.rows.length;
     if (pt && pt.close) return [`Click to close row ${rn} into a ring`, `${r.length} points`];
@@ -87,14 +92,13 @@ export default {
     return finishModel();
   },
   cancel() { if (!D()) return false; st.modelDraft = null; emit('ui'); emit('toast', 'Model dropped'); return true; },
-  // E: a point straight out from the last one; right after a row, a copy of that row one grid step out
-  extrude() {
-    const d = D(); if (!d) return false;
-    const step = st.snap ? curGrid() : 1, r = cur();
-    if (r.length) { const n = d.nrm[d.nrm.length - 1][r.length - 1]; r.push(r[r.length - 1].map((v, k) => r3(v + n[k] * step))); d.nrm[d.nrm.length - 1].push(n); emit('ui'); return true; }
-    if (d.rows.length < 2) return false;
-    const prev = d.rows[d.rows.length - 2], pn = d.nrm[d.nrm.length - 2], n = pn.reduce((a, v) => a.map((x, k) => x + v[k]), [0, 0, 0]), L = Math.hypot(...n) || 1;
-    d.rows[d.rows.length - 1] = prev.map(w => w.map((v, k) => r3(v + n[k] / L * step))); d.nrm[d.nrm.length - 1] = pn.slice(); endRow();
+  // switching tools: finish the model, or drop it if it can't make a surface yet (nothing is left half-drawn)
+  leave() { if (D()) { finishModel(true); emit('ui'); } },
+  // E: lift the point being placed one grid step off the surface; Shift+E lowers it (not below the surface). No point is added.
+  extrude(lower) {
+    const step = st.snap ? curGrid() : 1, m = st.modeling;
+    m.lift = r3(Math.max(0, (m.lift || 0) + (lower ? -step : step)));
+    emit('toast', m.lift ? `Points go ${fmtLen(m.lift)} ${unitLabel()} off the surface` : 'Points go on the surface');
     emit('ui'); return true;
   },
   // Alt+scroll: the thickness of open surfaces

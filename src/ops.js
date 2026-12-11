@@ -675,8 +675,10 @@ export function deleteLinePoints(comps) {
   if (ps.some(p => p.locked)) return emit('toast', 'That part is locked');
   const without = p => { const gone = new Set(comps.filter(c => c.pid === p.id).map(c => c.i)); let k = 0; const keep = () => !gone.has(k++);
     return p.type === 'line' ? { pts: p.pts.filter(keep), pth: p.pth && p.pth.filter((_, i) => !gone.has(i)) } : p.type === 'extrude' ? { path: p.path.filter(keep), prof: p.prof.filter(keep) } : { rows: p.rows.map(r => r.filter(keep)).filter(r => r.length) }; };
-  for (const p of ps) { const n = without(p); if (p.type === 'line' && n.pts.length < 2) return emit('toast', 'A line needs at least 2 points (Delete the whole line by double-clicking it first)'); const why = p.type === 'model' ? modelProblem({ ...p, ...n }) : p.type === 'extrude' && (n.path.length < 2 ? 'The path needs at least 2 points' : sweepProblem({ ...p, ...n })); if (why) return emit('toast', why); }
-  commit(() => ps.forEach(p => { Object.assign(p, without(p)); if (!p.pth) delete p.pth; tidyLine(p); }));
+  // a part left with too few points to make its shape is removed whole (with its holes), in the same undo step
+  const gone = new Set(ps.filter(p => { const n = without(p); return p.type === 'line' ? n.pts.length < 2 : p.type === 'model' ? !n.rows.length || modelProblem({ ...p, ...n }) : n.path.length < 2 || sweepProblem({ ...p, ...n }); }).map(p => p.id));
+  commit(() => { ps.filter(p => !gone.has(p.id)).forEach(p => { Object.assign(p, without(p)); if (!p.pth) delete p.pth; tidyLine(p); }); if (gone.size) doc.parts = doc.parts.filter(q => !gone.has(q.id) && !gone.has(q.parent)); });
+  if (gone.size) emit('toast', `${gone.size === 1 ? typeName(ps.find(p => gone.has(p.id))) + ' removed' : gone.size + ' parts removed'}: too few points were left to make it (undo brings it back)`);
 }
 // one point's own thickness (Ø mm); f scales it instead when given (Alt+scroll)
 export function setPointThickness(comps, d, f) {

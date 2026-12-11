@@ -27,7 +27,7 @@ import refscale from './refscale.js';
 import { partById, typeName } from '../model.js';
 import { st, prefs } from '../state.js';
 import { cancelHold } from '../ops.js';
-import { invalidateGhost } from '../view.js';
+import { setGhost } from '../view.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
 
@@ -42,7 +42,8 @@ export const slotOf = id => { const i = prefs.hotbar.indexOf(id); return i >= 0 
 
 // the tool a group's slot stands for right now: the one last picked in that group, else the group's first tool
 export const groupTool = head => st.groupPick[head] || head;
-export function setTool(id) { if (st.held) cancelHold(); st.tool = id; if (groupHead(id) !== id || GROUPS[id]) st.groupPick[groupHead(id)] = id; st.measure = []; invalidateGhost(); emit('ui'); }
+// switching tools: the tool being left finishes or drops what it has in progress (its leave()), and its ghost goes
+export function setTool(id) { if (st.held) cancelHold(); const was = toolById(st.tool); if (was && was.id !== id && was.leave) was.leave(); setGhost(null); st.tool = id; if (groupHead(id) !== id || GROUPS[id]) st.groupPick[groupHead(id)] = id; st.measure = []; emit('ui'); }
 
 // middle click: copy the aimed part's slot and size into the matching tool
 export function pick() {

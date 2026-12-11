@@ -1,5 +1,5 @@
 // Modeling tool: rows of points joined into surfaces and solids. Drawing rows and rings, Enter to end a row and
-// finish, E to copy a row out, taking points back; every surface type watertight; caps; carving; the part panel;
+// finish, E to lift the points of the next row, taking points back; every surface type watertight; caps; carving; the part panel;
 // editing a finished model's points with the Select tool; export, saving and undo
 export default async ({ page, L, wait, click, part, parts, select, check }) => {
   const info = id => L(`JSON.stringify(__lloyd.solidInfo(${id}))`).then(JSON.parse);
@@ -11,7 +11,7 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await L("__lloyd.setView('top'); __lloyd.setTool('modeling'); __lloyd.st.snap = true; __lloyd.redraw()"); await wait(300);
   check('its panel shows the surface settings', await L("!document.getElementById('modelToolF').hidden && document.getElementById('mdSurf').options.length === 7"));
 
-  // an open row on the base plate, copied straight up with E three times: a curved wall 1.6 mm thick
+  // an open row on the base plate, then the same row lifted three grid steps with E: a curved wall 1.6 mm thick
   const n0 = await parts();
   for (const w of [[-20, 5, 8], [0, 5, 12], [20, 5, 8]]) await click(w);
   await page.keyboard.press('Enter'); await wait(100);
@@ -19,28 +19,35 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await page.keyboard.press('Enter'); await wait(100);
   check('a single open row can\'t be finished yet (it says why)', (await parts()) === n0 && (await L('!!__lloyd.st.modelDraft')));
   for (let k = 0; k < 3; k++) await page.keyboard.press('e');
-  check('E right after a row copies it one step out', (await L('__lloyd.st.modelDraft.rows.length')) === 5);
-  await page.keyboard.press('Enter'); await wait(500);
+  const lift = await L('__lloyd.st.modeling.lift');
+  check('E lifts the point being placed and adds no point', lift > 0 && (await L('__lloyd.st.modelDraft.rows.length')) === 2 && (await L('__lloyd.st.modelDraft.rows[1].length')) === 0);
+  for (const w of [[-20, 5, 8], [0, 5, 12], [20, 5, 8]]) await click(w);
+  check('the next row\'s points go that far off the plate', (await L('JSON.stringify(__lloyd.st.modelDraft.rows[1].map(p => p[1]))')) === JSON.stringify([5 + lift, 5 + lift, 5 + lift]));
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await wait(500);
   const w = await last(), wb = await bb(w.id), wi = await info(w.id), hgt = wb.max[1] - wb.min[1];
-  check('Enter on an empty row finishes the model', (await parts()) === n0 + 1 && w.type === 'model' && w.rows.length === 4 && !w.loop, JSON.stringify(w).slice(0, 300));
+  check('Enter on an empty row finishes the model', (await parts()) === n0 + 1 && w.type === 'model' && w.rows.length === 2 && !w.loop, JSON.stringify(w).slice(0, 300));
   check('the wall rises straight up from the plate', hgt > 2 && Math.abs(wb.min[1] - 5) < 0.01, JSON.stringify(wb));
   // a curved wall ≈ 41 mm long (two 20.4 mm legs) × its height × 1.6 mm thick
   const wallVol = 2 * Math.hypot(20, 4) * hgt * 1.6;
   check('an open surface becomes a watertight solid of its thickness', wi.open === 0 && wi.vol > wallVol * 0.93 && wi.vol < wallVol * 1.07, `${wi.vol} vs ~${wallVol.toFixed(0)} ${JSON.stringify(wi)}`);
 
-  // a ring: 4 points, then clicking the first closes it; E stacks rings; both ends capped → a closed solid
+  // a ring: 4 points, then clicking the first closes it; a second ring lifted with E; both ends capped → a closed solid
+  for (let k = 0; k < 5; k++) await page.keyboard.press('Shift+E');
+  check('Shift+E lowers the lift back to the surface (never below it)', (await L('__lloyd.st.modeling.lift')) === 0);
   const n1 = await parts();
   for (const w2 of [[-15, 5, -2], [-5, 5, -2], [-5, 5, -10], [-15, 5, -10]]) await click(w2);
   await click([-15, 5, -2]); await wait(100);
   check('clicking a row\'s first point closes it into a ring', (await L('__lloyd.st.modeling.loop')) === true && (await L('__lloyd.st.modelDraft.rows.length')) === 2);
   await page.keyboard.press('e'); await page.keyboard.press('e');
+  for (const w2 of [[-15, 5, -2], [-5, 5, -2], [-5, 5, -10], [-15, 5, -10]]) await click(w2);
+  await click([-15, 5, -2]); await wait(100);
   // right click takes back: first the empty row (back into the last), then a point
   await page.keyboard.press('Backspace'); await wait(50);
-  check('Backspace on an empty row goes back into the row before', (await L('__lloyd.st.modelDraft.rows.length')) === 3);
+  check('Backspace on an empty row goes back into the row before', (await L('__lloyd.st.modelDraft.rows.length')) === 2);
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await wait(500);
   const rg = await last(), ri = await info(rg.id);
-  check('closed rings with both caps make a closed solid', (await parts()) === n1 + 1 && rg.loop === true && rg.rows.length === 3 && ri.open === 0 && ri.vol > 50, JSON.stringify(ri));
-  await L("__lloyd.st.modeling.loop = false");
+  check('closed rings with both caps make a closed solid', (await parts()) === n1 + 1 && rg.loop === true && rg.rows.length === 2 && ri.open === 0 && ri.vol > 50, JSON.stringify(ri));
+  await L("__lloyd.st.modeling.loop = false; __lloyd.st.modeling.lift = 0");
 
   // Select tool: a model's points are picked and moved; E adds a point in its row; Delete removes it
   await select([]); const p0 = await L(`(() => { const p = __lloyd.doc().parts.find(q => q.id === ${w.id}); return p.rows[0][1].map((v, i) => v + p.p[i]); })()`);
