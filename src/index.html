@@ -221,14 +221,19 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
     <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
     <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div data-for="modeling" id="modelToolF">
+      <div class="f2"><label class="fl">Surface<select class="inp" id="mdSurf"></select></label><label class="fl" title="How thick an open surface is (closed rows with both ends capped are solid)"><span>Thick <span class="u">mm</span></span><input class="inp" id="mdTh" type="number" step="any" min="0.2"></label></div>
+      <label class="ck" id="mdLoopL"><input type="checkbox" id="mdLoop"> Closed rows (each row is a ring)</label>
+      <div class="f2" id="mdCapsL"><label class="fl" title="Which end rings are filled in: both makes a solid, one makes a cup or vase, none a tube">Caps<select class="inp" id="mdCaps"></select></label></div>
+    </div>
     <div data-for="line" id="lineToolF">
       <div class="f2"><label class="fl">Curve<select class="inp" id="lnCurve"></select></label><label class="fl">Profile<select class="inp" id="lnProf"></select></label></div>
       <div class="f3"><label class="fl" title="How thick the line is (across a round or square line, the width of a flat one)"><span>Thick <span class="u">mm</span></span><input class="inp" id="lnTh" type="number" step="any" min="0.2"></label><label class="fl" id="lnFtL" title="How thin a flat line is"><span>Flat <span class="u">mm</span></span><input class="inp" id="lnFt" type="number" step="any" min="0.2"></label><label class="fl" id="lnSagL" title="How much longer than straight the hanging line is: 1.2 = 20% longer, so it sags more">Slack ×<input class="inp" id="lnSag" type="number" step="0.05" min="1.01"></label><label class="fl" id="lnEndsL">Ends<select class="inp" id="lnEnds"><option value="round">Round</option><option value="flat">Flat</option></select></label></div>
       <label class="ck"><input type="checkbox" id="lnLoop"> Closed loop (joins the last point to the first)</label>
     </div>
     <div data-for="shape line" class="seg" id="pivotRow" title="Where the shape goes relative to the point you aim at"><button id="pivBase">Rest on surface</button><button id="pivMid">Centre on point</button></div>
-    <div data-for="shape line" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
-    <div data-for="shape drill line" id="placeTurn">
+    <div data-for="shape line modeling" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
+    <div data-for="shape drill line modeling" id="placeTurn">
       <label class="ck"><input type="checkbox" id="followCk"> Follow curved and slanted surfaces</label>
       <div class="f3"><label class="fl">Tilt X °<input class="inp" id="tiltX" type="number" step="5"></label><label class="fl">Tilt Y °<input class="inp" id="tiltY" type="number" step="5"></label><label class="fl">Tilt Z °<input class="inp" id="tiltZ" type="number" step="5"></label></div>
     </div>
@@ -274,6 +279,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl" title="Height of the capital letters"><span>Letters <span class="u">mm</span></span><input class="inp" id="ptxFs" type="number" step="any" min="0.5"></label><label class="fl" title="How far the letters stand up (or cut in)"><span>Thick <span class="u">mm</span></span><input class="inp" id="ptxH" type="number" step="any" min="0.1"></label><label class="fl">Align<select class="inp" id="ptxAl"><option value="l">Left</option><option value="c">Centre</option><option value="r">Right</option></select></label></div>
     </div>
     <div class="f2" id="pMoreF"><label class="fl" id="pd2L"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="pd2" type="number" step="any" min="0"></label><label class="fl" id="peL" title="1 = round, lower = boxier">Roundness<input class="inp" id="pe" type="number" step="0.05" min="0.1" max="1"></label></div>
+    <div id="pModelF">
+      <div class="f2"><label class="fl">Surface<select class="inp" id="pmdSurf"></select></label><label class="fl" title="How thick an open surface is (closed rows with both ends capped are solid)"><span>Thick <span class="u">mm</span></span><input class="inp" id="pmdTh" type="number" step="any" min="0.2"></label></div>
+      <label class="ck" id="pmdLoopL"><input type="checkbox" id="pmdLoop"> Closed rows (each row is a ring)</label>
+      <div class="f2" id="pmdCapsL"><label class="fl" title="Which end rings are filled in: both makes a solid, one makes a cup or vase, none a tube">Caps<select class="inp" id="pmdCaps"></select></label></div>
+    </div>
     <div id="pLineF">
       <div class="f2"><label class="fl">Curve<select class="inp" id="plnCurve"></select></label><label class="fl">Profile<select class="inp" id="plnProf"></select></label></div>
       <div class="f3"><label class="fl" title="How thick the line is (across a round or square line, the width of a flat one)"><span>Thick <span class="u">mm</span></span><input class="inp" id="plnTh" type="number" step="any" min="0.2"></label><label class="fl" id="plnFtL" title="How thin a flat line is"><span>Flat <span class="u">mm</span></span><input class="inp" id="plnFt" type="number" step="any" min="0.2"></label><label class="fl" id="plnSagL" title="How much longer than straight the hanging line is: 1.2 = 20% longer, so it sags more">Slack ×<input class="inp" id="plnSag" type="number" step="0.05" min="1.01"></label><label class="fl" id="plnEndsL">Ends<select class="inp" id="plnEnds"><option value="round">Round</option><option value="flat">Flat</option></select></label></div>

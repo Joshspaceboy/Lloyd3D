@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners } from './model.js';
+import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
@@ -17,6 +17,7 @@ import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit } from './events.js';
 import { CURVES, PROFILES } from './curves.js';
+import { SURFS, CAPS } from './surfaces.js';
 
 const $ = id => document.getElementById(id);
 const DRILLS = [
@@ -128,6 +129,12 @@ function syncLineFields(pre, q) {
   setVal(pre + 'Sag', q.sag || 1.2); setVal(pre + 'Ends', q.ends || 'round'); $(pre + 'Loop').checked = !!q.loop;
   $(pre + 'FtL').hidden = q.prof !== 'flat'; $(pre + 'SagL').hidden = q.curve !== 'catenary'; $(pre + 'EndsL').hidden = !!(q.prof && q.prof !== 'round') || !!q.loop;
 }
+// a model's settings (the Modeling tool's, pre 'md', or a selected model's, pre 'pmd')
+function syncModelFields(pre, q) {
+  const s = q.surf || 'catmull', loft = ['catmull', 'bezier', 'flat'].includes(s);
+  setVal(pre + 'Surf', s); setLen(pre + 'Th', q.th || 1.6); $(pre + 'Loop').checked = !!q.loop; setVal(pre + 'Caps', q.caps || 'both');
+  $(pre + 'LoopL').hidden = !loft; $(pre + 'CapsL').hidden = !loft || !q.loop;
+}
 function lineFields(pre) {
   const th = numLen(pre + 'Th'), ft = numLen(pre + 'Ft'), sag = num(pre + 'Sag');
   return { curve: $(pre + 'Curve').value, prof: $(pre + 'Prof').value, ends: $(pre + 'Ends').value, loop: $(pre + 'Loop').checked, th: th > 0 ? th : null, ft: ft > 0 ? ft : null, sag: sag > 1 ? sag : null };
@@ -143,11 +150,11 @@ export function syncPanel() {
   // a group's slot shows its active tool (unless that tool also has a slot of its own)
   for (const h of Object.keys(GROUPS)) { const gs = $('bar').querySelector(`.slot[data-t="${h}"] svg`), cur = GROUPS[h].includes(st.tool) && !prefs.hotbar.includes(st.tool) ? st.tool : groupTool(h); if (gs) gs.innerHTML = toolById(cur).icon; }
   const ci = $('compInfo'); ci.hidden = !st.comps.length;
-  const lp = st.comps.length && st.comps.every(c => c.k === 'v' && (partById(c.pid) || {}).type === 'line'); // points of lines
+  const lp = st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type)), lineOnly = lp && st.comps.every(c => partById(c.pid).type === 'line'); // points of lines or models
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} ${lp ? 'points' : 'faces, edges or corners'}`) + ' selected. '
-    + (lp ? 'Drag the arrows (or type in the box) to move, E adds a point after it, Alt+scroll changes its thickness, Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
-  $('ptThF').hidden = !lp; if (lp) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
-  syncLineFields('ln', st.line);
+    + (lp ? 'Drag the arrows (or type in the box) to move, E adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
+  $('ptThF').hidden = !lineOnly; if (lineOnly) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
+  syncLineFields('ln', st.line); syncModelFields('md', st.modeling);
   document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
   const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
   setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
@@ -187,8 +194,9 @@ export function syncPanel() {
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
     setLen('px', mn[0]); setLen('py', mn[1]); setLen('pz', mn[2]);
     const sup = p.type === 'supersphere' || p.type === 'superellipse';
-    $('pBoxF').hidden = multi || !(Array.isArray(p.s) || p.type === 'mesh' || p.type === 'line');
+    $('pBoxF').hidden = multi || !(Array.isArray(p.s) || ['mesh', 'line', 'model'].includes(p.type));
     $('pLineF').hidden = !ids.every(id => (partById(id) || {}).type === 'line'); if (p.type === 'line') syncLineFields('pln', p);
+    $('pModelF').hidden = !ids.every(id => (partById(id) || {}).type === 'model'); if (p.type === 'model') syncModelFields('pmd', p);
     // an imported mesh: where it came from, how many triangles, whether it is closed, and the inch fix
     $('pMeshF').hidden = multi || p.type !== 'mesh';
     if (p.type === 'mesh') {
@@ -212,7 +220,7 @@ export function syncPanel() {
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
     $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
-    if (Array.isArray(p.s) || p.type === 'mesh' || p.type === 'line') { const s = sizePrinter(p.type === 'mesh' || p.type === 'line' ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
+    if (Array.isArray(p.s) || ['mesh', 'line', 'model'].includes(p.type)) { const s = sizePrinter(['mesh', 'line', 'model'].includes(p.type) ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     $('pcol').hidden = !multi && p.kind === 'hole';
@@ -501,7 +509,7 @@ export function bindPanel() {
   const sizeIn = () => {
     const p = partById(st.sel); if (!p) return;
     const e = p.e ? Math.min(1, Math.max(0.1, num('pe') || p.e)) : 0;
-    if (Array.isArray(p.s) || p.type === 'mesh' || p.type === 'line') { const s = sizePrinter(p.type === 'mesh' || p.type === 'line' ? extSquare(p) : p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h, e }); }
+    if (Array.isArray(p.s) || ['mesh', 'line', 'model'].includes(p.type)) { const s = sizePrinter(['mesh', 'line', 'model'].includes(p.type) ? extSquare(p) : p.s), w = lenField('pw', s[0]), d = lenField('pd', s[1]), h = lenField('ph', s[2]); if (!(w > 0 && d > 0 && h > 0)) return syncPanel(); ops.resizePart(p.id, { w, d, h, e }); }
     else {
       const dia = lenField('pdia', p.d), h = lenField('phh', p.type === 'torus' ? p.t : p.h), sides = p.type === 'prism' ? Math.round(num('psides')) : 0, d2 = p.type === 'cone' ? lenField('pd2', p.d2 || 0) : -1;
       if (!(dia > 0 && h > 0) || (p.type === 'prism' && !(sides >= 3 && sides <= 64)) || d2 === null) return syncPanel(); ops.resizePart(p.id, { dia, h, axis: $('pax').value, sides, d2 });
@@ -520,6 +528,15 @@ export function bindPanel() {
       const v = lineFields(pre);
       if (pre === 'ln') { for (const [k2, x] of Object.entries(v)) if (x !== null) st.line[k2] = x; emit('ui'); }
       else { const ids = selIds().filter(id => (partById(id) || {}).type === 'line'); if (ids.length) ops.setLine(ids, v); }
+    });
+  }
+  // Modeling settings: the tool's (for the next model) and a selected model's
+  for (const pre of ['md', 'pmd']) {
+    $(pre + 'Surf').innerHTML = SURFS.map(c => `<option value="${c.id}" title="${c.tip}">${c.name}</option>`).join(''); $(pre + 'Caps').innerHTML = CAPS.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+    ['Surf', 'Th', 'Loop', 'Caps'].forEach(k => $(pre + k).onchange = () => {
+      const th = numLen(pre + 'Th'), v = { surf: $(pre + 'Surf').value, caps: $(pre + 'Caps').value, loop: $(pre + 'Loop').checked, th: th > 0 ? th : null };
+      if (pre === 'md') { for (const [k2, x] of Object.entries(v)) if (x !== null) st.modeling[k2] = x; emit('ui'); }
+      else { const ids = selIds().filter(id => (partById(id) || {}).type === 'model'); if (ids.length) ops.setModel(ids, v); }
     });
   }
   $('ptTh').onchange = () => { const d = numLen('ptTh'); if (!(d > 0)) return syncPanel(); ops.setPointThickness(st.comps, d); };

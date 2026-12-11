@@ -2,7 +2,7 @@
 // Double-click (or Alt+click) picks the whole part and Alt+drag carries it; Ctrl+click adds or removes.
 // (Shift is left alone: it flies you down.) Shares hotbar slot 1 with Move.
 // Selected parts and components get the move arrows; E extrudes selected faces; Alt+scroll tapers them.
-import { doc, partById, ext, bbox, groupBox, compPts, compName } from '../model.js';
+import { doc, partById, ext, bbox, groupBox, compPts, compName, POINTED, pointsOf } from '../model.js';
 import { st, selectOnly, toggleSelect, selIds, selectComps, toggleComp, compKey } from '../state.js';
 import { setGhost, ghostBox, ghostComp } from '../view.js';
 import { pickUp, drop, cancelHold, scaleParts, scaleHeld, taperComps, setPointThickness } from '../ops.js';
@@ -44,9 +44,9 @@ export default {
     const pick = castComp({ holes: true }), { comp } = pick, p = pickedPart(pick);
     if (!p) { setGhost('', null); return []; }
     if (p.locked) { setGhost('', null); return [partName(p)]; }
-    if (!comp && p.type === 'line') { // a line: its points show, so you can aim at one
-      const pts = p.pts.map((_, i) => compPts(p, { k: 'v', i }).pts[0]);
-      setGhost('sl' + p.id + JSON.stringify(pts), g => { ghostBox(g, bbox(p), ACCENT); ghostComp(g, { pts }, ACCENT); }); return [partName(p), 'click a point to pick it · click elsewhere for the whole line'];
+    if (!comp && POINTED.includes(p.type)) { // a line or model: its points show, so you can aim at one
+      const pts = pointsOf(p).map((_, i) => compPts(p, { k: 'v', i }).pts[0]);
+      setGhost('sl' + p.id + JSON.stringify(pts), g => { ghostBox(g, bbox(p), ACCENT); ghostComp(g, { pts }, ACCENT); }); return [partName(p), 'click a point to pick it · click elsewhere for the whole ' + (p.type === 'line' ? 'line' : 'model')];
     }
     if (!comp) { setGhost('sw' + p.id + JSON.stringify(bbox(p)), g => ghostBox(g, bbox(p), ACCENT)); return [partName(p), 'click selects the whole part (a curved shape has no faces to pick)']; }
     const q = compPts(p, comp);

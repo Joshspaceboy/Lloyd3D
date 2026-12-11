@@ -30,7 +30,7 @@ const stepOf = q => Math.min(1.5, Math.max(0.25, q.th * 0.5));
 export const isClosed = q => !!q.loop && q.pts.length >= 3;
 
 // centripetal Catmull-Rom between p1 and p2 (neighbours p0, p3) at t in [0, 1]
-function catmull(p0, p1, p2, p3, t) {
+export function catmull(p0, p1, p2, p3, t) {
   const k = (a, b) => Math.max(1e-6, Math.sqrt(len(sub(b, a))));
   const t0 = 0, t1 = t0 + k(p0, p1), t2 = t1 + k(p1, p2), t3 = t2 + k(p2, p3), u = t1 + (t2 - t1) * t;
   const L = (a, b, ta, tb) => lerp(a, b, (u - ta) / (tb - ta));
@@ -38,12 +38,12 @@ function catmull(p0, p1, p2, p3, t) {
   return L(b1, b2, t1, t2);
 }
 // uniform cubic B-spline piece through control points p0..p3 at t
-function bspline(p0, p1, p2, p3, t) {
+export function bspline(p0, p1, p2, p3, t) {
   const t2 = t * t, t3 = t2 * t, b0 = (1 - t) ** 3 / 6, b1 = (3 * t3 - 6 * t2 + 4) / 6, b2 = (-3 * t3 + 3 * t2 + 3 * t + 1) / 6, b3 = t3 / 6;
   return [0, 1, 2].map(i => p0[i] * b0 + p1[i] * b1 + p2[i] * b2 + p3[i] * b3);
 }
 // Bezier curve with every point as a control point (de Casteljau)
-function bezier(P, t) { let a = P.map(w => w.slice()); while (a.length > 1) a = a.slice(1).map((w, i) => lerp(a[i], w, t)); return a[0]; }
+export function bezier(P, t) { let a = P.map(w => w.slice()); while (a.length > 1) a = a.slice(1).map((w, i) => lerp(a[i], w, t)); return a[0]; }
 // circular arc through a, b, c as a list of [point, fraction along], or null when they are in a straight row
 function arc3(a, b, c, step) {
   const ab = sub(b, a), ac = sub(c, a), n = cross(ab, ac), nn = dot(n, n); if (nn < 1e-9 * dot(ab, ab) * dot(ac, ac) || nn < 1e-12) return null;

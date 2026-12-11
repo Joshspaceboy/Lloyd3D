@@ -19,6 +19,9 @@ export const st = {
   // Line tool: settings for the next line (part fields, model.js) and the line being drawn: { pts (world), pth, nrm }
   line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round' },
   lineDraft: null,
+  // Modeling tool: settings for the next model (part fields) and the model being drawn: { rows, nrm (world) }
+  modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6 },
+  modelDraft: null,
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V
@@ -57,7 +60,7 @@ export function toggleComp(c) { const k = compKey(c), had = st.comps.some(x => c
 export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = st.comps.filter(keep); }
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
-export const DEFAULT_HOTBAR = ['select', 'shape', 'line', null, 'push', 'drill', 'scale', 'paint', 'measure'];
+export const DEFAULT_HOTBAR = ['select', 'shape', 'line', 'modeling', 'push', 'drill', 'scale', 'paint', 'measure'];
 export const DEFAULT_PLATE_COLOR = '#7a5c30';
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
 export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, known: [] };

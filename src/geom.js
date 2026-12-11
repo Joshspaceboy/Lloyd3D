@@ -12,6 +12,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec } from './curves.js';
+import { buildModel } from './surfaces.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -22,6 +23,7 @@ export function geoOf(p, grow = 0) {
   if (p.type === 'mesh') g = meshGeo(p, grow);
   else if (p.type === 'text') g = textGeo(p, grow);
   else if (p.type === 'line') g = lineGeo(p, grow);
+  else if (p.type === 'model') g = modelGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
@@ -141,6 +143,37 @@ export function linePreview(q, grow = 0) {
   const g = mergeGeometries(geos.map(x => x.toNonIndexed ? (x.index ? x.toNonIndexed() : x) : x).map(x => { x.deleteAttribute('uv'); return x; }), false); geos.forEach(x => x.dispose());
   return g || new THREE.BufferGeometry();
 }
+/* Model parts (Modeling tool): surfaces.js makes the rows into a closed mesh (open surfaces thickened, edges sewn);
+   the engine checks it and gives it its creases. A convex hull is wrapped by the engine directly. */
+const modelBase = new Map(); // shape key -> surface (the newest 64)
+export const modelKey = (q, grow = 0) => JSON.stringify([q.rows, q.surf, q.loop, q.caps, q.th, grow]);
+const solidModel = (q, grow) => { const m = buildModel(grow ? { ...q, th: (q.th || 1.6) + grow } : q); return m; };
+function modelGeo(p, grow) {
+  const key = modelKey(p, grow); let base = modelBase.get(key);
+  if (!base) {
+    const m = solidModel(p, grow); if (!m) return new THREE.BufferGeometry(); // not makeable yet (too few points)
+    const crease = p.surf === 'flat' || p.surf === 'fan' || p.surf === 'strip' || p.surf === 'hull' ? Math.PI / 6 : Math.PI / 4;
+    if (!M) base = modelPreview(p, grow);
+    else {
+      const keep = []; const track = o => (keep.push(o), o);
+      try {
+        const u = m.hull ? track(M.Manifold.hull(m.hull)) : track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.pos.flat()), triVerts: Uint32Array.from(m.tri) })));
+        const out = u.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
+        for (let k = 0; k < n; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 1]; v[k * 3 + 2] = vp[k * np + 2]; }
+        base = creasedMesh(v, out.triVerts, crease);
+      } catch (e) { console.warn('The engine refused a model surface; drawing it as it is', e); base = modelPreview(p, grow); }
+      finally { keep.forEach(o => o.delete()); }
+    }
+    modelBase.set(key, base); if (modelBase.size > 64) { const old = modelBase.keys().next().value; modelBase.get(old).dispose(); modelBase.delete(old); }
+  }
+  return placeBase(p, base, 0);
+}
+// the model's surface straight from surfaces.js (three.js only): the preview while it is drawn, and the fallback
+export function modelPreview(q, grow = 0) {
+  const m = solidModel(q, grow); if (!m) return new THREE.BufferGeometry();
+  if (m.hull) { const g = new ConvexGeometry(m.hull.map(w => new V3(...w))); g.deleteAttribute('uv'); return g; }
+  return creasedMesh(Float32Array.from(m.pos.flat()), Uint32Array.from(m.tri), Math.PI / 4);
+}
 // a base surface (around the origin) scaled by the part's sc (or grown for a pocket); a mirrored scale turns the
 // triangles round so they still face out
 function placeBase(p, base, grow) {
@@ -220,7 +253,7 @@ function shapeGeo(p) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line'].includes(p.type)) return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model'].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
@@ -371,7 +404,7 @@ function cutPart(p, hs, tri) {
   return { geo, slots };
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
-const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : 0];
+const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
@@ -493,7 +526,7 @@ export function solidGeo(p, holes, partners = []) {
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
-  const many = geo.attributes.position.count > 450000 || (p.type === 'line' && (!p.prof || p.prof === 'round')); // ... nor does a round line (like a sphere, it has no edges)
+  const many = geo.attributes.position.count > 450000 || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
   const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
   cache.set(p.id, entry); return entry;
 }
