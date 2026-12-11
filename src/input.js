@@ -199,6 +199,7 @@ export function bindInput() {
     else if (k === 'backspace' && toolById(st.tool).back && toolById(st.tool).back()) return; // a tool's last step back (Line: the last point)
     else if ((k === 'delete' || k === 'backspace') && st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type))) { deleteLinePoints(st.comps); selectComps([]); emit('ui'); }
     else if (k === 'delete' || k === 'backspace') { if (st.selSet.size) deleteParts(selIds()); else if (st.comps.length) emit('toast', 'Double-click to select the whole part, then Delete removes it'); }
+    else if (k === 'p' && toolById(st.tool).path) { if (toolById(st.tool).path()) setTool('sketch'); } // a picked face: extrude it along a path (Sketch tool)
     else if (k === 'e' && toolById(st.tool).extrude && toolById(st.tool).extrude()) return; // a tool's own E (Line: a point straight out)
     else if (k === 'e' && st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type))) { const c = extrudeLinePoint(st.comps[st.comps.length - 1], st.snap ? curGrid() : 1); if (c) { selectComps([c]); emit('ui'); } } // a line's point: a new point after it
     else if (k === 'e') { if (st.comps.length) { st.comps = st.comps.filter(c => c.k === 'f'); extrudeFaces(st.comps, st.snap ? curGrid() : 1); } else emit('toast', 'Pick a face with the Select tool, then E extrudes it'); }

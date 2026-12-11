@@ -13,6 +13,7 @@ import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, mesh
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec } from './curves.js';
 import { buildModel } from './surfaces.js';
+import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem } from './sweep.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -24,6 +25,7 @@ export function geoOf(p, grow = 0) {
   else if (p.type === 'text') g = textGeo(p, grow);
   else if (p.type === 'line') g = lineGeo(p, grow);
   else if (p.type === 'model') g = modelGeo(p, grow);
+  else if (p.type === 'extrude') g = sweepGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
@@ -151,7 +153,7 @@ const solidModel = (q, grow) => { const m = buildModel(grow ? { ...q, th: (q.th 
 function modelGeo(p, grow) {
   const key = modelKey(p, grow); let base = modelBase.get(key);
   if (!base) {
-    const m = solidModel(p, grow); if (!m) return new THREE.BufferGeometry(); // not makeable yet (too few points)
+    const m = solidModel(p, grow); if (!m) return emptyGeo(); // not makeable yet (too few points)
     const crease = p.surf === 'flat' || p.surf === 'fan' || p.surf === 'strip' || p.surf === 'hull' ? Math.PI / 6 : Math.PI / 4;
     if (!M) base = modelPreview(p, grow);
     else {
@@ -170,9 +172,48 @@ function modelGeo(p, grow) {
 }
 // the model's surface straight from surfaces.js (three.js only): the preview while it is drawn, and the fallback
 export function modelPreview(q, grow = 0) {
-  const m = solidModel(q, grow); if (!m) return new THREE.BufferGeometry();
+  const m = solidModel(q, grow); if (!m) return emptyGeo();
   if (m.hull) { const g = new ConvexGeometry(m.hull.map(w => new V3(...w))); g.deleteAttribute('uv'); return g; }
   return creasedMesh(Float32Array.from(m.pos.flat()), Uint32Array.from(m.tri), Math.PI / 4);
+}
+// nothing to show yet (a model or extrusion that can't be made): empty, but with a position list, so the view and
+// the engine can read it like any other surface
+export function emptyGeo() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([], 3)); return g; }
+/* Extrusion parts (Sketch tool, and faces extruded along a path): the outline (sweep.js) as a Manifold cross-section
+   (so an outline that crosses itself is still filled cleanly), extruded one unit per stretch of path and warped onto
+   the rings either side of it; the pieces share their rings exactly and are joined, so a path that folds back on
+   itself still makes one solid. */
+const sweepBase = new Map(); // shape key -> surface (the newest 64)
+export const sweepKey = (q, grow = 0) => JSON.stringify([q.prof, q.pc, q.path, q.pcurve, q.fn, q.fu, q.tw, q.sct, grow]);
+function sweepGeo(p, grow) {
+  const key = sweepKey(p, grow); let base = sweepBase.get(key);
+  if (!base) {
+    if (sweepProblem(p)) return emptyGeo();
+    if (!M) base = sweepPreview(p);
+    else {
+      const keep = []; const track = o => (keep.push(o), o);
+      try {
+        const { rings, mir } = sweepRings(p), O = outline2d(p).map(([u, v]) => [u, mir ? -v : v]);
+        let cs = track(new M.CrossSection([O], 'NonZero')); if (grow) cs = track(cs.offset(grow / 2, 'Round'));
+        const pieces = [];
+        for (let k = 0; k < rings.length - 1; k++) {
+          const a = rings[k], b = rings[k + 1];
+          pieces.push(track(track(cs.extrude(1)).warp(w => { const v = mir ? -w[1] : w[1], P = onRing(a, w[0], v), Q = onRing(b, w[0], v), t = w[2]; w[0] = P[0] + (Q[0] - P[0]) * t; w[1] = P[1] + (Q[1] - P[1]) * t; w[2] = P[2] + (Q[2] - P[2]) * t; })));
+        }
+        const u = pieces.length === 1 ? pieces[0] : track(M.Manifold.union(pieces)), out = u.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
+        for (let k = 0; k < n; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 1]; v[k * 3 + 2] = vp[k * np + 2]; }
+        base = creasedMesh(v, out.triVerts, p.pc && p.pc !== 'straight' || p.pcurve && p.pcurve !== 'straight' ? Math.PI / 4 : Math.PI / 6);
+      } catch (e) { console.warn('The engine refused an extrusion; drawing it as it is', e); base = sweepPreview(p); }
+      finally { keep.forEach(o => o.delete()); }
+    }
+    sweepBase.set(key, base); if (sweepBase.size > 64) { const old = sweepBase.keys().next().value; sweepBase.get(old).dispose(); sweepBase.delete(old); }
+  }
+  return placeBase(p, base, 0);
+}
+// the swept shape straight from sweep.js (three.js only): the preview while drawing, and the fallback
+export function sweepPreview(q) {
+  const m = sweepMesh(q); if (!m) return emptyGeo();
+  return creasedMesh(Float32Array.from(m.pos.flat()), Uint32Array.from(m.tri), Math.PI / 6);
 }
 // a base surface (around the origin) scaled by the part's sc (or grown for a pocket); a mirrored scale turns the
 // triangles round so they still face out
@@ -253,7 +294,7 @@ function shapeGeo(p) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model'].includes(p.type)) return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude'].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
@@ -404,7 +445,7 @@ function cutPart(p, hs, tri) {
   return { geo, slots };
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
-const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : 0];
+const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

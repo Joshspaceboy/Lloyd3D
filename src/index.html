@@ -221,6 +221,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
     <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
     <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div data-for="sketch" id="sketchToolF">
+      <div class="seg" id="skMode"><button data-v="pull" title="After closing the outline, move to pull it up and click">Pull up</button><button data-v="path" title="After closing the outline, draw the path it follows">Along a path</button></div>
+      <div class="f2"><label class="fl" title="How the outline runs between its corners">Outline<select class="inp" id="skPc"></select></label><label class="fl" title="How the path runs between its points">Path<select class="inp" id="skPcurve"></select></label></div>
+      <div class="f3"><label class="fl" id="skHL" title="How far a straight pull goes"><span>Height <span class="u">mm</span></span><input class="inp" id="skH" type="number" step="any"></label><label class="fl" title="How far the outline turns from start to end">Twist °<input class="inp" id="skTw" type="number" step="any"></label><label class="fl" title="How big the outline is at the end: 0.5 = half size (a taper)">End ×<input class="inp" id="skSct" type="number" step="0.05" min="0.01"></label></div>
+    </div>
     <div data-for="modeling" id="modelToolF">
       <div class="f2"><label class="fl">Surface<select class="inp" id="mdSurf"></select></label><label class="fl" title="How thick an open surface is (closed rows with both ends capped are solid)"><span>Thick <span class="u">mm</span></span><input class="inp" id="mdTh" type="number" step="any" min="0.2"></label></div>
       <label class="ck" id="mdLoopL"><input type="checkbox" id="mdLoop"> Closed rows (each row is a ring)</label>
@@ -232,8 +237,8 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <label class="ck"><input type="checkbox" id="lnLoop"> Closed loop (joins the last point to the first)</label>
     </div>
     <div data-for="shape line" class="seg" id="pivotRow" title="Where the shape goes relative to the point you aim at"><button id="pivBase">Rest on surface</button><button id="pivMid">Centre on point</button></div>
-    <div data-for="shape line modeling" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
-    <div data-for="shape drill line modeling" id="placeTurn">
+    <div data-for="shape line modeling sketch" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
+    <div data-for="shape drill line modeling sketch" id="placeTurn">
       <label class="ck"><input type="checkbox" id="followCk"> Follow curved and slanted surfaces</label>
       <div class="f3"><label class="fl">Tilt X °<input class="inp" id="tiltX" type="number" step="5"></label><label class="fl">Tilt Y °<input class="inp" id="tiltY" type="number" step="5"></label><label class="fl">Tilt Z °<input class="inp" id="tiltZ" type="number" step="5"></label></div>
     </div>
@@ -279,6 +284,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl" title="Height of the capital letters"><span>Letters <span class="u">mm</span></span><input class="inp" id="ptxFs" type="number" step="any" min="0.5"></label><label class="fl" title="How far the letters stand up (or cut in)"><span>Thick <span class="u">mm</span></span><input class="inp" id="ptxH" type="number" step="any" min="0.1"></label><label class="fl">Align<select class="inp" id="ptxAl"><option value="l">Left</option><option value="c">Centre</option><option value="r">Right</option></select></label></div>
     </div>
     <div class="f2" id="pMoreF"><label class="fl" id="pd2L"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="pd2" type="number" step="any" min="0"></label><label class="fl" id="peL" title="1 = round, lower = boxier">Roundness<input class="inp" id="pe" type="number" step="0.05" min="0.1" max="1"></label></div>
+    <div id="pExtF">
+      <div class="f2"><label class="fl" title="How the outline runs between its corners">Outline<select class="inp" id="pexPc"></select></label><label class="fl" title="How the path runs between its points">Path<select class="inp" id="pexPcurve"></select></label></div>
+      <div class="f3"><label class="fl" id="pexHL" title="How far a straight pull goes"><span>Height <span class="u">mm</span></span><input class="inp" id="pexH" type="number" step="any"></label><label class="fl" title="How far the outline turns from start to end">Twist °<input class="inp" id="pexTw" type="number" step="any"></label><label class="fl" title="How big the outline is at the end: 0.5 = half size (a taper)">End ×<input class="inp" id="pexSct" type="number" step="0.05" min="0.01"></label></div>
+    </div>
     <div id="pModelF">
       <div class="f2"><label class="fl">Surface<select class="inp" id="pmdSurf"></select></label><label class="fl" title="How thick an open surface is (closed rows with both ends capped are solid)"><span>Thick <span class="u">mm</span></span><input class="inp" id="pmdTh" type="number" step="any" min="0.2"></label></div>
       <label class="ck" id="pmdLoopL"><input type="checkbox" id="pmdLoop"> Closed rows (each row is a ring)</label>

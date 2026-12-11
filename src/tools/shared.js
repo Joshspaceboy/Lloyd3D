@@ -12,9 +12,10 @@
 //   up(g, moved, e)      on release, instead of primary()
 //   finish()          -> optional: Enter; finish what the tool has in progress (a drawn line or surface) and return
 //                        true, or return false to let Enter drop a carried part or clear the selection
+//   cancel(), back(), extrude(), path() -> optional: Esc, Backspace, E and P; return true when the tool used the key
 import { st } from '../state.js';
 import { curGrid, placeCenter } from '../grid.js';
-import { partById, ext, bbox } from '../model.js';
+import { partById, ext, bbox, compPts } from '../model.js';
 import { fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
 import { setGhost, ghostBox, highlightGizmo } from '../view.js';
 import { moveHeld } from '../ops.js';
@@ -50,4 +51,20 @@ export function carryAim(hit, drop) {
   if (hit && hp) moveHeld(placeCenter(hit, ext(hp), hp.kind === 'hole' && !hit.floor), hit.pid);
   setGhost('held' + st.held.id + (hp ? hp.p.join() : ''), hp ? g => ghostBox(g, bbox(hp), 0xffffff) : null);
   return [drop, 'R rotates · right click cancels'];
+}
+
+// in-plane axes for a plane with normal n (unit arrays): u runs along X on a floor or ceiling, level on a wall
+export function planeAxes(n) {
+  let u = Math.abs(n[1]) > 0.9 ? [1, 0, 0].map((x, i) => x - n[i] * n[0]) : [n[2], 0, -n[0]]; // floor: X; wall: level (up × n)
+  const L = Math.hypot(...u); u = u.map(x => x / L);
+  return { u, v: [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]] };
+}
+// a picked face as a Sketch outline ready for its path (st.sketchDraft): the Select tool's P; false when it isn't a
+// flat face with corners
+export function faceSketch(p, comp) {
+  const c = compPts(p, comp); if (!c || !c.n || c.pts.length < 3) return false;
+  const n0 = c.n, Ln = Math.hypot(...n0), n = n0.map(x => x / Ln), o = c.pts.reduce((a, w) => a.map((x, i) => x + w[i] / c.pts.length), [0, 0, 0]);
+  const { u, v } = planeAxes(n), rel = w => { const d = w.map((x, i) => x - o[i]); return [d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * v[0] + d[1] * v[1] + d[2] * v[2]].map(x => Math.round(x * 1e4) / 1e4); };
+  st.sketchDraft = { stage: 'path', o, n, u, v, pts: c.pts.map(rel), path: [], fromFace: true, kind: p.kind, color: p.color, on: p.kind === 'hole' ? p.parent : null };
+  return true;
 }

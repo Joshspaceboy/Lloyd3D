@@ -1,6 +1,7 @@
 // model: the document. Plain JSON parts, palette and version. The single source of truth.
 // Only ops.js changes it (through commit). Other modules read it.
 export const AX = 'xyz';
+import { outlinePoint } from './sweep.js';
 export const SAVE_VERSION = 1;
 export const DEFAULT_BED = [256, 256, 256]; // printer width X, depth Y, height Z in mm
 // 16 filament slots (Orca's colour limit). Older models saved with 8 get the last 8 defaults added.
@@ -51,7 +52,7 @@ export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : p.type === 'text' ? typeof p.txt === 'string' && Array.isArray(p.ms) : p.type === 'line' ? Array.isArray(p.pts) && p.pts.length >= 1 && Array.isArray(p.ms) : p.type === 'model' ? Array.isArray(p.rows) && p.rows.every(Array.isArray) && Array.isArray(p.ms) : true));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : p.type === 'text' ? typeof p.txt === 'string' && Array.isArray(p.ms) : p.type === 'line' ? Array.isArray(p.pts) && p.pts.length >= 1 && Array.isArray(p.ms) : p.type === 'model' ? Array.isArray(p.rows) && p.rows.every(Array.isArray) && Array.isArray(p.ms) : p.type === 'extrude' ? Array.isArray(p.prof) && Array.isArray(p.path) && p.path.length >= 1 && Array.isArray(p.ms) : true));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -81,9 +82,9 @@ export const ROUND = ['cyl', 'prism'];
 // oval ring or a flattened cone is exact. Sizes (d, d2, h, t) are before the stretch.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule'];
-export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model'];
+export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
-  mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
+  mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 /* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning
@@ -122,7 +123,7 @@ const sclAbs = (p, w) => p.sc ? w.map((v, i) => v * Math.abs(p.sc[i])) : w;
 // extents before rot is applied
 export function extSquare(p) {
   if (Array.isArray(p.s)) return p.s.slice();
-  if (p.type === 'mesh' || p.type === 'text' || p.type === 'line' || p.type === 'model') return sclAbs(p, p.ms);
+  if (['mesh', 'text', 'line', 'model', 'extrude'].includes(p.type)) return sclAbs(p, p.ms);
   if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
@@ -188,8 +189,9 @@ export function faceNormal(v, loop) {
 export const CAPPED = ['cyl', 'cone'];
 // parts made of points (Line and Modeling tools): their points as one list (a model's rows one after another); a
 // point's place in that list is its corner component's i
-export const POINTED = ['line', 'model'];
-export const pointsOf = p => p.type === 'line' ? p.pts : p.type === 'model' ? p.rows.flat() : [];
+// (an extrusion's: its path, then its outline's corners where the path starts)
+export const POINTED = ['line', 'model', 'extrude'];
+export const pointsOf = p => p.type === 'line' ? p.pts : p.type === 'model' ? p.rows.flat() : p.type === 'extrude' ? [...p.path, ...p.prof.map(w => outlinePoint(p, w))] : [];
 // a model point's [row, place in row] (a line's: [0, i])
 export function rowOf(p, i) {
   if (p.type !== 'model') return [0, i];
@@ -217,7 +219,7 @@ export function compsCentre(comps) {
   return pts.length ? [0, 1, 2].map(i => pts.reduce((s, w) => s + w[i], 0) / pts.length) : null;
 }
 export const compName = c => { const p = partById(c.pid), n = p ? (p.kind === 'hole' ? 'hole' : typeName(p).toLowerCase()) + ' ' + p.id : '?';
-  return (c.k === 'v' ? (p && p.type === 'line' ? `Point ${c.i + 1}` : p && p.type === 'model' ? (r => `Point ${r[1] + 1} of row ${r[0] + 1}`)(rowOf(p, c.i) || [0, c.i]) : 'Corner') : c.k === 'e' ? 'Edge' : p && CAPPED.includes(p.type) ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
+  return (c.k === 'v' ? (p && p.type === 'line' ? `Point ${c.i + 1}` : p && p.type === 'extrude' ? (c.i < p.path.length ? `Path point ${c.i + 1}` : `Outline point ${c.i - p.path.length + 1}`) : p && p.type === 'model' ? (r => `Point ${r[1] + 1} of row ${r[0] + 1}`)(rowOf(p, c.i) || [0, c.i]) : 'Corner') : c.k === 'e' ? 'Edge' : p && CAPPED.includes(p.type) ? ['Bottom cap', 'Top cap', 'Side'][c.i] : 'Face') + ' of ' + n; };
 // copies of parts for the clipboard: the parts plus the holes attached to them. Mirror links are kept only when
 // the whole mirror group is copied.
 export function clipboardOf(ids) {

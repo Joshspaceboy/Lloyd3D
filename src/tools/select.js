@@ -8,7 +8,7 @@ import { setGhost, ghostBox, ghostComp } from '../view.js';
 import { pickUp, drop, cancelHold, scaleParts, scaleHeld, taperComps, setPointThickness } from '../ops.js';
 import { castComp, aimPx, toScreen, pointer } from '../aim.js';
 import { emit } from '../events.js';
-import { partName, ACCENT, scaleFactor, gizmoTip, carryAim } from './shared.js';
+import { partName, ACCENT, scaleFactor, gizmoTip, carryAim, faceSketch } from './shared.js';
 
 let lastClick = { pid: null, at: 0 }; // for double-click
 // the part under a castComp() result: the picked component's part, or the part hit when it has no components
@@ -34,6 +34,14 @@ function partsInside(r) {
 
 export default {
   id: 'select', name: 'Select', gizmo: true,
+  // P: the picked face extruded along a path you draw next (the Sketch tool takes over at its path stage)
+  path() {
+    const c = st.comps.length === 1 && st.comps[0].k === 'f' ? st.comps[0] : null, p = c && partById(c.pid);
+    if (!p) { emit('toast', 'Pick one flat face first, then press P to draw the path it follows'); return false; }
+    if (p.locked) { emit('toast', 'That part is locked'); return false; }
+    if (!faceSketch(p, c)) { emit('toast', 'That face can\'t be extruded along a path (it needs to be flat)'); return false; }
+    st.sketch.mode = 'path'; selectComps([]); emit('toast', 'Draw the path: click points, E goes straight out, Enter finishes'); return true;
+  },
   hint: 'Click picks a face, edge or corner. Double-click (or Alt+click) picks the whole part; Alt+drag carries it. Drag a box to select whole parts. Ctrl+click adds or removes. Drag the arrows to move what is selected, E extrudes selected faces, Alt+scroll tapers faces or resizes parts. Press 1 again for Move.',
   icon: '<path d="M5 3l13 7-6 1.5L9.5 18z"/><path d="M14 14l5 5" opacity=".6"/><path d="M3 21h4M3 17v4" opacity=".6"/>',
   castOpts: () => ({ holes: true }),

@@ -22,6 +22,10 @@ export const st = {
   // Modeling tool: settings for the next model (part fields) and the model being drawn: { rows, nrm (world) }
   modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6 },
   modelDraft: null,
+  // Sketch tool: settings (outline curve pc, mode pull or path, path curve, height h, twist tw, end scale sct) and the
+  // sketch in progress: { stage outline/pull/path, o, n, u, v (its plane), pts (outline [u, v]), path (world) }
+  sketch: { pc: 'straight', mode: 'pull', pcurve: 'catmull', h: 10, tw: 0, sct: 1 },
+  sketchDraft: null,
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V

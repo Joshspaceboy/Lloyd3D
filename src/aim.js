@@ -54,6 +54,14 @@ export function aimAlong(origin, dir) {
   return (b * e - d) / den;
 }
 
+// where the aim ray crosses the plane through point o with normal n (arrays), as [x, y, z]; null when it runs along it
+// or the plane is behind
+export function aimOnPlane(o, n) {
+  if (!aimNDC()) return null;
+  ray.setFromCamera(ndc, cam());
+  const N = new V3(...n), p = new V3(), pl = new THREE.Plane().setFromNormalAndCoplanarPoint(N, new V3(...o));
+  return ray.ray.intersectPlane(pl, p) ? p.toArray() : null;
+}
 // canvas pixel position [x, y, depth] of a world point (depth > 1 = behind the camera), and of the aim (the cursor, or the centre in mouse-look)
 export function toScreen(w) { const v = new THREE.Vector3(...w).project(cam()); return [(v.x + 1) / 2 * canvas.clientWidth, (1 - v.y) / 2 * canvas.clientHeight, v.z]; }
 export const aimPx = () => pointer.locked ? [canvas.clientWidth / 2, canvas.clientHeight / 2] : pointer.mouse ? [pointer.mouse.x, pointer.mouse.y] : null;

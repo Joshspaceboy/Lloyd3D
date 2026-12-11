@@ -135,6 +135,11 @@ function syncModelFields(pre, q) {
   setVal(pre + 'Surf', s); setLen(pre + 'Th', q.th || 1.6); $(pre + 'Loop').checked = !!q.loop; setVal(pre + 'Caps', q.caps || 'both');
   $(pre + 'LoopL').hidden = !loft; $(pre + 'CapsL').hidden = !loft || !q.loop;
 }
+// an extrusion's settings (the Sketch tool's, pre 'sk', or a selected extrusion's, pre 'pex')
+function syncExtFields(pre, q, h) {
+  setVal(pre + 'Pc', q.pc || 'straight'); setVal(pre + 'Pcurve', q.pcurve || 'straight'); setVal(pre + 'Tw', q.tw || 0); setVal(pre + 'Sct', q.sct || 1);
+  $(pre + 'HL').hidden = h === null; if (h !== null) setLen(pre + 'H', h);
+}
 function lineFields(pre) {
   const th = numLen(pre + 'Th'), ft = numLen(pre + 'Ft'), sag = num(pre + 'Sag');
   return { curve: $(pre + 'Curve').value, prof: $(pre + 'Prof').value, ends: $(pre + 'Ends').value, loop: $(pre + 'Loop').checked, th: th > 0 ? th : null, ft: ft > 0 ? ft : null, sag: sag > 1 ? sag : null };
@@ -154,7 +159,8 @@ export function syncPanel() {
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} ${lp ? 'points' : 'faces, edges or corners'}`) + ' selected. '
     + (lp ? 'Drag the arrows (or type in the box) to move, E adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
   $('ptThF').hidden = !lineOnly; if (lineOnly) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
-  syncLineFields('ln', st.line); syncModelFields('md', st.modeling);
+  syncLineFields('ln', st.line); syncModelFields('md', st.modeling); syncExtFields('sk', st.sketch, st.sketch.h);
+  document.querySelectorAll('#skMode button').forEach(b => b.classList.toggle('on', b.dataset.v === st.sketch.mode));
   document.querySelectorAll('.u').forEach(s => { s.textContent = unitLabel(); });
   const bs = sizePrinter(st.box); setLen('bw', bs[0]); setLen('bd', bs[1]); setLen('bh', bs[2]);
   setLen('cd', st.cyl.d); setLen('ch', st.cyl.h); setVal('cax', st.cyl.axis);
@@ -197,6 +203,8 @@ export function syncPanel() {
     $('pBoxF').hidden = multi || !(Array.isArray(p.s) || ['mesh', 'line', 'model'].includes(p.type));
     $('pLineF').hidden = !ids.every(id => (partById(id) || {}).type === 'line'); if (p.type === 'line') syncLineFields('pln', p);
     $('pModelF').hidden = !ids.every(id => (partById(id) || {}).type === 'model'); if (p.type === 'model') syncModelFields('pmd', p);
+    $('pExtF').hidden = !ids.every(id => (partById(id) || {}).type === 'extrude');
+    if (p.type === 'extrude') syncExtFields('pex', p, p.path.length === 2 ? Math.hypot(...p.path[1].map((x, i) => x - p.path[0][i])) : null);
     // an imported mesh: where it came from, how many triangles, whether it is closed, and the inch fix
     $('pMeshF').hidden = multi || p.type !== 'mesh';
     if (p.type === 'mesh') {
@@ -539,6 +547,17 @@ export function bindPanel() {
       else { const ids = selIds().filter(id => (partById(id) || {}).type === 'model'); if (ids.length) ops.setModel(ids, v); }
     });
   }
+  // Sketch settings (for the next extrusion) and a selected extrusion's
+  for (const pre of ['sk', 'pex']) {
+    const outl = CURVES.filter(c => c.id !== 'catenary').map(c => `<option value="${c.id}" title="${c.tip}">${c.name}</option>`).join('');
+    $(pre + 'Pc').innerHTML = outl; $(pre + 'Pcurve').innerHTML = outl;
+    ['Pc', 'Pcurve', 'H', 'Tw', 'Sct'].forEach(k => $(pre + k).onchange = () => {
+      const h = numLen(pre + 'H'), tw = num(pre + 'Tw'), sct = num(pre + 'Sct'), v = { pc: $(pre + 'Pc').value, pcurve: $(pre + 'Pcurve').value, tw: isFinite(tw) ? tw : null, sct: sct > 0 ? sct : null, h: h || null };
+      if (pre === 'sk') { st.sketch.pc = v.pc; st.sketch.pcurve = v.pcurve; if (v.tw !== null) st.sketch.tw = v.tw; if (v.sct) st.sketch.sct = v.sct; if (h > 0) st.sketch.h = h; emit('ui'); }
+      else { const ids = selIds().filter(id => (partById(id) || {}).type === 'extrude'); if (ids.length) ops.setExtrude(ids, v); }
+    });
+  }
+  document.querySelectorAll('#skMode button').forEach(b => b.onclick = () => { st.sketch.mode = b.dataset.v; emit('ui'); });
   $('ptTh').onchange = () => { const d = numLen('ptTh'); if (!(d > 0)) return syncPanel(); ops.setPointThickness(st.comps, d); };
   $('pbl').onchange = () => { const r = numLen('pbl'); if (r === null || r < 0) return syncPanel(); ops.setBlend(selIds(), Math.min(r, 50)); };
   ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {
