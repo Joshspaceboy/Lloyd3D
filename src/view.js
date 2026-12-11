@@ -74,14 +74,23 @@ const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness:
 const painted = new Map();     // part id -> { key, S (the painted surface), geo, n (layers painted), pts (points of the last) }
 const paintMeshes = new Map(); // part id -> its drawn painted mesh
 const paintKey = (p, c) => c.key + JSON.stringify([p.paint, p.color]);
-function colourGeo(e) {
-  const s = e.S.col, col = new Float32Array(s.length * 9), rgb = doc.palette.map(h => { const C = new THREE.Color(h || '#999999'); return [C.r, C.g, C.b]; });
-  for (let i = 0; i < s.length; i++) { const c = rgb[s[i]] || [0.6, 0.6, 0.6]; for (let j = 0; j < 3; j++) { col[i * 9 + j * 3] = c[0]; col[i * 9 + j * 3 + 1] = c[1]; col[i * 9 + j * 3 + 2] = c[2]; } }
-  e.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+/* vertex colours from a slot per triangle. Written into the geometry's colour buffer in place when it has one (and
+   only when the palette or the slots changed): replacing the attribute instead would leave the old one's buffer on
+   the graphics card, and doing that on every redraw filled graphics memory until the browser's GPU process crashed. */
+function writeColours(geo, slots) {
+  const pal = doc.palette.join(), a = geo.getAttribute('color');
+  if (a && a.count === slots.length * 3 && geo.userData.colFor === pal && geo.userData.colSlots === slots) return;
+  const rgb = doc.palette.map(h => { const C = new THREE.Color(h || '#999999'); return [C.r, C.g, C.b]; });
+  const col = a && a.count === slots.length * 3 ? a.array : new Float32Array(slots.length * 9);
+  for (let i = 0; i < slots.length; i++) { const c = rgb[slots[i]] || [0.6, 0.6, 0.6]; for (let j = 0; j < 9; j += 3) { col[i * 9 + j] = c[0]; col[i * 9 + j + 1] = c[1]; col[i * 9 + j + 2] = c[2]; } }
+  if (a && a.array === col) a.needsUpdate = true; else geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.userData.colFor = pal; geo.userData.colSlots = slots;
 }
+// a painted surface's colours (its slots change in place while painting, so always rewrite them when asked)
+function colourGeo(e, force = true) { if (force) delete e.geo.userData.colSlots; writeColours(e.geo, e.S.col); }
 function paintedOf(p, c) {
   const key = paintKey(p, c), old = painted.get(p.id);
-  if (old && old.key === key) { colourGeo(old); return old; } // palette colours may have changed
+  if (old && old.key === key) { colourGeo(old, false); return old; } // only redone if the palette changed
   if (old) old.geo.dispose();
   const r = paintMesh(c.geo, p, c.slots), last = p.paint.at(-1), e = { key, S: r.surface, geo: r.geo, n: p.paint.length, pts: last.pts ? last.pts.length : 0 };
   colourGeo(e); painted.set(p.id, e); return e;
@@ -103,13 +112,9 @@ export function slotAt(pid, fi, w) {
   const s = e && p.paint && fi != null && w ? surfaceSlotAt(e.S, fi, w) : null; if (s != null) return s;
   const c = cachedGeo(pid); return c && c.slots && fi != null ? c.slots[fi] ?? p.color : p.color; // an imported mesh's own colours
 }
-// an imported mesh's colours on its cut surface (vertex colours from the slots), redone when the palette changes
-function colourSlots(c) {
-  const key = c.key + doc.palette.join(); if (c.colKey === key) return; c.colKey = key;
-  const rgb = doc.palette.map(h => { const C = new THREE.Color(h || '#999999'); return [C.r, C.g, C.b]; }), s = c.slots, col = new Float32Array(s.length * 9);
-  for (let i = 0; i < s.length; i++) { const v = rgb[s[i]] || [0.6, 0.6, 0.6]; for (let j = 0; j < 9; j += 3) { col[i * 9 + j] = v[0]; col[i * 9 + j + 1] = v[1]; col[i * 9 + j + 2] = v[2]; } }
-  c.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-}
+// an imported mesh's colours on its cut surface (vertex colours from the slots), redone only when the palette or the
+// slots change (moving it keeps both)
+function colourSlots(c) { writeColours(c.geo, c.slots); }
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.55 });
 const holeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4e, transparent: true, opacity: 0.16, depthWrite: false });
 const holeEdge = new THREE.LineBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.85 });

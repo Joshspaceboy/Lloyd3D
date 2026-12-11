@@ -268,7 +268,7 @@ export function solidGeo(p, holes) {
   const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0]);
   if (c && c.relKey === relKey) {
     const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);
-    c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; delete c.colKey; return c;
+    c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; return c;
   }
   let geo = null, slots = null;
   if (p.type === 'mesh' && !hs.length) { geo = geoOf(p); slots = tri; } // nothing cuts an imported mesh: its own surface as it is (no engine round trip)
