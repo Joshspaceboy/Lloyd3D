@@ -1,6 +1,7 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
 import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
+import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
@@ -149,6 +150,7 @@ export function syncPanel() {
   $('scNote').textContent = !sF ? 'Select parts to scale them.' : sF.R[0] === 1 && sF.R[4] === 1 && sF.R[8] === 1 ? 'Typed sizes keep the box\'s minimum corner in place.' : 'This part is turned, so the sizes are along its own sides.';
   setLen('hw', st.hollow.wall); setVal('hop', st.hollow.open); $('hop').disabled = !(st.hollow.wall > 0);
   $('pivBase').classList.toggle('on', st.pivot !== 'centre'); $('pivMid').classList.toggle('on', st.pivot === 'centre');
+  syncTextFields('tx', st.dims.text);
   $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
@@ -184,7 +186,8 @@ export function syncPanel() {
     // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
     $('pStretchF').hidden = multi || !p.sc;
     if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
-    $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
+    $('pTextF').hidden = multi || p.type !== 'text'; if (p.type === 'text') syncTextFields('ptx', p);
+    $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.type === 'text' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
     $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
@@ -347,6 +350,13 @@ export async function importMeshFile(f, mtls = [], pics = []) {
     : m.missingTex.length ? ` ${m.missingTex.length} texture picture${m.missingTex.length === 1 ? '' : 's'} it uses didn't come along (${m.missingTex.slice(0, 3).join(', ')}${m.missingTex.length > 3 ? ' …' : ''}), so those blocks use their plain MTL colour: drop the whole export folder to get them.` : '';
   toast(`Imported ${f.name}: ${m.tris.toLocaleString()} triangles${did.length ? '; ' + did.join(', ') : ''}. ` + (m.open ? `${m.open} edges are still open, so holes may cut it oddly.` : 'Watertight.') + cols + need + tiny);
 }
+// a text part's (or the Shape tool's text) fields, and its font list (bundled fonts, imported ones, then import)
+function syncTextFields(pre, v) {
+  const sel = $(pre + 'Font'), choices = fontChoices(), sig = choices.map(c => c.id).join();
+  if (sel.dataset.sig !== sig) { sel.innerHTML = choices.map(c => `<option value="${c.id}" title="${esc(c.note)}">${esc(c.name)}</option>`).join('') + '<option value="+import">Import a font…</option>'; sel.dataset.sig = sig; }
+  setVal(pre + 'Txt', v.txt); setVal(pre + 'Font', v.font); setLen(pre + 'Fs', v.fs); setLen(pre + 'H', v.h); setVal(pre + 'Al', v.al || 'c');
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 // open a dropped or chosen file: a Lloyd3D project replaces the model (undo brings the old one back); a dropped STL,
 // OBJ or 3MF is imported into the model
 export async function openFile(f) {
@@ -387,6 +397,28 @@ export function bindPanel() {
   $('hop').onchange = () => { st.hollow.open = $('hop').value; syncPanel(); };
   $('pivBase').onclick = () => { st.pivot = 'base'; syncPanel(); };
   $('pivMid').onclick = () => { st.pivot = 'centre'; syncPanel(); };
+  // text: the Shape tool's settings, and a selected text part's (each change lays the text out again)
+  const textIn = (pre, cur, apply) => {
+    const txt = $(pre + 'Txt').value, fs = lenField(pre + 'Fs', cur.fs), h = lenField(pre + 'H', cur.h), font = $(pre + 'Font').value, al = $(pre + 'Al').value;
+    if (font === '+import') { $(pre + 'Font').value = cur.font; return $('fontFile').click(); }
+    if (!(fs > 0) || !(h > 0)) return syncPanel(); apply({ txt, fs, h, font, al });
+  };
+  ['Txt', 'Fs', 'H', 'Font', 'Al'].forEach(k => {
+    $('tx' + k).onchange = () => textIn('tx', st.dims.text, v => { if (!v.txt.trim()) { toast('Type some text first'); return syncPanel(); } Object.assign(st.dims.text, v); syncPanel(); });
+    $('ptx' + k).onchange = () => { const p = partById(st.sel); if (p && p.type === 'text') textIn('ptx', p, v => ops.setText(p.id, v)); };
+  });
+  $('fontImp').onclick = () => $('fontFile').click();
+  $('fontFile').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const key = ops.importFont(new Uint8Array(await f.arrayBuffer()), f.name); if (!key) return toast(`${f.name} isn't a font I can read (TTF, OTF or WOFF)`);
+    st.dims.text.font = key; const p = partById(st.sel); if (p && p.type === 'text') ops.setText(p.id, { font: key }); else syncPanel();
+    toast(`Font added: ${fontChoices().find(c => c.id === key).name}. It is saved with this model.`);
+  };
+  $('fontLicBtn').onclick = () => {
+    $('fontLicList').innerHTML = licences().map(l => `<li><b>${esc(l.name)}</b>: ${esc(l.copyright)}</li>`).join(''); $('fontLicText').textContent = OFL;
+    $('fontLic').showModal();
+  };
+  $('fontLicClose').onclick = () => $('fontLic').close();
   $('addMode').onclick = () => { st.hole = false; syncPanel(); };
   $('carveMode').onclick = () => { st.hole = true; syncPanel(); };
   $('pfit').onchange = () => { const v = lenField('pfit', prefs.fit); if (v !== null && v >= 0 && v <= 2) { prefs.fit = v; emit('prefs'); } syncPanel(); };

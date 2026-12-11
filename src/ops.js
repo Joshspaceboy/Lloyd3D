@@ -1,6 +1,7 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, addMesh, meshes, nearestSlot, SLOTS } from './model.js';
+import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, addMesh, meshes, nearestSlot, SLOTS, addFont } from './model.js';
+import { textSize, readFont } from './text.js';
 import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -23,7 +24,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'wall', 'open', 'paint', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (!p.paint) return;
@@ -52,7 +53,7 @@ function copyShape(t, s, f, c) {
   t.p = mirrorP(s.p, f, c);
   if (oneWay(s)) { const m = mirrorTurn(s, f), r = rotOf(m.T); if (r.every(v => Math.abs(v) < 1e-6)) delete t.rot; else t.rot = r; mapPaint(t, w => matVec(m.paint, w)); return; }
   if (t.rot) t.rot = mirrorRot(t.rot, f);
-  if (t.type === 'mesh') { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
+  if (t.type === 'mesh' || t.type === 'text') { const c = t.sc || [1, 1, 1]; t.sc = [c[0] * f[0], c[1], c[2] * f[1]]; if (t.sc.every(v => v === 1)) delete t.sc; } // a mesh has no symmetry: its twin is its mirror image
   mapPaint(t, w => [w[0] * f[0], w[1], w[2] * f[1]]);
   // an editable solid's corners mirror too; one flip turns it inside out, so its faces are wound the other way
   if (t.type === 'poly') { t.v = t.v.map(w => [r3(w[0] * f[0]), w[1], r3(w[2] * f[1])]); if (f[0] * f[1] < 0) t.f = t.f.map(l => l.slice().reverse()); }
@@ -146,7 +147,7 @@ export function pushPull(aim, dir) {
     return moveComps([aim.comp], aim.n.map(x => r3(x * dir * step)));
   }
   commit(() => {
-    if (p.type === 'mesh') { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
+    if (p.type === 'mesh' || p.type === 'text') { const e = ext(p)[k], ne = r3(e + dir * step); if (ne < 0.1) return; stretchShape(p, AX.map((_, i) => +(i === k)), ne / e); p.p[k] = r3(p.p[k] + sg * dir * step / 2); return; }
     if (Array.isArray(p.s) || p.axis === AX[k]) {
       const lk = Array.isArray(p.s) ? 's' : p.type === 'torus' ? 't' : 'h', cur = lk === 's' ? p.s[k] : p[lk], nv = r3(cur + dir * step); if (nv < 0.1) return;
       if (lk === 's') p.s[k] = nv; else p[lk] = nv; p.p[k] = r3(p.p[k] + sg * dir * step / 2);
@@ -207,6 +208,19 @@ export function useFileColours(id) {
   const cur = p.cmap || [], distinct = new Set(cur).size === m.cols.length && cur.length === m.cols.length, slots = distinct ? cur.slice() : m.cols.map((_, k) => Math.min(k, SLOTS - 1));
   commit(() => { slots.forEach((s, k) => { doc.palette[s] = m.cols[k]; }); p.cmap = slots; p.color = slots[0]; });
 }
+// a font file the person picked goes into the font library (model.fonts); returns its key, or null if unreadable
+export function importFont(bytes, fileName) { const name = readFont(bytes); return name ? addFont(name, bytes) : null; }
+// a text part's words, font, letter height (fs), thickness (h) or alignment (al): laid out again, keeping the middle
+// of its base where it is (so embossed text stays on its face and debossed text keeps its depth into it)
+export function setText(id, fields) {
+  const p = partById(id); if (!p || p.type !== 'text') return; if (p.locked) return emit('toast', 'That part is locked');
+  const next = { ...p, ...fields }; if (!String(next.txt).trim()) return emit('toast', 'Type some text first');
+  const ms = textSize(next); if (!ms) return emit('toast', 'That font isn\'t available');
+  commit(() => {
+    const dh = (next.h - p.h) / 2, up = rotP(p, [0, 1, 0]), sy = p.sc ? p.sc[1] : 1;
+    Object.assign(p, fields); p.ms = ms; p.p = p.p.map((v, i) => r3(v + up[i] * dh * sy));
+  });
+}
 // the inch fix for an imported mesh: 25.4 times bigger about its own bottom centre, with the holes attached to it
 export function fixInches(id) {
   const p = partById(id); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
@@ -234,7 +248,7 @@ export function clearStretch(id) {
 }
 // hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
 export function setHollow(ids, wall, open) {
-  const ps = ids.map(partById).filter(p => p && p.type !== 'poly' && p.type !== 'mesh' && !p.locked); if (!ps.length) return;
+  const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text'].includes(p.type) && !p.locked); if (!ps.length) return;
   commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
 }
 export function duplicatePart(id) {
@@ -283,7 +297,7 @@ export function pasteParts(list, hit, keep = false) {
 function grownBy(p, fit) {
   const q = JSON.parse(JSON.stringify(p)); delete q.wall; delete q.open; // the pocket is the whole outside shape
   if (Array.isArray(q.s)) q.s = q.s.map(v => r3(v + 2 * fit));
-  else if (q.type === 'mesh') { const sc = q.sc || [1, 1, 1]; q.sc = sc.map((v, i) => v * (q.ms[i] * Math.abs(v) + 2 * fit) / Math.max(1e-6, q.ms[i] * Math.abs(v))); }
+  else if (q.type === 'mesh' || q.type === 'text') { const sc = q.sc || [1, 1, 1]; q.sc = sc.map((v, i) => v * (q.ms[i] * Math.abs(v) + 2 * fit) / Math.max(1e-6, q.ms[i] * Math.abs(v))); }
   else if (q.type === 'poly') { const e = ext(p); q.v = q.v.map(w => w.map((x, i) => r3(x * (e[i] + 2 * fit) / (e[i] || 1)))); }
   else if (q.type === 'torus') { q.d = r3(q.d + 2 * fit); q.t = r3(q.t + 2 * fit); }
   else { q.d = r3(q.d + 2 * fit); q.h = r3(q.h + 2 * fit); if (q.type === 'cone') q.d2 = r3((q.d2 || 0) + 2 * fit); }
@@ -392,7 +406,7 @@ function stretchShape(p, u, f) {
   if (j < 0) return false; // not along one of the part's own axes (a turned part in a group)
   const pj = w => { const n = w.slice(); n[j] *= f; return n; };
   if (Array.isArray(p.s)) { p.s[j] = r3(Math.max(0.1, p.s[j] * f)); mapPaint(p, pj); return true; }
-  if (p.type === 'mesh') { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
+  if (p.type === 'mesh' || p.type === 'text') { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => v === 1)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; }
   const ax = AX.indexOf(p.axis), stretchBy = () => { const c = (p.sc || [1, 1, 1]).slice(); c[j] = r3(c[j] * f); if (c.every(v => Math.abs(v - 1) < 1e-6)) delete p.sc; else p.sc = c; mapPaint(p, pj); return true; };
   // along the axis: a ring's tube goes oval, and so does a capsule pushed shorter than it is wide (or already squashed)
   if (j === ax && (p.type === 'torus' || (p.type === 'capsule' && ((p.sc && p.sc[j] !== 1) || Math.max(p.h, p.d) * f < p.d)))) return stretchBy();
@@ -452,6 +466,7 @@ function scalePart(p, f, pivot) {
   if (Array.isArray(p.s)) p.s = p.s.map(v => r3(Math.max(0.1, v * f)));
   else if (p.type === 'poly') p.v = p.v.map(w => w.map(x => r3(x * f)));
   else if (p.type === 'mesh') { p.sc = (p.sc || [1, 1, 1]).map(v => +(v * f).toFixed(6)); if (p.sc.every(v => v === 1)) delete p.sc; }
+  else if (p.type === 'text') { p.fs = r3(Math.max(0.1, p.fs * f)); p.h = r3(Math.max(0.1, p.h * f)); p.ms = p.ms.map(v => +(v * f).toFixed(4)); } // the letters themselves grow, so their sizes stay true
   else { p.d = r3(Math.max(0.1, p.d * f)); ['h', 't'].forEach(k => { if (p[k] !== undefined) p[k] = r3(Math.max(0.1, p[k] * f)); }); if (p.d2) p.d2 = r3(p.d2 * f); }
 }
 const bottomCentre = bb => [(bb.min[0] + bb.max[0]) / 2, bb.min[1], (bb.min[2] + bb.max[2]) / 2];

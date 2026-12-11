@@ -49,7 +49,7 @@ await page.keyboard.press('Digit2'); await wait(150);
 check('pressing the Shape key again swaps to cylinder', (await L('__lloyd.st.shape')) === 'cyl');
 await page.keyboard.press('Digit2'); await wait(150);
 check('pressing it again goes on to the prism', (await L('__lloyd.st.shape')) === 'prism');
-for (let i = 0; i < 10; i++) { await page.keyboard.press('Digit2'); await wait(60); }
+for (let i = 0; i < 11; i++) { await page.keyboard.press('Digit2'); await wait(60); }
 check('and on through every shape, round to box', (await L('__lloyd.st.shape')) === 'box');
 await page.mouse.move(400, 300); await page.keyboard.down('Alt'); await page.mouse.wheel(0, -100); await page.keyboard.up('Alt'); await wait(150);
 check('Alt+scroll up grows the shape by one grid step, keeping proportions', JSON.stringify(await L('__lloyd.st.box')) === JSON.stringify([21, 10.5, 21]), JSON.stringify(await L('__lloyd.st.box')));
@@ -483,7 +483,7 @@ await L("__lloyd.setView('fly')"); await wait(200);
 await L("__lloyd.st.box = [20, 10, 20]");
 
 // more shapes: each lands on the bed resting on its base, and exports watertight
-check('the Shape tool offers 12 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 12);
+check('the Shape tool offers 13 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 13);
 await L("__lloyd.setView('top'); __lloyd.setTool('shape'); __lloyd.st.hole = false; __lloyd.st.follow = true"); await wait(300);
 const NEWSH = [['sphere', 10], ['cone', 10], ['torus', 4], ['wedge', 5], ['pyramid', 7.5], ['tube', 10], ['capsule', 15], ['supersphere', 10], ['superellipse', 5]];
 for (let i = 0; i < NEWSH.length; i++) {

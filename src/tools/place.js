@@ -9,10 +9,21 @@ import { addPart, delPart, mirroredSpecs } from '../ops.js';
 import { cast } from '../aim.js';
 import { HOLE_RED, tiltMat, tiltTip } from './shared.js';
 
+// text on a face that isn't flat on top: the turn about the face's normal n that makes the letters' up (-z of the
+// part, through R) point as close to world up as the face allows
+function uprightOn(n, R) {
+  const up = [0, 1, 0], d = up[0] * n[0] + up[1] * n[1] + up[2] * n[2], want = up.map((v, i) => v - d * n[i]), L = Math.hypot(...want);
+  if (L < 1e-3) return [1, 0, 0, 0, 1, 0, 0, 0, 1]; // the face looks straight up or down: any turn reads
+  const w = want.map(v => v / L), now = matVec(R, [0, 0, -1]);
+  const c = Math.max(-1, Math.min(1, now[0] * w[0] + now[1] * w[1] + now[2] * w[2])), x = [now[1] * w[2] - now[2] * w[1], now[2] * w[0] - now[0] * w[2], now[0] * w[1] - now[1] * w[0]];
+  const s = x[0] * n[0] + x[1] * n[1] + x[2] * n[2], a = Math.atan2(s, c), C = Math.cos(a), S = Math.sin(a), t = 1 - C, [ux, uy, uz] = n;
+  return [t * ux * ux + C, t * ux * uy - S * uz, t * ux * uz + S * uy, t * ux * uy + S * uz, t * uy * uy + C, t * uy * uz - S * ux, t * ux * uz - S * uy, t * uy * uz + S * ux, t * uz * uz + C];
+}
 // the readout for a spec: sizes (printer order) for sized shapes, diameters and length for round ones
 function sizeText(spec, sz) {
   const u = unitLabel(), ax = spec.axis ? `, axis ${axisName(spec.axis)}` : '';
   if (Array.isArray(spec.s)) return `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${u}` + (spec.e ? `, roundness ${spec.e}` : '');
+  if (spec.type === 'text') return `"${spec.txt.split('\n')[0].slice(0, 16)}${spec.txt.length > 16 || spec.txt.includes('\n') ? '…' : ''}", letters ${fmtLen(spec.fs)} ${u} tall, ${fmtLen(spec.h)} ${u} thick`;
   if (spec.type === 'torus') return `Ø${fmtLen(spec.d)}, ring ${fmtLen(spec.t)} ${u}${ax}`;
   if (spec.type === 'cone') return `Ø${fmtLen(spec.d)} to Ø${fmtLen(spec.d2 || 0)} × ${fmtLen(spec.h)} ${u}${ax}`;
   return `${spec.type === 'prism' ? spec.sides + ' sides, ' : ''}Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${u}${ax}`;
@@ -26,12 +37,16 @@ export function makePlaceTool({ id, name, hint, icon, spec: makeSpec }) {
       // round shapes placed on a wall point out of the wall
       if (hit && spec.axis === 'y' && !hit.floor) spec.axis = AX[axisIdx(hit.n)];
       if (!hit) { setGhost('', null); return []; }
-      const sink = st.hole && !hit.floor, sf = st.follow ? surfaceAt(hit, target) : null, T = tiltMat();
+      const sink = st.hole && !hit.floor, T = tiltMat();
+      // text stands on any face it is put on, flat walls included (other shapes keep square to the axes there)
+      let sf = st.follow ? surfaceAt(hit, target) : null;
+      if (!sf && spec.type === 'text' && st.follow && !hit.floor && Math.abs(hit.n.y) < 0.999) sf = { pt: placeCenter(hit, [0, 0, 0], false), n: hit.n.toArray() };
       // the shape's own turn (a wedge turned with R) comes first, then the surface and the tilt; pivot 'centre' puts
       // the shape's centre where you aim instead of resting it on the face
       const own = spec.rot ? rotMat(spec.rot) : null, mid = st.pivot === 'centre';
       if (sf) { // a curved side or slanted face: the shape stands square to it (its height along the surface normal), then tilts
         spec.axis = spec.axis && 'y'; let R = T ? matMul(T, matFromTo([0, 1, 0], sf.n)) : matFromTo([0, 1, 0], sf.n);
+        if (spec.type === 'text') R = matMul(uprightOn(sf.n, R), R); // its lines read level, letters upright
         const h = ext({ ...spec, rot: undefined })[1], up = matVec(R, [0, 1, 0]); if (own) R = matMul(R, own); spec.rot = rotOf(R);
         spec.p = sf.pt.map((v, i) => r3(v + (mid ? 0 : up[i] * (sink ? -h : h) / 2)));
       } else { // tilted: its bounding box rests on the face

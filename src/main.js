@@ -107,5 +107,6 @@ window.__lloyd = {
   st, prefs, walker, fly, heldKeys: () => [...keys], paintedSlots: view.paintedSlots, redraw: () => refresh(), projectJson: io.projectJson, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
+  bbox: id => bbox(partById(id)),
   memory: () => ({ ...view.renderer.info.memory, calls: view.renderer.info.render.calls, objects: view.scene.children.length, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null }) // for leak checks
 };

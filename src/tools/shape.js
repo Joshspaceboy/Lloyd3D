@@ -8,6 +8,7 @@ import { invalidateGhost } from '../view.js';
 import { emit } from '../events.js';
 import { r3 } from '../units.js';
 import { scaleFactor } from './shared.js';
+import { textSize } from '../text.js';
 
 export const SHAPES = [
   { id: 'box', name: 'Box', spec: () => ({ type: 'box', s: st.box.slice() }), hint: 'Left click places a box on the face you aim at. Right click deletes the part you aim at. R turns it 90°.',
@@ -34,7 +35,10 @@ export const SHAPES = [
   { id: 'supersphere', name: 'Supersphere', spec: () => sized('supersphere'), hint: 'Left click places a supersphere: between a ball and a box. Roundness 1 is a sphere; lower is boxier with soft corners.',
     icon: '<rect x="4" y="4" width="16" height="16" rx="6"/>' },
   { id: 'superellipse', name: 'Superellipse', spec: () => sized('superellipse'), hint: 'Left click places a superellipse: a squircle standing up as a slab. Roundness 1 is an oval; lower is boxier.',
-    icon: '<rect x="4" y="7" width="16" height="10" rx="4"/><path d="M4 12h16" opacity=".5"/>' }
+    icon: '<rect x="4" y="7" width="16" height="10" rx="4"/><path d="M4 12h16" opacity=".5"/>' },
+  { id: 'text', name: 'Text', spec: () => { const d = st.dims.text, q = { type: 'text', txt: d.txt, font: d.font, fs: d.fs, h: d.h, al: d.al }; q.ms = textSize(q) || [10, d.h, 10]; if (d.turn) q.rot = [0, 90 * d.turn, 0]; return q; },
+    hint: 'Left click places text: it stands on the face you aim at, letters upright. Add mode embosses it; Carve mode (H) debosses it into the part. R turns it 90°.',
+    icon: '<path d="M5 5h14M12 5v14M9 19h6"/>' }
 ];
 const dims = id => JSON.parse(JSON.stringify(st.dims[id]));
 const sized = id => { const q = { type: id, ...dims(id) }; delete q.turn; return q; };
@@ -60,8 +64,8 @@ Object.defineProperties(shape, {
 shape.scroll = dir => {
   if (st.shape === 'box') { const f = scaleFactor(Math.max(...st.box), dir); st.box = st.box.map(v => r3(v * f)); }
   else if (st.dims[st.shape]) { // every length grows together (a tube's wall stays)
-    const c = st.dims[st.shape], f = scaleFactor(Math.max(...(c.s || [c.d, c.h || 0, c.d2 || 0])), dir);
-    if (c.s) c.s = c.s.map(v => r3(v * f)); ['d', 'd2', 'h', 't'].forEach(k => { if (c[k]) c[k] = r3(c[k] * f); });
+    const c = st.dims[st.shape], f = scaleFactor(Math.max(...(c.s || [c.d || c.fs || 0, c.h || 0, c.d2 || 0])), dir);
+    if (c.s) c.s = c.s.map(v => r3(v * f)); ['d', 'd2', 'h', 't', 'fs'].forEach(k => { if (c[k]) c[k] = r3(c[k] * f); });
   }
   else { const k = st.shape === 'prism' ? 'prism' : 'cyl', c = st[k], f = scaleFactor(Math.max(c.d, c.h), dir); st[k] = { ...c, d: r3(c.d * f), h: r3(c.h * f) }; }
   invalidateGhost(); emit('ui');

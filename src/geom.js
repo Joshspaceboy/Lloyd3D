@@ -8,6 +8,7 @@ import ManifoldModule from 'manifold-3d/manifold.js';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes } from './model.js';
+import { layoutText } from './text.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -16,6 +17,7 @@ const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
 export function geoOf(p, grow = 0) {
   let g;
   if (p.type === 'mesh') g = meshGeo(p, grow);
+  else if (p.type === 'text') g = textGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
@@ -38,6 +40,29 @@ const meshBase = new Map(); // key -> its surface with shading worked out (aroun
 function meshGeo(p, grow) {
   const m = meshes.get(p.mesh); if (!m) return new THREE.BoxGeometry(...p.ms.map((v, i) => v * Math.abs(p.sc ? p.sc[i] : 1) + grow));
   let base = meshBase.get(p.mesh); if (!base) { base = creasedMesh(m.v, m.i); meshBase.set(p.mesh, base); }
+  return placeBase(p, base, grow);
+}
+// a text part's letters: the outline (text.js) as a Manifold cross-section (non-zero fill, so overlapping strokes
+// merge and letter holes stay open), extruded h tall, standing on its x-z plane; a box of its size stands in while
+// the engine or the font isn't there
+const textBase = new Map(); // layout key -> surface, built once (kept small: the newest 64)
+function textGeo(p, grow) {
+  const key = JSON.stringify([p.txt, p.font, p.fs, p.h, p.al]); let base = textBase.get(key);
+  if (!base) {
+    const L = M ? layoutText(p) : null; if (!L || !L.contours.length) return new THREE.BoxGeometry(...p.ms.map((v, i) => v * Math.abs(p.sc ? p.sc[i] : 1) + grow));
+    const keep = []; const track = o => (keep.push(o), o);
+    try {
+      const cs = track(new M.CrossSection(L.contours, 'NonZero')), solid = track(cs.extrude(p.h)), out = solid.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 2] - p.h / 2; v[k * 3 + 2] = -vp[k * np + 1]; } // page (x, y) up z -> world (x, z - h/2, -y)
+      base = creasedMesh(v, out.triVerts);
+    } finally { keep.forEach(o => o.delete()); }
+    textBase.set(key, base); if (textBase.size > 64) { const old = textBase.keys().next().value; textBase.get(old).dispose(); textBase.delete(old); }
+  }
+  return placeBase(p, base, grow);
+}
+// a base surface (around the origin) scaled by the part's sc (or grown for a pocket); a mirrored scale turns the
+// triangles round so they still face out
+function placeBase(p, base, grow) {
   const sc = p.sc || [1, 1, 1], g = base.clone();
   if (grow) { const e = p.ms.map((v, i) => Math.max(1e-6, v * Math.abs(sc[i]))); g.scale(...sc.map((s, i) => s * (e[i] + grow) / e[i])); } else if (sc.some(v => v !== 1)) g.scale(...sc);
   if (sc[0] * sc[1] * sc[2] < 0) for (const a of [g.attributes.position.array, g.attributes.normal.array]) for (let k = 0; k < a.length; k += 9) for (let j = 3; j < 6; j++) { const t = a[k + j]; a[k + j] = a[k + j + 3]; a[k + j + 3] = t; } // mirrored: turn the triangles round
@@ -114,7 +139,7 @@ function shapeGeo(p) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || p.type === 'poly' || p.type === 'mesh') return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text'].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
@@ -259,7 +284,7 @@ export function unionColoured(items) {
 // a solid part with every overlapping hole cut out; cached until the part or its holes change
 export function solidGeo(p, holes) {
   const bb = bbox(p), inner = innerOf(p), hs = holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []);
-  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh)];
+  const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al];
   const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting

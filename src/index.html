@@ -79,6 +79,15 @@ button,input,select{font:inherit;color:inherit}
   <input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.mtl,.3mf,.json,.png,.jpg,.jpeg,application/json" multiple hidden>
 </div>
 
+<dialog id="fontLic" aria-label="Font licences">
+  <h2 style="margin:0 0 6px;font-size:17px">Font licences</h2>
+  <p class="hint">The bundled fonts are Google Fonts, each under the SIL Open Font License 1.1 (below). You may use them freely, including in things you sell; the licence covers the font files, not your prints.</p>
+  <ul id="fontLicList"></ul>
+  <pre id="fontLicText"></pre>
+  <div class="btns"><button class="btn pri" id="fontLicClose">Close</button></div>
+</dialog>
+<input type="file" id="fontFile" accept=".ttf,.otf,.woff" hidden>
+
 <div id="top">
   <div class="grp" role="group" aria-label="View">
     <button class="tb on" id="vfly" title="Fly through everything">Fly</button><button class="tb" id="vwalk" title="Walk with gravity and collision (V)">Walk</button><button class="tb" id="vtop">Top</button><button class="tb" id="vfront">Front</button><button class="tb" id="vright">Right</button>
@@ -139,6 +148,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .ck{display:flex;align-items:center;gap:8px;min-height:36px;font-size:14px;cursor:pointer}
 .ck input{width:18px;height:18px;accent-color:var(--acc)}
 .hint{color:var(--mute);font-size:13px;margin:0 0 8px}
+.inp.txt{height:auto;min-height:52px;padding:6px 8px;resize:vertical;font:inherit;line-height:1.3}
+#fontLic{max-width:640px;width:calc(100vw - 48px);max-height:calc(100vh - 80px);padding:16px 18px;border-radius:12px;border:1px solid var(--edge);background:#16181c;color:inherit}
+#fontLic::backdrop{background:rgba(0,0,0,.5)}
+#fontLic ul{padding-left:18px;margin:8px 0 12px} #fontLic li{margin:4px 0;font-size:13px}
+#fontLic pre{white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto;background:#0f1013;padding:10px;border-radius:8px}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid #363c45;border-radius:9px;overflow:hidden;margin-bottom:8px}
 .seg button{height:36px;border:0;background:var(--field);cursor:pointer;font-size:14px}
 .seg button.on{background:var(--acc);color:#1a0d02;font-weight:500}
@@ -198,6 +212,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cone shape-torus shape-capsule shape-tube">
       <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="ad" type="number" step="any" min="0.1"></label><label class="fl"><span id="ahL">Height</span><input class="inp" id="ah" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="aax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     </div>
+    <div data-for="shape-text" id="textShapeF">
+      <label class="fl">Text<textarea class="inp txt" id="txTxt" rows="2" spellcheck="false" aria-label="Text"></textarea></label>
+      <label class="fl">Font<select class="inp" id="txFont" aria-label="Font"></select></label>
+      <div class="f3"><label class="fl" title="Height of the capital letters"><span>Letters <span class="u">mm</span></span><input class="inp" id="txFs" type="number" step="any" min="0.5"></label><label class="fl" title="How far the letters stand up (or cut in)"><span>Thick <span class="u">mm</span></span><input class="inp" id="txH" type="number" step="any" min="0.1"></label><label class="fl">Align<select class="inp" id="txAl"><option value="l">Left</option><option value="c">Centre</option><option value="r">Right</option></select></label></div>
+      <div class="btns"><button class="btn" id="fontImp" title="A TTF, OTF or WOFF font file from your computer">Import a font…</button><button class="btn" id="fontLicBtn">Font licences</button></div>
+    </div>
     <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
     <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
     <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
@@ -242,6 +262,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
     <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl"><span id="phhL">Height</span><input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     <div class="f3" id="pRotF"><label class="fl">Rotate X °<input class="inp" id="prx" type="number" step="5"></label><label class="fl">Rotate Y °<input class="inp" id="pry" type="number" step="5"></label><label class="fl">Rotate Z °<input class="inp" id="prz" type="number" step="5"></label></div>
+    <div id="pTextF">
+      <label class="fl">Text<textarea class="inp txt" id="ptxTxt" rows="2" spellcheck="false" aria-label="Text"></textarea></label>
+      <label class="fl">Font<select class="inp" id="ptxFont" aria-label="Font"></select></label>
+      <div class="f3"><label class="fl" title="Height of the capital letters"><span>Letters <span class="u">mm</span></span><input class="inp" id="ptxFs" type="number" step="any" min="0.5"></label><label class="fl" title="How far the letters stand up (or cut in)"><span>Thick <span class="u">mm</span></span><input class="inp" id="ptxH" type="number" step="any" min="0.1"></label><label class="fl">Align<select class="inp" id="ptxAl"><option value="l">Left</option><option value="c">Centre</option><option value="r">Right</option></select></label></div>
+    </div>
     <div class="f2" id="pMoreF"><label class="fl" id="pd2L"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="pd2" type="number" step="any" min="0"></label><label class="fl" id="peL" title="1 = round, lower = boxier">Roundness<input class="inp" id="pe" type="number" step="0.05" min="0.1" max="1"></label></div>
     <div id="pMeshF"><p class="hint" id="pMeshT"></p><div class="btns"><button class="btn" id="pInch" title="The file was made in inches: scale it up 25.4 times">Was in inches (×25.4)</button><button class="btn" id="pFileCols" title="Put the file's own colours in the slots it prints in, so it prints exactly as it was painted">Use the file's colours</button></div></div>
     <div class="f2" id="pStretchF"><p class="hint" id="pStretchT"></p><div class="btns"><button class="btn" id="pUnstretch" title="Back to the round shape its sizes describe">Remove stretch</button></div></div>

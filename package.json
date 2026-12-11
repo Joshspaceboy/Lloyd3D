@@ -11,7 +11,18 @@
     "test": "node scripts/build.mjs && node tests/smoke.mjs && node tests/check.mjs"
   },
   "dependencies": {
+    "@fontsource/archivo-black": "^5.3.1",
+    "@fontsource/arvo": "^5.3.1",
+    "@fontsource/bangers": "^5.3.1",
+    "@fontsource/bebas-neue": "^5.3.1",
+    "@fontsource/fredoka": "^5.3.1",
+    "@fontsource/montserrat": "^5.3.1",
+    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/pacifico": "^5.3.1",
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/saira-stencil-one": "^5.3.1",
     "manifold-3d": "^3.5.5",
+    "opentype.js": "^2.0.1",
     "three": "0.160.0",
     "three-bvh-csg": "0.0.16",
     "three-mesh-bvh": "0.7.3"
