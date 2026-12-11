@@ -167,6 +167,8 @@ export function syncPanel() {
   // build walls
   $('wallX').checked = st.walls.x; $('wallY').checked = st.walls.y; $('wallXF').hidden = !st.walls.x; $('wallYF').hidden = !st.walls.y;
   setLen('wallXAt', st.walls.xAt); setLen('wallYAt', st.walls.yAt);
+  // Mold and Chisel's pen
+  setLen('penSize', st.pen.size); setLen('penDepth', st.pen.depth); document.querySelectorAll('#penType button').forEach(b => b.classList.toggle('on', b.dataset.v === st.pen.type));
   // Modify slot settings
   setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep;
   setVal('cpN', st.copies.n); setVal('cpDeg', st.copies.deg); setLen('cpRise', st.copies.rise); $('cpTurn').checked = st.copies.turn;
@@ -579,6 +581,10 @@ export function bindPanel() {
   $('wallY').onchange = () => { st.walls.y = $('wallY').checked; emit('ui'); };
   $('wallXAt').onchange = () => { const v = numLen('wallXAt'); if (v !== null && isFinite(v)) st.walls.xAt = v; emit('ui'); };
   $('wallYAt').onchange = () => { const v = numLen('wallYAt'); if (v !== null && isFinite(v)) st.walls.yAt = v; emit('ui'); };
+  // Mold and Chisel's pen
+  document.querySelectorAll('#penType button').forEach(b => b.onclick = () => { st.pen.type = b.dataset.v; emit('ui'); });
+  $('penSize').onchange = () => { const v = numLen('penSize'); if (v > 0) st.pen.size = Math.max(0.4, v); emit('ui'); };
+  $('penDepth').onchange = () => { const v = numLen('penDepth'); if (v !== null && v >= 0) st.pen.depth = v; emit('ui'); };
   // Modify slot: the tools' settings, and a part's twist and revolve angle
   $('rvDeg').onchange = () => { const v = num('rvDeg'); if (v > 0) st.revolve.deg = Math.min(360, v); emit('ui'); };
   $('rvKeep').onchange = () => { st.revolve.keep = $('rvKeep').checked; emit('ui'); };

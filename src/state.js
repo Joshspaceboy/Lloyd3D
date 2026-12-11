@@ -8,7 +8,7 @@ export const st = {
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
   held: null, measure: [], cursorMode: false, aim: null,
   shape: 'box', // active shape inside the Shape tool
-  groupPick: {},     // tool groups: the tool last picked in each (group head -> tool id), kept until the page closes
+  groupPick: { push: 'mold' }, // tool groups: the tool last picked in each (group head -> tool id), kept until the page closes; slot 5 starts on Mold
   // sizes of the other shapes (part fields, model.js); turn = quarter turns about the vertical for shapes R can't swap
   dims: { sphere: { s: [20, 20, 20] }, cone: { d: 20, d2: 0, h: 20, axis: 'y' }, torus: { d: 30, t: 8, axis: 'y' }, wedge: { s: [20, 10, 20], turn: 0 },
     pyramid: { s: [20, 15, 20] }, tube: { d: 20, h: 20, axis: 'y', wall: 2 }, capsule: { d: 10, h: 30, axis: 'y' },
@@ -32,6 +32,8 @@ export const st = {
   copies: { mode: 'circle', n: 6, deg: 360, rise: 0, turn: true },
   twist: { a: 90, ax: 1 },
   mirror: { ax: 0, copy: true },
+  // Mold and Chisel: the pen (ball, cube, disc, blade), its size and how deep it sinks into the surface (mm)
+  pen: { type: 'ball', size: 4, depth: 1 },
   selSet: new Set(), // selected part ids; st.sel is the most recently selected one (shown in the inspector)
   comps: [],         // selected components (faces, edges, corners; see model.js). Parts or components are selected, never both
   clip: [],          // copied parts (Ctrl+C / Ctrl+X), plain JSON; pasted with Ctrl+V

@@ -221,6 +221,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape-cone" class="f2"><label class="fl"><span>Top Ø <span class="u">mm</span></span><input class="inp" id="ad2" type="number" step="any" min="0"></label></div>
     <div data-for="shape-tube" class="f2"><label class="fl"><span>Wall <span class="u">mm</span></span><input class="inp" id="aw" type="number" step="any" min="0.1"></label></div>
     <div data-for="shape-box shape-cyl shape-prism shape-sphere shape-cone shape-torus shape-wedge shape-pyramid shape-capsule shape-supersphere shape-superellipse" class="f2" id="hollowRow"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="hw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="hop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div data-for="mold chisel" id="penToolF">
+      <div class="seg" id="penType"><button data-v="ball" title="A round pen: smooth, rounded strokes">Ball</button><button data-v="cube" title="A square pen: square-edged strokes">Cube</button><button data-v="disc" title="A flat round pen: wide, shallow strokes">Disc</button><button data-v="blade" title="A thin flat pen: sharp, narrow strokes">Blade</button></div>
+      <div class="f2"><label class="fl" title="How big the pen is (Alt+scroll)"><span>Size <span class="u">mm</span></span><input class="inp" id="penSize" type="number" step="any" min="0.4"></label><label class="fl" title="How far the pen sinks into the surface: more is a deeper cut, or a stroke more sunk into the part"><span>Depth <span class="u">mm</span></span><input class="inp" id="penDepth" type="number" step="any" min="0"></label></div>
+    </div>
     <div data-for="revolve" id="revolveToolF">
       <div class="f2"><label class="fl" title="How far round the part is turned: 360 = all the way">Angle °<input class="inp" id="rvDeg" type="number" step="15" min="1" max="360"></label></div>
       <label class="ck"><input type="checkbox" id="rvKeep"> Keep the original</label>

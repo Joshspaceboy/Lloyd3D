@@ -21,6 +21,8 @@ import revolve from './revolve.js';
 import copies from './copies.js';
 import twist from './twist.js';
 import mirror from './mirror.js';
+import mold from './mold.js';
+import chisel from './chisel.js';
 import { partById, typeName } from '../model.js';
 import { st, prefs } from '../state.js';
 import { cancelHold } from '../ops.js';
@@ -28,11 +30,11 @@ import { invalidateGhost } from '../view.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
 
-export const TOOLS = [select, move, shape, line, sketch, modeling, drill, push, scale, revolve, copies, twist, mirror, paint, face, brush, spray, pattern, measure, erase];
+export const TOOLS = [select, move, shape, line, sketch, modeling, drill, push, mold, chisel, scale, revolve, copies, twist, mirror, paint, face, brush, spray, pattern, measure, erase];
 export const toolById = id => TOOLS.find(t => t.id === id);
 // tools that share one hotbar slot (named by the first): press the slot key again for the next, hold it for a wheel.
 // The Shape tool works the same way with its shapes (shape.js).
-export const GROUPS = { select: ['select', 'move'], line: ['line', 'sketch'], scale: ['scale', 'revolve', 'copies', 'twist', 'mirror'], paint: ['paint', 'face', 'brush', 'spray', 'pattern'] };
+export const GROUPS = { select: ['select', 'move'], line: ['line', 'sketch'], push: ['push', 'mold', 'chisel'], scale: ['scale', 'revolve', 'copies', 'twist', 'mirror'], paint: ['paint', 'face', 'brush', 'spray', 'pattern'] };
 export const groupHead = id => Object.keys(GROUPS).find(h => GROUPS[h].includes(id)) || id;
 // hotbar slot (0-8) holding a tool, its own or its group's, or -1
 export const slotOf = id => { const i = prefs.hotbar.indexOf(id); return i >= 0 ? i : prefs.hotbar.indexOf(groupHead(id)); };

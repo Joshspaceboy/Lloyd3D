@@ -14,11 +14,12 @@
 //                        true, or return false to let Enter drop a carried part or clear the selection
 //   cancel(), back(), extrude(), path() -> optional: Esc, Backspace, E and P; return true when the tool used the key
 import { st } from '../state.js';
-import { curGrid, placeCenter } from '../grid.js';
-import { partById, ext, bbox, compPts } from '../model.js';
+import { curGrid, placeCenter, surfaceAt } from '../grid.js';
+import { doc, partById, ext, bbox, compPts } from '../model.js';
 import { fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
-import { setGhost, ghostBox, highlightGizmo } from '../view.js';
-import { moveHeld } from '../ops.js';
+import { setGhost, ghostBox, ghostSolid, highlightGizmo } from '../view.js';
+import { moveHeld, addPart, delPart, lineSpec } from '../ops.js';
+import { linePreview } from '../geom.js';
 import { castGizmo, cast } from '../aim.js';
 import { slotAt } from '../view.js';
 import { emit } from '../events.js';
@@ -67,4 +68,67 @@ export function faceSketch(p, comp) {
   const { u, v } = planeAxes(n), rel = w => { const d = w.map((x, i) => x - o[i]); return [d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * v[0] + d[1] * v[1] + d[2] * v[2]].map(x => Math.round(x * 1e4) / 1e4); };
   st.sketchDraft = { stage: 'path', o, n, u, v, pts: c.pts.map(rel), path: [], fromFace: true, kind: p.kind, color: p.color, on: p.kind === 'hole' ? p.parent : null };
   return true;
+}
+
+/* Mold and Chisel (slot 5): drag a pen over a part; Mold adds material along the stroke, Chisel cuts it away. Each
+   stroke becomes one part: a line (type line, model.js) with the pen's shape as its profile, a solid for Mold and a
+   hole for Chisel, so it is one undo step and can be moved, recoloured or deleted like any part. A click without a
+   drag leaves a single dab. st.pen: type ball / cube / disc / blade, size (mm), depth (how far the pen sinks in). */
+const PENS = { ball: { prof: 'round', ends: 'round' }, cube: { prof: 'square', ends: 'flat' }, disc: { prof: 'flat', ends: 'flat', ft: s => Math.max(0.4, s / 3) }, blade: { prof: 'flat', ends: 'flat', ft: s => Math.max(0.4, s / 10) } };
+// the line a pen draws through world points pts (centre line)
+function penLine(pts) {
+  const P = PENS[st.pen.type] || PENS.ball, s = st.pen.size, q = { pts, curve: pts.length > 2 ? 'catmull' : 'straight', th: s, prof: P.prof, ends: P.ends };
+  if (P.ft) q.ft = P.ft(s); return q;
+}
+// how far the pen's centre sits off the surface: half its height, less how deep it sinks
+const penLift = () => { const P = PENS[st.pen.type] || PENS.ball, half = P.ft ? P.ft(st.pen.size) / 2 : st.pen.size / 2; return half - Math.min(st.pen.depth, 2 * half); };
+// where the pen's centre goes for a hit: on the surface (following curves and slants), lifted along its normal
+function penPoint(hit) {
+  if (!hit) return null;
+  const part = hit.pid ? partById(hit.pid) : null, sf = st.follow ? surfaceAt(hit, part) : null;
+  const w = sf ? sf.pt : hit.point.toArray(), n = sf ? sf.n : (hit.nn || hit.n).toArray(), lift = penLift();
+  return w.map((v, i) => +(v + n[i] * lift).toFixed(3));
+}
+// fewer points along a stroke, keeping its shape to within tol (Ramer-Douglas-Peucker)
+function simplify(P, tol) {
+  if (P.length < 3) return P;
+  const keep = new Uint8Array(P.length); keep[0] = keep[P.length - 1] = 1;
+  const stack = [[0, P.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(), A = P[a], B = P[b], ab = B.map((v, i) => v - A[i]), L2 = ab.reduce((s, v) => s + v * v, 0) || 1e-12; let best = -1, bd = tol;
+    for (let k = a + 1; k < b; k++) { const ap = P[k].map((v, i) => v - A[i]), t = Math.max(0, Math.min(1, ap.reduce((s, v, i) => s + v * ab[i], 0) / L2)), d = Math.hypot(...ap.map((v, i) => v - ab[i] * t)); if (d > bd) { bd = d; best = k; } }
+    if (best > 0) { keep[best] = 1; stack.push([a, best], [best, b]); }
+  }
+  return P.filter((_, i) => keep[i]);
+}
+export function strokeTool(kind) {
+  const carve = kind === 'chisel', colour = () => carve ? HOLE_RED : doc.palette[st.active];
+  const show = pts => setGhost('stroke' + pts.length + JSON.stringify(pts[pts.length - 1]) + colour() + JSON.stringify(st.pen), g => ghostSolid(g, linePreview(penLine(pts)), colour()));
+  return {
+    id: kind, name: carve ? 'Chisel' : 'Mold',
+    get sub() { return `${st.pen.type} ${fmtLen(st.pen.size)} ${unitLabel()}`; },
+    hint: carve ? 'Drag the pen over a part to cut a groove along the stroke; a click cuts one dab. Pick the pen (ball, cube, disc or blade), its size (Alt+scroll) and how deep it sinks in the panel. Each stroke is a hole of its own: one undo step, and you can move or delete it like any part.'
+      : 'Drag the pen over a part to add material along the stroke; a click adds one dab. Pick the pen (ball, cube, disc or blade), its size (Alt+scroll) and how deep it sinks in the panel. Each stroke is a part of its own: one undo step, and you can move, recolour or delete it like any part.',
+    icon: carve ? '<path d="M14 3l7 7-9 9H5v-7z"/><path d="M3 21l4-4" />' : '<path d="M4 18c3-1 4-6 8-6s5 5 8 4"/><circle cx="12" cy="12" r="3"/>',
+    castOpts: () => ({ holes: false }),
+    aim(hit) {
+      const p = penPoint(hit); setGhost(p ? 'pen' + JSON.stringify(p) + colour() + JSON.stringify(st.pen) : null, p ? g => ghostSolid(g, linePreview(penLine([p])), colour(), 0.2) : null);
+      return p ? [`Drag to ${carve ? 'cut' : 'add'} along a stroke, or click for a dab`, `${st.pen.type} pen, ${fmtLen(st.pen.size)} ${unitLabel()}, ${fmtLen(st.pen.depth)} ${unitLabel()} deep · Alt+scroll resizes`] : [];
+    },
+    down() { const hit = cast({ holes: false }), p = penPoint(hit); return { pts: p ? [p] : [], on: hit && hit.pid ? hit.pid : null }; },
+    drag(g) {
+      const p = penPoint(cast({ holes: false })); if (!p) return;
+      const last = g.pts[g.pts.length - 1], gap = Math.max(0.3, st.pen.size / 4);
+      if (!last) { g.pts.push(p); return; }
+      if (Math.hypot(...p.map((v, i) => v - last[i])) >= gap) { g.pts.push(p); show(g.pts); }
+    },
+    up(g) {
+      if (!g.pts.length) return;
+      const pts = simplify(g.pts, Math.max(0.05, st.pen.size / 12)), spec = { ...penLine(pts), kind: carve ? 'hole' : 'solid', color: st.active, parent: carve ? g.on : null };
+      addPart(lineSpec(spec)); setGhost(null);
+    },
+    primary() { const g = this.down(); this.up(g); }, // a tap (touch, or no press tracking): one dab
+    secondary() { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); },
+    scroll(dir) { st.pen.size = +Math.max(0.4, st.pen.size * scaleFactor(st.pen.size, dir)).toFixed(3); emit('ui'); }
+  };
 }
