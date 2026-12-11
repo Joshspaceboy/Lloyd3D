@@ -508,7 +508,8 @@ function tidyLine(p) {
 // a new line (or model: Modeling tool) from world points (spec: its settings with pts or rows in world mm); returns
 // the spec ready for addPart
 export function lineSpec(spec) {
-  const q = JSON.parse(JSON.stringify(spec)); q.type = q.rows ? 'model' : q.prof ? 'extrude' : q.sec ? 'revolve' : 'line'; q.p = [0, 0, 0]; tidyLine(q); return q;
+  // a line's prof is its profile's name; an extrusion's is its outline (points)
+  const q = JSON.parse(JSON.stringify(spec)); q.type = q.rows ? 'model' : Array.isArray(q.prof) ? 'extrude' : q.sec ? 'revolve' : 'line'; q.p = [0, 0, 0]; tidyLine(q); return q;
 }
 /* Modify slot: revolve, copies along a line or circle, twist, mirror */
 // rotation matrix for angle t (radians) about unit axis a (world)
@@ -601,6 +602,7 @@ export function setLine(ids, v) {
     if (v.th > 0 && v.th !== p.th) { if (p.pth) p.pth = p.pth.map(x => r3(x * v.th / p.th)); p.th = r3(v.th); }
     for (const k of ['curve', 'prof', 'ends']) if (v[k]) p[k] = v[k];
     if (v.loop !== undefined) { if (v.loop) p.loop = true; else delete p.loop; }
+    if (v.thread !== undefined) { if (v.thread) p.thread = { n: Math.max(2, Math.min(6, Math.round(v.thread.n))), cd: r3(Math.min(p.th, v.thread.cd)), tw: r3(v.thread.tw) }; else delete p.thread; } // twisted cords (curves.threadCords)
     if (v.sag > 1) p.sag = r3(v.sag); if (v.ft > 0) p.ft = r3(v.ft);
     tidyLine(p);
   }));

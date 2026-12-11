@@ -118,3 +118,43 @@ export function lineBounds(q) {
 }
 // how far a line's centre sits above the surface its points are placed on (so it rests on the surface)
 export function restHeight(q, r = q.th / 2) { return q.prof === 'flat' ? (q.ft || 1) / 2 : q.prof === 'tri' ? r / 2 : r; }
+
+/* Thread option (Line tool): n cords (2 to 6) wound round the line's path, cd = cord Ø, tw = twists per cm. The
+   line's thickness is the whole rope's Ø, so the cords run at radius (th - cd) / 2 and overlap one another; if they
+   are too thin to touch, a core down the middle joins them (it always prints as one piece). A closed line gets a
+   whole number of turns so the cords meet themselves. Each cord comes back as a plain line (round, straight between
+   close points) for the line builder. */
+export function threadDefaults(th) { return { n: 3, cd: Math.round(th * 0.55 * 100) / 100, tw: 1 }; }
+export function threadCords(q) {
+  const t = q.thread, n = Math.max(2, Math.min(6, Math.round(t.n || 3))), th = q.th, cd = Math.min(th, t.cd > 0 ? t.cd : th * 0.55), tw = t.tw > 0 ? t.tw : 1;
+  const base = sampleLine({ ...q, thread: undefined }); if (base.length < 2) return [{ ...q, thread: undefined }];
+  const closed = isClosed(q), P = closed ? [...base, base[0]] : base;
+  // the path resampled finely enough for the twist (16 samples a turn, or the line's own spacing if finer)
+  const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + len(sub(P[i].p, P[i - 1].p)));
+  const L = cum[cum.length - 1]; if (L < 1e-6) return [{ ...q, thread: undefined }];
+  const turns = closed ? Math.max(1, Math.round(L * tw / 10)) : L * tw / 10, ds = Math.min(stepOf(q), L / Math.max(1, turns * 16));
+  const m = Math.max(2, Math.ceil(L / ds)), S = []; let k = 0;
+  for (let s = 0; s <= m; s++) {
+    const d = L * s / m; while (k < cum.length - 2 && cum[k + 1] < d) k++;
+    const f = cum[k + 1] - cum[k] > 1e-12 ? (d - cum[k]) / (cum[k + 1] - cum[k]) : 0;
+    S.push({ p: lerp(P[k].p, P[k + 1].p, f), r: P[k].r + (P[k + 1].r - P[k].r) * f, d });
+  }
+  if (closed) S.pop(); // the loop closes on its first sample
+  // a normal carried along the path (rotation-minimising); a loop spreads its left-over twist evenly
+  const N = S.length, T = S.map((_, i) => { const a = S[Math.max(0, i - 1)].p, b = S[Math.min(N - 1, i + 1)].p; return closed ? vec.unit(sub(S[(i + 1) % N].p, S[(i - 1 + N) % N].p)) : vec.unit(sub(b, a)); });
+  const up = Math.abs(T[0][1]) < 0.95 ? [0, 1, 0] : [1, 0, 0], Nr = [vec.unit(sub(up, mul(T[0], dot(up, T[0]))))];
+  for (let i = 1; i < N; i++) { const v = sub(Nr[i - 1], mul(T[i], dot(Nr[i - 1], T[i]))); Nr.push(len(v) > 1e-9 ? vec.unit(v) : Nr[i - 1]); }
+  let fix = 0; if (closed) { const v = vec.unit(sub(Nr[N - 1], mul(T[0], dot(Nr[N - 1], T[0])))); fix = Math.atan2(dot(cross(v, Nr[0]), T[0]), dot(v, Nr[0])); }
+  const rope = th / 2, rc = (th - cd) / 2, cords = [];
+  for (let c = 0; c < n; c++) {
+    const pts = [], pth = [];
+    for (let i = 0; i < N; i++) {
+      const f = S[i].r / rope, a = 2 * Math.PI * (turns * S[i].d / L + c / n) + fix * S[i].d / L, B = cross(T[i], Nr[i]);
+      pts.push(add(S[i].p, mul(add(mul(Nr[i], Math.cos(a)), mul(B, Math.sin(a))), rc * f))); pth.push(cd * f);
+    }
+    cords.push({ pts, pth, th: cd, curve: 'straight', prof: 'round', ends: q.ends, loop: closed });
+  }
+  // cords too thin to touch their neighbours: a core down the middle holds them together
+  if (2 * rc * Math.sin(Math.PI / n) > cd * 0.9) { const coreD = Math.max(0.2, 2 * rc - cd / 2); cords.push({ pts: S.map(s => s.p), pth: S.map(s => coreD * s.r / rope), th: coreD, curve: 'straight', prof: 'round', ends: q.ends, loop: closed }); }
+  return cords;
+}

@@ -11,7 +11,7 @@ import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js'
 import { MeshBVH } from 'three-mesh-bvh';
 import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare } from './model.js';
 import { layoutText } from './text.js';
-import { sampleLine, isClosed, vec } from './curves.js';
+import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
 import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } from './sweep.js';
 
@@ -89,6 +89,7 @@ const rotAbout = (v, a, t) => { const c = Math.cos(t), s = Math.sin(t), d = vec.
 function transport(n, a, b) { const ax = vec.cross(a, b), s = vec.len(ax), c = vec.dot(a, b); if (s < 1e-9) return c > 0 ? n : vec.mul(n, -1); return rotAbout(n, vec.mul(ax, 1 / s), Math.atan2(s, c)); }
 // the convex pieces of a line as lists of points (around the part's origin); grow thickens it (cutters)
 export function linePieces(q, grow = 0) {
+  if (q.thread) return threadCords(q).flatMap(c => linePieces(c, grow)); // a rope: each cord is a line of its own
   const S = sampleLine(q).map(s => ({ ...s, r: s.r + grow / 2 })), closed = isClosed(q), m = S.length, rMax = Math.max(...S.map(s => s.r));
   const round = !q.prof || q.prof === 'round', ball = (c, r, n0, t0) => { // a ball of radius r at c (its rings lined up with frame n0, t0)
     const out = [], b0 = vec.cross(t0, n0), lat = 8, P = profile2d(q, 1, r);
@@ -125,14 +126,19 @@ export function linePieces(q, grow = 0) {
   return pieces;
 }
 const lineBase = new Map(); // shape key -> surface, built once (kept small: the newest 64)
-export const lineKey = (q, grow = 0) => JSON.stringify([q.pts, q.curve, q.th, q.pth, q.loop, q.sag, q.prof, q.ft, q.ends, grow]);
+export const lineKey = (q, grow = 0) => JSON.stringify([q.pts, q.curve, q.th, q.pth, q.loop, q.sag, q.prof, q.ft, q.ends, q.thread, grow]);
 function lineGeo(p, grow) {
   const key = lineKey(p, grow); let base = lineBase.get(key);
   if (!base) {
     if (!M) return linePreview(p, grow); // no engine: the quick tube (fine to look at; holes may not cut it cleanly)
     const keep = []; const track = o => (keep.push(o), o);
     try {
-      const u = track(M.Manifold.union(linePieces(p, grow).map(pts => track(M.Manifold.hull(pts))))), out = u.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
+      let u = track(M.Manifold.union(linePieces(p, grow).map(pts => track(M.Manifold.hull(pts)))));
+      if (p.thread) { // where a rope's rounded cord ends meet they can leave sealed air pockets and empty slivers: keep only real material
+        const shells = u.decompose(); shells.forEach(track); const solid = shells.filter(x => x.volume() > 1e-3);
+        if (solid.length < shells.length) u = track(M.Manifold.union(solid));
+      }
+      const out = u.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
       for (let k = 0; k < n; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 1]; v[k * 3 + 2] = vp[k * np + 2]; }
       base = creasedMesh(v, out.triVerts, Math.PI / 4);
     } finally { keep.forEach(o => o.delete()); }
@@ -437,10 +443,13 @@ export function unionColoured(items) {
   finally { keep.forEach(o => o.delete()); }
 }
 
+const ENGINE_BUILT = ['line', 'model', 'extrude', 'revolve', 'text'];
 // cut a part by its holes: { geo, slots } (slots = a slot per triangle for an imported mesh with colours, else null)
 function cutPart(p, hs, tri) {
   let geo = null, slots = null;
-  if (p.type === 'mesh' && !hs.length) { geo = geoOf(p); slots = tri; } // nothing cuts an imported mesh: its own surface as it is (no engine round trip)
+  // nothing cuts it: an imported mesh, or a shape the engine already built (a line, model, extrusion, revolve or text),
+  // is drawn as it is; another round trip would only cost time (and can split off empty slivers)
+  if ((p.type === 'mesh' || (M && ENGINE_BUILT.includes(p.type))) && !hs.length) { geo = geoOf(p); slots = tri; }
   else if (M) { try { if (tri) ({ geo, slots } = cutColoured(p, hs, tri)); else geo = cutWithManifold(p, hs); } catch (e) { console.warn('Manifold rejected a shape; using the fallback engine for it', e); } }
   if (!geo) { geo = cutWithFallback(p, hs); if (tri && !hs.length) slots = tri; } // the fallback keeps triangle order only when nothing cuts it
   return { geo, slots };

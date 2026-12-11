@@ -16,7 +16,7 @@ import { exportFiles, saveProject, saveSelection, parseProject } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit } from './events.js';
-import { CURVES, PROFILES } from './curves.js';
+import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 
 const $ = id => document.getElementById(id);
@@ -127,7 +127,9 @@ const setLen = (id, mm) => setVal(id, fmtLen(mm));
 function syncLineFields(pre, q) {
   setVal(pre + 'Curve', q.curve || 'catmull'); setVal(pre + 'Prof', q.prof || 'round'); setLen(pre + 'Th', q.th); setLen(pre + 'Ft', q.ft || 1);
   setVal(pre + 'Sag', q.sag || 1.2); setVal(pre + 'Ends', q.ends || 'round'); $(pre + 'Loop').checked = !!q.loop;
-  $(pre + 'FtL').hidden = q.prof !== 'flat'; $(pre + 'SagL').hidden = q.curve !== 'catenary'; $(pre + 'EndsL').hidden = !!(q.prof && q.prof !== 'round') || !!q.loop;
+  $(pre + 'FtL').hidden = q.prof !== 'flat'; $(pre + 'SagL').hidden = q.curve !== 'catenary'; $(pre + 'EndsL').hidden = !!(q.prof && q.prof !== 'round' && !q.thread) || !!q.loop;
+  $(pre + 'Thr').checked = !!q.thread; $(pre + 'ThrF').hidden = !q.thread;
+  if (q.thread) { setVal(pre + 'ThrN', q.thread.n); setLen(pre + 'ThrCd', q.thread.cd); setVal(pre + 'ThrTw', q.thread.tw); }
 }
 // a model's settings (the Modeling tool's, pre 'md', or a selected model's, pre 'pmd')
 function syncModelFields(pre, q) {
@@ -142,7 +144,10 @@ function syncExtFields(pre, q, h) {
 }
 function lineFields(pre) {
   const th = numLen(pre + 'Th'), ft = numLen(pre + 'Ft'), sag = num(pre + 'Sag');
-  return { curve: $(pre + 'Curve').value, prof: $(pre + 'Prof').value, ends: $(pre + 'Ends').value, loop: $(pre + 'Loop').checked, th: th > 0 ? th : null, ft: ft > 0 ? ft : null, sag: sag > 1 ? sag : null };
+  const on = $(pre + 'Thr').checked, n = num(pre + 'ThrN'), cd = numLen(pre + 'ThrCd'), tw = num(pre + 'ThrTw'), d = threadDefaults(th > 0 ? th : 2);
+  // ticking Thread starts from the defaults for this thickness; afterwards the fields set it
+  const thread = !on ? null : $(pre + 'ThrF').hidden ? d : { n: n >= 2 ? n : d.n, cd: cd > 0 ? cd : d.cd, tw: tw > 0 ? tw : d.tw };
+  return { curve: $(pre + 'Curve').value, prof: $(pre + 'Prof').value, ends: $(pre + 'Ends').value, loop: $(pre + 'Loop').checked, th: th > 0 ? th : null, ft: ft > 0 ? ft : null, sag: sag > 1 ? sag : null, thread };
 }
 export function syncPanel() {
   const T = toolById(st.tool), title = T.sub ? `${T.name} · ${T.sub}` : T.name, slot = slotOf(st.tool);
@@ -543,9 +548,9 @@ export function bindPanel() {
   // Line settings: the Line tool's (for the next line) and a selected line's
   for (const pre of ['ln', 'pln']) {
     $(pre + 'Curve').innerHTML = CURVES.map(c => `<option value="${c.id}" title="${c.tip}">${c.name}</option>`).join(''); $(pre + 'Prof').innerHTML = PROFILES.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
-    ['Curve', 'Prof', 'Th', 'Ft', 'Sag', 'Ends', 'Loop'].forEach(k => $(pre + k).onchange = () => {
+    ['Curve', 'Prof', 'Th', 'Ft', 'Sag', 'Ends', 'Loop', 'Thr', 'ThrN', 'ThrCd', 'ThrTw'].forEach(k => $(pre + k).onchange = () => {
       const v = lineFields(pre);
-      if (pre === 'ln') { for (const [k2, x] of Object.entries(v)) if (x !== null) st.line[k2] = x; emit('ui'); }
+      if (pre === 'ln') { for (const [k2, x] of Object.entries(v)) if (x !== null || k2 === 'thread') st.line[k2] = x; emit('ui'); }
       else { const ids = selIds().filter(id => (partById(id) || {}).type === 'line'); if (ids.length) ops.setLine(ids, v); }
     });
   }

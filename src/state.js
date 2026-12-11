@@ -17,7 +17,7 @@ export const st = {
   hollow: { wall: 0, open: 'top' }, // Shape tool: hollow what you place (wall mm, 0 = solid; open 'top', 'both' or 'none')
   pivot: 'base',     // Shape and Line tools: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there
   // Line tool: settings for the next line (part fields, model.js) and the line being drawn: { pts (world), pth, nrm }
-  line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round' },
+  line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round', thread: null },
   lineDraft: null,
   // Modeling tool: settings for the next model (part fields) and the model being drawn: { rows, nrm (world) }
   modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6 },

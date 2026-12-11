@@ -40,6 +40,7 @@ function finishLine(close) {
   if (close || (st.line.loop && D.pts.length >= 3)) q.loop = true; else delete q.loop;
   if (D.pth.some(v => v !== D.pth[0]) || D.pth[0] !== st.line.th) q.pth = D.pth.slice(); else q.th = D.pth[0];
   if (q.pth) q.th = Math.max(...q.pth);
+  if (!q.thread) delete q.thread;
   st.lineDraft = null; addPart(lineSpec(q)); emit('toast', `Line with ${q.pts.length} points${q.loop ? ', closed' : ''}`); return true;
 }
 const curveName = id => (CURVES.find(c => c.id === id) || CURVES[0]).name.toLowerCase();

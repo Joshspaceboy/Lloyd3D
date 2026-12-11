@@ -117,7 +117,12 @@ window.__lloyd = {
       vol += (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6;
       const w = k.map(key); for (let j = 0; j < 3; j++) { const e = w[j] + '|' + w[(j + 1) % 3], back = w[(j + 1) % 3] + '|' + w[j]; if (edges.get(back) > 0) edges.set(back, edges.get(back) - 1); else edges.set(e, (edges.get(e) || 0) + 1); }
     }
-    let open = 0; edges.forEach(v => { open += v; }); return { vol: +vol.toFixed(2), tris: n / 3, open, blended: !!c.blended };
+    let open = 0; edges.forEach(v => { open += v; });
+    // separate shells: corners joined through the triangles they share (union-find on welded corners)
+    const ids = new Map(), up = [], find = i => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; }, of = k => { let i = ids.get(k); if (i === undefined) { i = up.length; ids.set(k, i); up.push(i); } return i; };
+    for (let t = 0; t < n; t += 3) { const [a, b, cc] = [0, 1, 2].map(j => of(key(ix ? ix.getX(t + j) : t + j))); up[find(b)] = find(a); up[find(cc)] = find(a); }
+    const shells = new Set(up.map((_, i) => find(i))).size;
+    return { vol: +vol.toFixed(2), tris: n / 3, open, shells, blended: !!c.blended };
   },
   wallLines: () => { const out = []; view.scene.traverse(o => { if (o.isLineSegments && o.parent && o.parent.children.some(c => c.userData.wall)) { const a = o.geometry.attributes.position; let v = 0, hz = 0; for (let i = 0; i < a.count; i += 2) { if (Math.abs(a.getX(i) - a.getX(i + 1)) < 1e-6) v++; else hz++; } out.push({ vertical: v, horizontal: hz }); } }); return out; }, // build-wall grid lines
   memory: () => ({ ...view.renderer.info.memory, calls: view.renderer.info.render.calls, objects: view.scene.children.length, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null }) // for leak checks
