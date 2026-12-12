@@ -14,7 +14,7 @@ import { addPart, delPart, modelSpec } from '../ops.js';
 import { cast, toScreen, aimPx } from '../aim.js';
 import { SURFS, modelProblem } from '../surfaces.js';
 import { emit } from '../events.js';
-import { HOLE_RED, ACCENT, scaleFactor } from './shared.js';
+import { HOLE_RED, ACCENT, scaleFactor, changeLift, lifted, liftTag, liftHint, ghostStem } from './shared.js';
 
 const D = () => st.modelDraft;
 const cur = () => D().rows[D().rows.length - 1]; // the row being drawn (the last one; empty right after Enter)
@@ -24,8 +24,8 @@ function pointAt(hit) {
   const d = D(), row = d && cur(), m = aimPx();
   if (row && row.length >= 3 && m) { const s = toScreen(row[0]); if (s[2] < 1 && Math.hypot(s[0] - m[0], s[1] - m[1]) < 12) return { w: row[0].slice(), n: d.nrm[d.nrm.length - 1][0], close: true }; }
   const part = hit.pid ? partById(hit.pid) : null, sf = st.follow ? surfaceAt(hit, part) : null;
-  const on = (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3), n = sf ? sf.n : hit.n.toArray(), up = st.modeling.lift || 0;
-  return { w: up ? on.map((v, k) => r3(v + n[k] * up)) : on, n, on }; // on: the surface point under it (w is lifted off it)
+  const on = (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3), n = sf ? sf.n : hit.n.toArray();
+  return { w: lifted(on, n), n, on }; // on: the surface point under it (w is lifted off it, E)
 }
 // the settings plus rows so far (and the point under the aim), with empty rows left out
 function draftWith(pt) {
@@ -36,7 +36,6 @@ function draftWith(pt) {
 const endRow = () => { D().rows.push([]); D().nrm.push([]); };
 function finishModel(leaving) {
   const q = { ...st.modeling, rows: D().rows.filter(r => r.length) }, why = modelProblem(q);
-  delete q.lift;
   if (why && leaving) { st.modelDraft = null; emit('toast', `Unfinished model dropped: ${why.charAt(0).toLowerCase() + why.slice(1)}`); return true; }
   if (why) { emit('toast', `${why} · Esc drops it`); return true; }
   if (!q.loop) delete q.loop;
@@ -47,7 +46,7 @@ const surfName = () => (SURFS.find(s => s.id === st.modeling.surf) || SURFS[0]).
 
 export default {
   id: 'modeling', name: 'Modeling',
-  get sub() { return surfName() + (st.hole ? ' · carve' : '') + (st.modeling.lift ? ` · ${fmtLen(st.modeling.lift)} ${unitLabel()} up` : ''); },
+  get sub() { return surfName() + (st.hole ? ' · carve' : '') + liftTag(); },
   hint: 'Click points to make a row; Enter ends the row, and the next clicks start the next one. Rows are joined into a surface; Enter on an empty row finishes. Clicking a row\'s first point closes it into a ring (closed rows make a solid). E lifts the point you are placing one grid step off the surface (Shift+E lowers it), so you can draw rows in the air, one above another; the lift stays until you change it. Right click (or Backspace) takes the last point back, Esc drops it all, and switching tools finishes the model. Open surfaces get the thickness set here. Move the points of a finished model with the Select tool.',
   icon: '<path d="M4 17c4-2 8-2 16 0M4 11c4-2 8-2 16 0M4 5c4-2 8-2 16 0"/><path d="M6 4v13M12 3v13M18 4v13" opacity=".55"/>',
   castOpts: () => ({ holes: false }),
@@ -55,13 +54,13 @@ export default {
     const pt = pointAt(hit), q = draftWith(pt), colour = st.hole ? HOLE_RED : doc.palette[st.active];
     const rowsShown = (D() ? D().rows : [[]]).map((r, k, all) => k === all.length - 1 && pt && !pt.close ? [...r, pt.w] : r).filter(r => r.length);
     const ok = !modelProblem(q);
-    setGhost('mdl' + JSON.stringify(q) + colour + (pt && st.modeling.lift ? pt.on : ''), rowsShown.length ? g => {
+    setGhost('mdl' + JSON.stringify(q) + colour + (pt && st.lift ? pt.on : ''), rowsShown.length ? g => {
       if (ok) ghostSolid(g, modelPreview(q), colour); // the surface so far
       rowsShown.forEach((r, k) => { if (r.length > 1) ghostSolid(g, linePreview({ pts: r, curve: 'straight', th: 0.35, prof: 'round', loop: q.loop && r.length >= 3 && k < rowsShown.length - (pt && !pt.close ? 1 : 0) }), ACCENT); });
       ghostComp(g, { pts: rowsShown.flat() }, ACCENT);
-      if (pt && !pt.close && st.modeling.lift) ghostSolid(g, linePreview({ pts: [pt.on, pt.w], curve: 'straight', th: 0.25, prof: 'round' }), ACCENT); // a stem down to the surface under the lifted point
+      if (pt && !pt.close) ghostStem(g, pt.on, pt.w); // a stem down to the surface under a lifted point
     } : null);
-    const d = D(), lift = st.modeling.lift ? ` · lifted ${fmtLen(st.modeling.lift)} ${unitLabel()} (E higher, Shift+E lower)` : ' · E lifts the point', th = `${surfName().toLowerCase()}${q.loop ? ', closed rows' : ''}, ${fmtLen(st.modeling.th)} ${unitLabel()} thick${lift}`;
+    const d = D(), th = `${surfName().toLowerCase()}${q.loop ? ', closed rows' : ''}, ${fmtLen(st.modeling.th)} ${unitLabel()} thick${liftHint()}`;
     if (!d) return hit ? ['Click to start the first row', th] : [];
     const r = cur(), rn = d.rows.length;
     if (pt && pt.close) return [`Click to close row ${rn} into a ring`, `${r.length} points`];
@@ -94,13 +93,7 @@ export default {
   cancel() { if (!D()) return false; st.modelDraft = null; emit('ui'); emit('toast', 'Model dropped'); return true; },
   // switching tools: finish the model, or drop it if it can't make a surface yet (nothing is left half-drawn)
   leave() { if (D()) { finishModel(true); emit('ui'); } },
-  // E: lift the point being placed one grid step off the surface; Shift+E lowers it (not below the surface). No point is added.
-  extrude(lower) {
-    const step = st.snap ? curGrid() : 1, m = st.modeling;
-    m.lift = r3(Math.max(0, (m.lift || 0) + (lower ? -step : step)));
-    emit('toast', m.lift ? `Points go ${fmtLen(m.lift)} ${unitLabel()} off the surface` : 'Points go on the surface');
-    emit('ui'); return true;
-  },
+  extrude(lower) { return changeLift(lower); }, // E / Shift+E: lift the point being placed (shared.js); no point is added
   // Alt+scroll: the thickness of open surfaces
   scroll(dir) { st.modeling.th = r3(Math.max(0.2, st.modeling.th * scaleFactor(st.modeling.th, dir))); emit('ui'); }
 };

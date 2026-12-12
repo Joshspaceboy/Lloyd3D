@@ -33,10 +33,13 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await page.keyboard.press('Escape'); await wait(100);
   check('Esc drops the line being drawn', (await L('__lloyd.st.lineDraft')) === null && (await parts()) === n1 + 1);
 
-  // E: a point straight out from the last one (here straight up off the plate), so lines can leave the surface
-  await click([20, 5, 12]); await page.keyboard.press('e'); await page.keyboard.press('e'); await page.keyboard.press('Enter'); await wait(300);
+  // E: lifts the points being placed off the surface (here off the plate), so lines can leave the surface; adds none
+  await page.keyboard.press('e'); await page.keyboard.press('e'); const lift = await L('__lloyd.st.lift');
+  await click([20, 5, 12]); await click([26, 5, 12]); await page.keyboard.press('Enter'); await wait(300);
   const up = await last();
-  check('E adds points straight out from the surface', up.pts.length === 3 && Math.abs((await bb(up.id)).max[1] - (7 + 2 * (await L('__lloyd.st.snap')) * 1)) < 1.1, JSON.stringify(up));
+  check('E lifts the points being placed off the surface and adds none', lift > 0 && up.pts.length === 2 && Math.abs((await bb(up.id)).min[1] - (5 + lift)) < 0.05, JSON.stringify([lift, await bb(up.id)]));
+  await page.keyboard.press('Shift+E'); await page.keyboard.press('Shift+E');
+  check('Shift+E lowers them back onto the surface', (await L('__lloyd.st.lift')) === 0);
 
   // carve mode: a groove cut into the plate
   const v1 = (await info(1)).vol; await L("__lloyd.st.hole = true; __lloyd.st.line.curve = 'straight'; __lloyd.redraw()");
@@ -73,8 +76,12 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await L(`__lloyd.ops.moveComps(__lloyd.st.comps, [0, 0, 6])`); await wait(200);
   const moved = await part(a.id), w0 = moved.pts[0].map((v, i) => v + moved.p[i]);
   check('moving the point moves only that end of the line', Math.abs(w0[2] - pa[2] - 6) < 1e-3 && Math.abs(w0[0] - pa[0]) < 1e-3, JSON.stringify([pa, w0]));
+  const yBefore = (await part(a.id)).pts[0][1] + (await part(a.id)).p[1];
   await page.keyboard.press('e'); await wait(200);
-  check('E on a point adds a new point after it', (await part(a.id)).pts.length === 3 && (await L('__lloyd.st.comps[0].i')) === 1);
+  check('E on a picked point lifts it a grid step and adds none', (await part(a.id)).pts.length === 2 && (await part(a.id)).pts[0][1] + (await part(a.id)).p[1] > yBefore);
+  await page.keyboard.press('Shift+E'); await wait(200);
+  await page.keyboard.press('Insert'); await wait(200);
+  check('Insert on a point adds a new point after it', (await part(a.id)).pts.length === 3 && (await L('__lloyd.st.comps[0].i')) === 1);
   await page.fill('#ptTh', '6'); await page.press('#ptTh', 'Enter'); await wait(250);
   check('a point gets its own thickness', Array.isArray((await part(a.id)).pth) && (await part(a.id)).pth[1] === 6 && (await info(a.id)).open === 0, JSON.stringify(await part(a.id)));
   await page.keyboard.press('Delete'); await wait(200);

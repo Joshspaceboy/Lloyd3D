@@ -19,7 +19,7 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await page.keyboard.press('Enter'); await wait(100);
   check('a single open row can\'t be finished yet (it says why)', (await parts()) === n0 && (await L('!!__lloyd.st.modelDraft')));
   for (let k = 0; k < 3; k++) await page.keyboard.press('e');
-  const lift = await L('__lloyd.st.modeling.lift');
+  const lift = await L('__lloyd.st.lift');
   check('E lifts the point being placed and adds no point', lift > 0 && (await L('__lloyd.st.modelDraft.rows.length')) === 2 && (await L('__lloyd.st.modelDraft.rows[1].length')) === 0);
   for (const w of [[-20, 5, 8], [0, 5, 12], [20, 5, 8]]) await click(w);
   check('the next row\'s points go that far off the plate', (await L('JSON.stringify(__lloyd.st.modelDraft.rows[1].map(p => p[1]))')) === JSON.stringify([5 + lift, 5 + lift, 5 + lift]));
@@ -33,7 +33,7 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
 
   // a ring: 4 points, then clicking the first closes it; a second ring lifted with E; both ends capped → a closed solid
   for (let k = 0; k < 5; k++) await page.keyboard.press('Shift+E');
-  check('Shift+E lowers the lift back to the surface (never below it)', (await L('__lloyd.st.modeling.lift')) === 0);
+  check('Shift+E lowers the lift back to the surface (never below it)', (await L('__lloyd.st.lift')) === 0);
   const n1 = await parts();
   for (const w2 of [[-15, 5, -2], [-5, 5, -2], [-5, 5, -10], [-15, 5, -10]]) await click(w2);
   await click([-15, 5, -2]); await wait(100);
@@ -47,9 +47,9 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await wait(500);
   const rg = await last(), ri = await info(rg.id);
   check('closed rings with both caps make a closed solid', (await parts()) === n1 + 1 && rg.loop === true && rg.rows.length === 2 && ri.open === 0 && ri.vol > 50, JSON.stringify(ri));
-  await L("__lloyd.st.modeling.loop = false; __lloyd.st.modeling.lift = 0");
+  await L("__lloyd.st.modeling.loop = false; __lloyd.st.lift = 0");
 
-  // Select tool: a model's points are picked and moved; E adds a point in its row; Delete removes it
+  // Select tool: a model's points are picked and moved; Insert adds a point in its row; Delete removes it
   await select([]); const p0 = await L(`(() => { const p = __lloyd.doc().parts.find(q => q.id === ${w.id}); return p.rows[0][1].map((v, i) => v + p.p[i]); })()`);
   await L("__lloyd.setTool('select'); __lloyd.setView('top')"); await wait(200); await click(p0); await wait(200);
   const comps = await L('JSON.stringify(__lloyd.st.comps)').then(JSON.parse);
@@ -58,8 +58,8 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   await L('__lloyd.ops.moveComps(__lloyd.st.comps, [0, 0, 5])'); await wait(200);
   const mv = await part(w.id), q1 = mv.rows[0][1].map((v, i) => v + mv.p[i]);
   check('moving the point moves just that point', Math.abs(q1[2] - p0[2] - 5) < 1e-3 && (await info(w.id)).open === 0, JSON.stringify([p0, q1]));
-  await page.keyboard.press('e'); await wait(200);
-  check('E adds a point after it in its row', (await part(w.id)).rows[0].length === 4 && (await L('__lloyd.st.comps[0].i')) === 2);
+  await page.keyboard.press('Insert'); await wait(200);
+  check('Insert adds a point after it in its row', (await part(w.id)).rows[0].length === 4 && (await L('__lloyd.st.comps[0].i')) === 2);
   await page.keyboard.press('Delete'); await wait(200);
   check('Delete removes the point', (await part(w.id)).rows[0].length === 3);
 

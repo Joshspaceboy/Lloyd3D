@@ -44,25 +44,27 @@ export default async ({ page, L, wait, click, part, parts, select, check }) => {
   check('in Carve mode it cuts down into the part', hl.kind === 'hole' && hl.parent === 1 && near(v1 - (await info(1)).vol, 60, 1) && (await info(1)).open === 0, `${hl.kind} ${hl.parent} ${v1 - (await info(1)).vol}`);
   await L("__lloyd.st.hole = false; __lloyd.redraw()");
 
-  // along a path: outline on the plate, E three times straight up, then a point on the plate further along
+  // along a path: outline on the plate, then a path point lifted three grid steps off the plate with E
   await L("__lloyd.st.sketch.mode = 'path'; __lloyd.st.sketch.pcurve = 'catmull'");
   for (const w of [[-4, 5, -6], [0, 5, -6], [0, 5, -2], [-4, 5, -2]]) await click(w);
   await page.keyboard.press('Enter'); await wait(100);
   check('with Along a path, closing the outline starts the path', (await L('__lloyd.st.sketchDraft.stage')) === 'path');
   for (let k = 0; k < 3; k++) await page.keyboard.press('e');
+  const lift = await L('__lloyd.st.lift');
   await click([20, 5, 10]); await page.keyboard.press('Enter'); await wait(600);
-  const sw = await last(), swi = await info(sw.id);
-  check('the outline follows the drawn path into one watertight solid', sw.type === 'extrude' && sw.path.length === 5 && sw.pcurve === 'catmull' && swi.open === 0 && swi.vol > 16 * 10, JSON.stringify(swi));
+  const sw = await last(), swi = await info(sw.id), end = sw.path[1].map((v, i) => v + sw.p[i]);
+  check('the outline follows the drawn path into one watertight solid', sw.type === 'extrude' && sw.path.length === 2 && sw.pcurve === 'catmull' && swi.open === 0 && swi.vol > 16 * 10, JSON.stringify(swi));
+  check('E lifted the path point off the plate', lift > 0 && near(end[1], 5 + lift), JSON.stringify([lift, end]));
+  for (let k = 0; k < 3; k++) await page.keyboard.press('Shift+E');
 
-  // Select tool: pick the base plate's +x side face, press P, go straight out with E, Enter
+  // Select tool: pick the base plate's +x side face, press P, a path point straight out from it, Enter
   await L("__lloyd.setTool('select'); __lloyd.setView('right')"); await wait(300);
   await click([30, 2.5, 0]); await wait(200);
   const face = await L('JSON.stringify(__lloyd.st.comps)').then(JSON.parse);
   check('a face of the plate is picked', face.length === 1 && face[0].k === 'f' && face[0].pid === 1, JSON.stringify(face));
   const n1 = await parts(); await page.keyboard.press('p'); await wait(150);
   check('P with a face picked switches to the Sketch tool at the path stage', (await L('__lloyd.st.tool')) === 'sketch' && (await L('__lloyd.st.sketchDraft.stage')) === 'path' && (await L('__lloyd.st.sketchDraft.pts.length')) === 4);
-  for (let k = 0; k < 4; k++) await page.keyboard.press('e');
-  await page.keyboard.press('Enter'); await wait(500);
+  await L('__lloyd.st.sketchDraft.path.push([34, 2.5, 0])'); await page.keyboard.press('Enter'); await wait(500);
   const fe = await last(), feb = await bb(fe.id), fei = await info(fe.id), out = feb.max[0] - 30;
   check('the face is extruded along the path, flush on the face, same colour', (await parts()) === n1 + 1 && fe.type === 'extrude' && fe.color === (await part(1)).color && near(feb.min[0], 30) && out > 0 && near(feb.max[2] - feb.min[2], 30) && near(feb.max[1] - feb.min[1], 5), JSON.stringify(feb));
   check('it is a watertight 30 × 5 bar out of the face', fei.open === 0 && near(fei.vol, 150 * out, 2), JSON.stringify(fei) + ' out ' + out);

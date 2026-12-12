@@ -17,10 +17,11 @@ export const st = {
   hollow: { wall: 0, open: 'top' }, // Shape tool: hollow what you place (wall mm, 0 = solid; open 'top', 'both' or 'none')
   pivot: 'base',     // Shape and Line tools: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there
   // Line tool: settings for the next line (part fields, model.js) and the line being drawn: { pts (world), pth, nrm }
-  line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round', thread: null },
+  line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round', thread: null, stick: false }, // stick: a line drawn on a part sinks half into it and is attached to it (parent)
   lineDraft: null,
   // Modeling tool: settings for the next model (part fields) and the model being drawn: { rows, nrm (world) }
-  modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6, lift: 0 }, // lift: how far the point being placed sits off the surface (E / Shift+E)
+  modeling: { surf: 'catmull', loop: false, caps: 'both', th: 1.6 },
+  lift: 0, // how far the point being placed sits off the surface it lands on (E / Shift+E; Line, Modeling, Sketch; tools/shared.js)
   modelDraft: null,
   // Sketch tool: settings (outline curve pc, mode pull or path, path curve, height h, twist tw, end scale sct) and the
   // sketch in progress: { stage outline/pull/path, o, n, u, v (its plane), pts (outline [u, v]), path (world) }

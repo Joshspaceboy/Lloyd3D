@@ -1,7 +1,7 @@
 // sketch tool: draw an outline on any surface (its points stay in that surface's plane, even past its edge), close it
 // by clicking its first point (or Enter), then pull it up into a solid (move to set the height, click; Enter uses the
-// height in the panel), or, with Along a path chosen, draw the path it follows (clicks; E carries on straight out;
-// Enter finishes). The Select tool's P starts the path stage from a picked face (st.sketchDraft from shared.js).
+// height in the panel), or, with Along a path chosen, draw the path it follows (clicks; Enter finishes). E lifts what is
+// being placed off the surface (shared.js): the outline's plane while drawing it, or the next path point. The Select tool's P starts the path stage from a picked face (st.sketchDraft from shared.js).
 // Result: an extrusion part (type extrude, model.js; sweep.js does the maths).
 import * as THREE from 'three';
 import { doc, partById } from '../model.js';
@@ -13,7 +13,7 @@ import { setGhost, ghostSolid, ghostComp } from '../view.js';
 import { addPart, delPart, lineSpec } from '../ops.js';
 import { cast, toScreen, aimPx, aimOnPlane, aimAlong } from '../aim.js';
 import { emit } from '../events.js';
-import { HOLE_RED, ACCENT, scaleFactor, planeAxes } from './shared.js';
+import { HOLE_RED, ACCENT, scaleFactor, planeAxes, changeLift, lifted, liftTag, liftHint, ghostStem } from './shared.js';
 
 const D = () => st.sketchDraft;
 const add3 = (a, b, s = 1) => a.map((v, i) => v + b[i] * s), dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -29,8 +29,8 @@ function cornerAt(hit) {
   if (!d) { // the first corner: on whatever surface is aimed at, which sets the plane
     if (!hit) return null;
     const part = hit.pid ? partById(hit.pid) : null, sf = st.follow ? surfaceAt(hit, part) : null;
-    const n = sf ? sf.n : hit.n.toArray(), w = sf ? sf.pt : snapPt(hit.point, hit.n);
-    return { first: { o: w.map(r3), n, on: hit.pid || null } };
+    const n = sf ? sf.n : hit.n.toArray(), w = (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3);
+    return { first: { o: lifted(w, n), n, on: hit.pid || null, at: w } }; // at: the surface point (o is lifted off it, E)
   }
   const p = aimOnPlane(d.o, d.n); if (!p) return null;
   const m = aimPx();
@@ -50,12 +50,14 @@ function specOf(d, path) {
 }
 // pull stage: the height under the aim (along the plane's normal from the outline's middle), snapped
 function heightAt(d) { const mid = on3(d, middle(d)), t = aimAlong(new THREE.Vector3(...mid), new THREE.Vector3(...d.n)); return t === null ? null : snapLen(t); }
-// path stage: the next path point (the surface aimed at; with nothing there, where the aim meets the plane through
-// the last point that faces the camera); E carries on straight
-function pathPointAt(hit, d) {
-  if (hit) { const part = hit.pid ? partById(hit.pid) : null, sf = st.follow ? surfaceAt(hit, part) : null; return (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3); }
-  return null;
+// path stage: the next path point, on the surface aimed at (lifted off it by E); null when nothing is aimed at
+function pathOn(hit) {
+  if (!hit) return null;
+  const part = hit.pid ? partById(hit.pid) : null, sf = st.follow ? surfaceAt(hit, part) : null;
+  const on = (sf ? sf.pt : snapPt(hit.point, hit.n)).map(r3), n = sf ? sf.n : hit.n.toArray();
+  return { w: lifted(on, n), on };
 }
+const pathPointAt = hit => { const p = pathOn(hit); return p ? p.w : null; };
 function make(spec, h) {
   const d = D(), kind = d.kind || (st.hole ? 'hole' : 'solid');
   const q = { ...spec, kind, color: d.color !== undefined ? d.color : st.active, parent: kind === 'hole' && d.on ? d.on : null };
@@ -64,8 +66,8 @@ function make(spec, h) {
 
 export default {
   id: 'sketch', name: 'Sketch',
-  get sub() { return (st.sketch.mode === 'path' ? 'Along a path' : 'Pull up') + (st.hole ? ' · carve' : ''); },
-  hint: 'Click corners on a surface to draw an outline; click the first corner (or press Enter) to close it. Then move to pull it up and click (Enter uses the height in the panel), or with Along a path draw the path it follows: clicks on surfaces, E straight out, Enter to finish. Right click (or Backspace) takes back, Esc drops it. In the Select tool, pick a face and press P to extrude it along a path. Carve (H) cuts.',
+  get sub() { return (st.sketch.mode === 'path' ? 'Along a path' : 'Pull up') + (st.hole ? ' · carve' : '') + liftTag(); },
+  hint: 'Click corners on a surface to draw an outline; click the first corner (or press Enter) to close it. Then move to pull it up and click (Enter uses the height in the panel), or with Along a path draw the path it follows: clicks on surfaces, Enter to finish. E lifts what you are placing one grid step off the surface (Shift+E lowers it): the outline while you draw it, or the next path point. Right click (or Backspace) takes back, Esc drops it. In the Select tool, pick a face and press P to extrude it along a path. Carve (H) cuts.',
   icon: '<path d="M4 15l5-9 7 3 4 8-9 3z"/><path d="M4 15v-6M9 6V2M16 9V5M20 17v-5" opacity=".6"/>',
   castOpts: () => ({ holes: false }),
   aim(hit) {
@@ -73,11 +75,13 @@ export default {
     if (!d || d.stage === 'outline') {
       const c = cornerAt(hit), pts = d ? d.pts.concat(c && c.uv && !c.close ? [c.uv] : []) : [];
       const world = d ? pts.map(w => on3(d, w)) : c && c.first ? [c.first.o] : [];
-      setGhost('sk' + JSON.stringify(world), world.length ? g => {
+      const at = d ? d.at : c && c.first ? c.first.at : null; // the surface point under the first corner
+      setGhost('sk' + JSON.stringify(world) + st.lift, world.length ? g => {
         if (world.length > 1) ghostSolid(g, linePreview({ pts: world, curve: st.sketch.pc === 'straight' ? 'straight' : st.sketch.pc, loop: world.length >= 3, th: 0.35, prof: 'round' }), ACCENT);
         ghostComp(g, { pts: world }, ACCENT);
+        ghostStem(g, at, world[0]); // a stem down to the surface under a lifted outline
       } : null);
-      if (!d) return hit ? ['Click the first corner of an outline', 'it is drawn on the surface you start on'] : [];
+      if (!d) return hit ? ['Click the first corner of an outline', `it is drawn on the surface you start on${liftHint()}`] : [];
       if (c && c.close) return ['Click to close the outline', `${d.pts.length} corners`];
       return [`Click adds corner ${d.pts.length + 1}`, d.pts.length >= 3 ? 'click the first corner (or Enter) to close · right click takes back' : 'right click takes the last back'];
     }
@@ -87,25 +91,26 @@ export default {
       return h ? [`Click to pull up ${fmtLen(h)} ${unitLabel()}`, `Enter: ${fmtLen(st.sketch.h)} ${unitLabel()} (the panel) · right click: back to the outline`] : ['Move along the outline\'s normal to set the height'];
     }
     // path stage
-    const pp = pathPointAt(hit, d), path = d.path.concat(pp ? [pp] : []), spec = specOf(d, path), ok = path.length >= 1; // a path of its start alone shows just the outline
-    setGhost('skw' + JSON.stringify(spec) + colour, g => {
+    const po = pathOn(hit), pp = po ? po.w : null, path = d.path.concat(pp ? [pp] : []), spec = specOf(d, path), ok = path.length >= 1; // a path of its start alone shows just the outline
+    setGhost('skw' + JSON.stringify(spec) + colour + (po && st.lift ? po.on : ''), g => {
+      if (po) ghostStem(g, po.on, po.w);
       if (ok) ghostSolid(g, sweepPreview(spec), colour);
       else ghostSolid(g, linePreview({ pts: d.pts.map(w => on3(d, w)), curve: d.fromFace ? 'straight' : (st.sketch.pc === 'straight' ? 'straight' : st.sketch.pc), loop: true, th: 0.35, prof: 'round' }), ACCENT);
       ghostComp(g, { pts: spec.path }, ACCENT);
     });
-    return [pp ? `Click adds path point ${d.path.length + 2}` : 'Aim at a surface for the next path point', `E: straight out ${fmtLen(step() || 1)} ${unitLabel()} · Enter finishes · right click takes back`];
+    return [pp ? `Click adds path point ${d.path.length + 2}` : 'Aim at a surface for the next path point', `Enter finishes · right click takes back${liftHint()}`];
   },
   primary() {
     const hit = cast({ holes: false }), d = D();
     if (!d || d.stage === 'outline') {
       const c = cornerAt(hit); if (!c) return;
-      if (c.first) { const { u, v } = planeAxes(c.first.n); st.sketchDraft = { stage: 'outline', o: c.first.o, n: c.first.n, u, v, pts: [[0, 0]], on: c.first.on }; emit('ui'); return; }
+      if (c.first) { const { u, v } = planeAxes(c.first.n); st.sketchDraft = { stage: 'outline', o: c.first.o, at: c.first.at, n: c.first.n, u, v, pts: [[0, 0]], on: c.first.on }; emit('ui'); return; }
       if (c.close) return this.close();
       const last = d.pts[d.pts.length - 1]; if (last && Math.abs(last[0] - c.uv[0]) < 1e-6 && Math.abs(last[1] - c.uv[1]) < 1e-6) return;
       d.pts.push(c.uv); emit('ui'); return;
     }
     if (d.stage === 'pull') { const h = heightAt(d); if (!h) return; return make(specOf(d, [add3(on3(d, middle(d)), d.n, h)]), h); }
-    const pp = pathPointAt(hit, d); if (pp) { d.path.push(pp); emit('ui'); }
+    const pp = pathPointAt(hit); if (pp) { d.path.push(pp); emit('ui'); }
   },
   close() {
     const d = D(); if (!d || d.pts.length < 3) { emit('toast', 'An outline needs at least 3 corners'); return true; }
@@ -130,12 +135,12 @@ export default {
     make(specOf(d, d.path)); return true;
   },
   cancel() { if (!D()) return false; st.sketchDraft = null; emit('ui'); emit('toast', 'Sketch dropped'); return true; },
-  // E on the path: a point one grid step on, straight out from the face at first, then along the last stretch
-  extrude() {
-    const d = D(); if (!d || d.stage !== 'path') return false;
-    const all = [on3(d, middle(d)), ...d.path], a = all[all.length - 2], b = all[all.length - 1];
-    let dir = a ? b.map((x, i) => x - a[i]) : d.n; const L = Math.hypot(...dir) || 1; dir = dir.map(x => x / L);
-    d.path.push(b.map((x, i) => r3(x + dir[i] * (step() || 1)))); emit('ui'); return true;
+  // E / Shift+E: lift what is being placed (shared.js). While drawing the outline its plane rises with the lift (the
+  // outline stays flat in it); on the path, the next path point. No point is added.
+  extrude(lower) {
+    changeLift(lower);
+    const d = D(); if (d && d.stage === 'outline' && d.at) d.o = lifted(d.at, d.n);
+    return true;
   },
   // Alt+scroll in the pull stage: the panel's height
   scroll(dir) { st.sketch.h = r3(Math.max(0.2, st.sketch.h * scaleFactor(st.sketch.h, dir))); emit('ui'); }

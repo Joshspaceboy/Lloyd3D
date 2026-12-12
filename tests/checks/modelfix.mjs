@@ -41,13 +41,13 @@ export default async ({ page, L, wait, click, parts, check }) => {
   // E in the Modeling tool: lifts the point being placed, adds nothing
   await L("__lloyd.setTool('modeling')"); await wait(100);
   await page.keyboard.press('e'); await page.keyboard.press('e'); await wait(100);
-  const lift = await L('__lloyd.st.modeling.lift');
+  const lift = await L('__lloyd.st.lift');
   check('E lifts the point before anything is drawn, without adding a point', lift > 0 && (await st('modelDraft')) === null);
   check('the tool shows how high', /up/.test(await L("document.getElementById('hTool') ? document.getElementById('hTool').textContent : document.body.textContent")));
   await click([-20, 0, 30]);
   check('the point goes that far off the surface under it', JSON.stringify(await L('__lloyd.st.modelDraft.rows[0][0]')) === JSON.stringify([-20, lift, 30]), JSON.stringify([lift, await L('__lloyd.st.modelDraft.rows[0][0]')]));
   check('the ghost shows a stem down to the surface', (await L('__lloyd.ghostShown()')) > 0);
   await page.keyboard.press('Shift+E'); await wait(100);
-  check('Shift+E lowers it', (await L('__lloyd.st.modeling.lift')) < lift && (await L('__lloyd.st.modelDraft.rows[0].length')) === 1);
-  await page.keyboard.press('Escape'); await L('__lloyd.st.modeling.lift = 0');
+  check('Shift+E lowers it', (await L('__lloyd.st.lift')) < lift && (await L('__lloyd.st.modelDraft.rows[0].length')) === 1);
+  await page.keyboard.press('Escape'); await L('__lloyd.st.lift = 0');
 };

@@ -17,7 +17,7 @@
 import { st } from '../state.js';
 import { curGrid, placeCenter, surfaceAt } from '../grid.js';
 import { doc, partById, ext, bbox, compPts } from '../model.js';
-import { fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
+import { r3, fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
 import { setGhost, ghostBox, ghostSolid, highlightGizmo } from '../view.js';
 import { moveHeld, addPart, delPart, lineSpec } from '../ops.js';
 import { linePreview } from '../geom.js';
@@ -133,3 +133,19 @@ export function strokeTool(kind) {
     scroll(dir) { st.pen.size = +Math.max(0.4, st.pen.size * scaleFactor(st.pen.size, dir)).toFixed(3); emit('ui'); }
   };
 }
+
+/* E means the same everywhere: lift the point being placed off the surface it lands on, one grid step a press (Shift+E
+   lowers it, never below the surface). One lift (st.lift) for every tool that places points (Line, Modeling, Sketch),
+   kept until changed; the Select tool's E lifts picked points (input.js). */
+export const liftStep = () => st.snap ? curGrid() : 1;
+export function changeLift(lower) {
+  st.lift = r3(Math.max(0, (st.lift || 0) + (lower ? -liftStep() : liftStep())));
+  emit('toast', st.lift ? `Points go ${fmtLen(st.lift)} ${unitLabel()} off the surface` : 'Points go on the surface'); emit('ui'); return true;
+}
+// a point w on a surface with normal n, lifted
+export const lifted = (w, n) => st.lift ? w.map((v, k) => r3(v + n[k] * st.lift)) : w;
+// for a tool's label and hints
+export const liftTag = () => st.lift ? ` · ${fmtLen(st.lift)} ${unitLabel()} up` : '';
+export const liftHint = () => st.lift ? ` · lifted ${fmtLen(st.lift)} ${unitLabel()} (E higher, Shift+E lower)` : ' · E lifts the point';
+// the ghost's stem from the surface point to the lifted point above it
+export function ghostStem(g, on, w) { if (st.lift && on && w) ghostSolid(g, linePreview({ pts: [on, w], curve: 'straight', th: 0.25, prof: 'round' }), ACCENT); }

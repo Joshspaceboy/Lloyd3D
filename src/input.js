@@ -8,7 +8,7 @@ import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick, GROUPS, groupTool } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
-import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop, cancelScale, deleteLinePoints, extrudeLinePoint } from './ops.js';
+import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop, cancelScale, deleteLinePoints, extrudeLinePoint, moveComps } from './ops.js';
 import { curGrid, sn } from './grid.js';
 import { partById, POINTED } from './model.js';
 import { on, emit } from './events.js';
@@ -19,6 +19,8 @@ const VIEWS = ['fly', 'top', 'front', 'right'];
 // true while a text, number or dropdown field has focus (checkboxes and buttons don't block keys)
 const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'SELECT' || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'range', 'color', 'file'].includes(a.type))); };
 
+// the picked components are all points of drawn parts (lines, models, extrusions)
+const pickedPoints = () => st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type));
 // btn: 0 left, 1 middle, 2 right; e = the mouse event (for Shift and other modifiers)
 export function act(btn, e) {
   if (btn === 1) return pick();
@@ -203,8 +205,9 @@ export function bindInput() {
       if (st.selSet.size) deleteParts(selIds()); else if (drawn) { deleteParts([...new Set(st.comps.map(c => c.pid))]); selectComps([]); emit('ui'); } else if (st.comps.length) emit('toast', 'Double-click to select the whole part, then Delete removes it');
     }
     else if (k === 'p' && toolById(st.tool).path) { if (toolById(st.tool).path()) setTool('sketch'); } // a picked face: extrude it along a path (Sketch tool)
-    else if (k === 'e' && toolById(st.tool).extrude && toolById(st.tool).extrude(e.shiftKey)) return; // a tool's own E (Line: a point straight out)
-    else if (k === 'e' && st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type))) { const c = extrudeLinePoint(st.comps[st.comps.length - 1], st.snap ? curGrid() : 1); if (c) { selectComps([c]); emit('ui'); } } // a line's point: a new point after it
+    else if (k === 'e' && toolById(st.tool).extrude && toolById(st.tool).extrude(e.shiftKey)) return; // a tool's own E (Line, Modeling, Sketch: lift the point being placed)
+    else if (k === 'e' && pickedPoints()) moveComps(st.comps, [0, (e.shiftKey ? -1 : 1) * (st.snap ? curGrid() : 1), 0]); // picked points of a line, model or extrusion: lift them a grid step (Shift+E lowers)
+    else if (k === 'insert' && pickedPoints()) { const c = extrudeLinePoint(st.comps[st.comps.length - 1], st.snap ? curGrid() : 1); if (c) { selectComps([c]); emit('ui'); } } // a new point after the picked one
     else if (k === 'e') { if (st.comps.length) { st.comps = st.comps.filter(c => c.k === 'f'); extrudeFaces(st.comps, st.snap ? curGrid() : 1); } else emit('toast', 'Pick a face with the Select tool, then E extrudes it'); }
     else if (k === 'j') { if (e.shiftKey) showAll(); else if (st.selSet.size) { const ids = selIds(); selectOnly(null); setHidden(ids, true); } }
     else if (k === 'l') { if (st.selSet.size) { const ids = selIds(); setLocked(ids, !ids.every(id => (partById(id) || {}).locked)); } }

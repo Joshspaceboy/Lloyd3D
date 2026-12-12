@@ -380,6 +380,8 @@ export function setRef(id, f) {
   };
   if ('op' in f && Object.keys(f).length === 1) commitMerged('refop' + id, go); else commit(go);
 }
+// detach a part from the part it is attached to (a stuck line: it stops moving with it)
+export function unstick(id) { const p = partById(id); if (p && p.parent != null) commit(() => { p.parent = null; }); }
 export function delRef(id) { commit(() => { doc.refs = (doc.refs || []).filter(r => r.id !== id); }); }
 // scale a reference image by k about a point on it (that point stays put): two points measured on the picture, then
 // their real distance

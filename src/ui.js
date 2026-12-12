@@ -129,6 +129,7 @@ function syncLineFields(pre, q) {
   setVal(pre + 'Sag', q.sag || 1.2); setVal(pre + 'Ends', q.ends || 'round'); $(pre + 'Loop').checked = !!q.loop;
   $(pre + 'FtL').hidden = q.prof !== 'flat'; $(pre + 'SagL').hidden = q.curve !== 'catenary'; $(pre + 'EndsL').hidden = !!(q.prof && q.prof !== 'round' && !q.thread) || !!q.loop;
   $(pre + 'Thr').checked = !!q.thread; $(pre + 'ThrF').hidden = !q.thread;
+  if (pre === 'ln') $('lnStick').checked = !!q.stick; else { $('plnStickL').hidden = q.kind === 'hole'; $('plnStick').checked = q.parent != null; $('plnStick').disabled = q.parent == null; }
   if (q.thread) { setVal(pre + 'ThrN', q.thread.n); setLen(pre + 'ThrCd', q.thread.cd); setVal(pre + 'ThrTw', q.thread.tw); }
 }
 // a model's settings (the Modeling tool's, pre 'md', or a selected model's, pre 'pmd')
@@ -237,7 +238,8 @@ export function syncPanel() {
   const ci = $('compInfo'); ci.hidden = !st.comps.length;
   const lp = st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type)), lineOnly = lp && st.comps.every(c => partById(c.pid).type === 'line'); // points of lines or models
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} ${lp ? 'points' : 'faces, edges or corners'}`) + ' selected. '
-    + (lp ? 'Drag the arrows (or type in the box) to move, E adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
+    + (lp ? 'Drag the arrows (or type in the box) to move; E lifts it a grid step (Shift+E lowers), Insert adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
+  $('ptAddF').hidden = !(lp && st.comps.length === 1);
   $('ptThF').hidden = !lineOnly; if (lineOnly) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
   // build walls
   $('wallX').checked = st.walls.x; $('wallY').checked = st.walls.y; $('wallXF').hidden = !st.walls.x; $('wallYF').hidden = !st.walls.y;
@@ -634,6 +636,9 @@ export function bindPanel() {
       else { const ids = selIds().filter(id => (partById(id) || {}).type === 'line'); if (ids.length) ops.setLine(ids, v); }
     });
   }
+  $('lnStick').onchange = () => { st.line.stick = $('lnStick').checked; emit('ui'); };
+  $('plnStick').onchange = () => { if (!$('plnStick').checked) selIds().filter(id => (partById(id) || {}).type === 'line').forEach(id => ops.unstick(id)); };
+  $('ptAdd').onclick = () => { const c = st.comps[st.comps.length - 1]; if (!c) return; const n = ops.extrudeLinePoint(c, st.snap ? curGrid() : 1); if (n) { st.comps = [n]; emit('ui'); } };
   // Modeling settings: the tool's (for the next model) and a selected model's
   for (const pre of ['md', 'pmd']) {
     $(pre + 'Surf').innerHTML = SURFS.map(c => `<option value="${c.id}" title="${c.tip}">${c.name}</option>`).join(''); $(pre + 'Caps').innerHTML = CAPS.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
