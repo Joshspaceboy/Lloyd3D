@@ -661,7 +661,7 @@ function textureOn(p, geo, slots, hs, light) {
   }
   const Rt = R ? [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] : null, inHole = inHoleTest(hs);
   try {
-    const r = applyTexture({ pos, loc, idx, slots, layers: p.tex, light, Rt, inHole }); m.dispose();
+    const r = applyTexture({ pos, loc, idx, slots, layers: p.tex, light, Rt, inHole, own: p.color || 0 }); m.dispose();
     if (!r) return null;
     if (r.extra && (r.extra.tabs.length || r.extra.walls.length)) { const s = furOn(p, r); if (s) return s; }
     return { geo: creasedMesh(r.pos, r.idx, BLEND_CREASE), slots: r.slots, info: r.info };

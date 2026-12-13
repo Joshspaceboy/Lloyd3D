@@ -163,6 +163,7 @@ export function texLayer(t, at, from) {
   const x = st.texture, L = { t, ...(at ? { at: at.map(r3) } : {}), type: x.type, ...texSettings(), seed: x.seed, detail: x.detail };
   if (L.flow === 'point') { const q = from || at; if (q) L.fat = q.map(r3); else L.flow = 'down'; }
   if (L.type === 'fur') { L.lw = prefs.line; L.lh = prefs.layer; } // fur strands are sized for the printer they were made for
+  if (x.cols && x.cols.s.length > 1) L.cols = { s: x.cols.s.slice(), at: x.cols.at.slice() }; // colours by height
   ['edges', 'holes', 'down'].forEach(k => { if (!x[k]) L[k] = false; });
   return L;
 }

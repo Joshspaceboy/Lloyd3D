@@ -10,6 +10,9 @@
      { t: 'spray', pts, r, soft, str, density, seed, type, ... }   Spray: round patches scattered round its points
      { t: 'erase', pts, r, soft }    the eraser: blends back to the smooth surface along its points
      { t: 'comb', pts, r, soft }     the Comb: textures under it lie the way it was dragged
+   Colours by height (optional on any texture that moves the surface): cols { s: [slot, …] (2–4, gaps first), at:
+   [stop, …] (one fewer, 0–1 up the texture's height) }: the surface is cut along the lines of equal height at each stop
+   and each piece prints in its band's slot.
    Flow (textures with flow: true): flow 'down' | 'up' | '+x' | '-x' | '+y' | '-y' (the part's own axes, printer names)
    or 'point' with fat (outward from that point); a Brush or Spray stroke lies along its own drag direction.
    Every layer: type (TEXTURES ids), size (mm, how big its features are), depth (mm), dir ('raise' | 'sink' | 'centre'),
@@ -299,7 +302,7 @@ const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth 
    own height in by how much it covers the point (Strength × the soft edge), the eraser blending back to nothing.
    The result fades out over a feature's width at sharp edges, where regions end and next to holes and downward faces
    that are kept smooth. */
-export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }) {
+export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, own = 0 }) {
   const Q = Array.from(pos), P = Array.from(loc), T = Array.from(idx), nt0 = T.length / 3, NL = layers.length, fn = [0, 0, 0];
   if (!layers.some(textures) && !layers.some(strands)) return null;
   const nrm = new Float32Array(nt0 * 3), area = new Float64Array(nt0);
@@ -481,6 +484,8 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
   // move every point by the layers' combined height along its normal
   const out = new Float32Array(nv * 3), np = [0, 0, 0], p = [0, 0, 0], trOf = edgeOf.map(e => Math.max(0.15, e * 1.2));
   const hasComb = layers.some(L => L.t === 'comb'), comb = [0, 0, 0], fv = [0, 0, 0], ff = [0, 0, 0];
+  // colours by height: per point, the coloured layer it belongs to (-1 none) and how far up that texture it sits (0–1)
+  const coloured = layers.some(L => textures(L) && L.cols && L.cols.s && L.cols.s.length > 1), vcl = coloured ? new Int32Array(nv).fill(-1) : null, vh = coloured ? new Float32Array(nv).fill(NaN) : null;
   // the flow of layer li at the point: a stroke's own drag direction, outward from a layer's point, or its axis; bent
   // toward the combed direction by how much the combs cover the point (cc), then laid flat on the surface
   let cc = 0;
@@ -505,19 +510,56 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
       comb[0] = comb[1] = comb[2] = 0;
       for (let li = 0; li < NL; li++) { const L = layers[li]; if (L.t !== 'comb' || !(dmin[li] < L.r)) continue; const c = cover(L, dmin[li], trOf[li]), d = pieces[dpc[li]].dir; if (c > 0 && d) { comb[0] += d[0] * c; comb[1] += d[1] * c; comb[2] += d[2] * c; cc = Math.max(cc, c); } }
     }
-    let o = 0;
+    let o = 0, cl = -1;
     for (let li = 0; li < NL; li++) {
-      const L = layers[li];
-      if (bit[li]) { if (vmask[v] & bit[li]) o = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; continue; }
+      const L = layers[li], colours = coloured && textures(L) && L.cols && L.cols.s && L.cols.s.length > 1 ? li : -1;
+      if (bit[li]) { if (vmask[v] & bit[li]) { o = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; cl = colours; } continue; }
       if (L.t === 'comb' || !STROKE(L.t) || !(dmin[li] < L.r) || (L.down !== false && vDown[v]) || (L.holes !== false && vHole[v])) continue;
       const c = cover(L, dmin[li], trOf[li]); if (c <= 0) continue;
       const target = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; o += (target - o) * c;
+      if (c >= 0.5) cl = colours; // a stroke (or the eraser) mostly covering the point decides its colour
     }
     o *= w;
+    if (coloured && cl >= 0) { const L = layers[cl], low = L.dir === 'raise' ? 0 : L.dir === 'centre' ? -L.depth / 2 : -L.depth; vcl[v] = cl; vh[v] = clamp01((o - low) / L.depth); }
     out[v * 3] = x + nx * o; out[v * 3 + 1] = y + ny * o; out[v * 3 + 2] = z + nz * o;
   }
   const used = edgeOf.filter((_, i) => textures(layers[i]));
+  if (coloured && vcl.some(c => c >= 0)) { const r = heightBands(out, T, Sl || new Array(nt).fill(own), vcl, vh, layers); return { pos: r.pos, idx: Uint32Array.from(r.T), slots: Uint8Array.from(r.Sl), info: { tris: r.T.length / 3, detail: +Math.min(...used).toFixed(3), coarse: k > 1, ...(extra ? { strands: extra.tabs.length / 24 } : {}) }, extra }; }
   return { pos: out, idx: Uint32Array.from(T), slots: Sl ? Uint8Array.from(Sl) : null, info: { tris: nt, detail: +Math.min(...used).toFixed(3), coarse: k > 1, ...(extra ? { strands: extra.tabs.length / 24 } : {}) }, extra };
+}
+/* colours by height: the surface is cut along the lines of equal height at every stop of every coloured layer (the
+   crossing points shared per edge, so it stays closed), then each piece takes the slot of its band: the stops below its
+   middle height in its own layer's cols. Points of no coloured layer (NaN) never split an edge; pieces of them keep
+   their slot. */
+function heightBands(out, T0, Sl0, vcl0, vh0, layers) {
+  const P = Array.from(out), VC = Array.from(vcl0), VH = Array.from(vh0); let T = T0.slice(), Sl = Array.from(Sl0);
+  const stops = [...new Set(layers.flatMap(L => L.cols && L.cols.at ? L.cols.at : []))].filter(t => t > 0 && t < 1).sort((a, b) => a - b);
+  for (const tv of stops) {
+    const cache = new Map(), nT = [], nS = [];
+    const side = v => Number.isNaN(v) ? 0 : v > tv + 1e-7 ? 1 : v < tv - 1e-7 ? -1 : 0;
+    const cut = (a, b) => { // the point on edge a–b at height tv (made once per edge)
+      const key = ek(a, b); let m = cache.get(key); if (m !== undefined) return m;
+      const s = (tv - VH[a]) / (VH[b] - VH[a]); m = P.length / 3; for (let i = 0; i < 3; i++) P.push(P[a * 3 + i] + (P[b * 3 + i] - P[a * 3 + i]) * s);
+      VH.push(tv); VC.push(Math.max(VC[a], VC[b])); cache.set(key, m); return m;
+    };
+    for (let t = 0; t < T.length / 3; t++) {
+      const v = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]], sd = v.map(i => side(VH[i])), cross = [0, 1, 2].map(j => sd[j] * sd[(j + 1) % 3] === -1), n = cross.filter(Boolean).length, sl = Sl[t];
+      const put = (a, b, c) => { nT.push(a, b, c); nS.push(sl); };
+      if (n === 0) { put(v[0], v[1], v[2]); continue; }
+      if (n === 1) { const j = cross.indexOf(true), x = v[j], y = v[(j + 1) % 3], z = v[(j + 2) % 3], m = cut(x, y); put(x, m, z); put(m, y, z); continue; }
+      const j = [0, 1, 2].find(i => cross[i] && cross[(i + 2) % 3]), l = v[j], m = v[(j + 1) % 3], nn = v[(j + 2) % 3]; // l: the lone point, on the far side of both cut edges
+      const pm = cut(l, m), qn = cut(nn, l); put(l, pm, qn); put(pm, m, nn); put(pm, nn, qn);
+    }
+    T = nT; Sl = nS;
+  }
+  for (let t = 0; t < T.length / 3; t++) {
+    let cl = -1, sum = 0, cnt = 0;
+    for (let j = 0; j < 3; j++) { const i = T[t * 3 + j]; cl = Math.max(cl, VC[i]); if (!Number.isNaN(VH[i])) { sum += VH[i]; cnt++; } }
+    if (cl < 0 || cnt < 2) continue;
+    const C = layers[cl].cols, mid = sum / cnt; let band = 0; while (band < C.at.length && mid > C.at[band]) band++;
+    Sl[t] = C.s[Math.min(band, C.s.length - 1)];
+  }
+  return { pos: Float32Array.from(P), T, Sl };
 }
 // 2D: the convex hull of points [x, z] (counter-clockwise), a convex polygon pushed out by d (mitred corners), and how far
 // a ray from inside (x, z) along (dx, dz) runs to leave a convex polygon

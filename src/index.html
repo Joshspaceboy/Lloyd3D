@@ -179,6 +179,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .texPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .texPick button{padding:7px 4px}
 .texWarn{color:var(--warn,#f0a040)}
+.texBar{position:relative;height:30px;border-radius:8px;margin:8px 0 4px;border:1px solid var(--edge)}
+.texBar .band{position:absolute;top:0;bottom:0;cursor:pointer}
+.texBar .band.on{outline:2px solid #fff;outline-offset:-3px;z-index:1}
+.texBar .stop{position:absolute;top:-4px;bottom:-4px;width:8px;margin-left:-4px;background:#fff;border:1px solid #000;border-radius:3px;cursor:ew-resize;z-index:2;touch-action:none}
+.texBarEnds{display:flex;justify-content:space-between;font-size:11px;opacity:.7}
 .ptcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .ptsav{position:relative;width:64px;height:30px;border-radius:7px;border:1px solid #363c45;cursor:pointer;background-size:cover}
 .ptsav b{position:absolute;right:-6px;top:-7px;width:18px;height:18px;border-radius:50%;background:#2a2f37;border:1px solid #3a414b;font:600 11px/16px Rubik,sans-serif;text-align:center}
@@ -301,6 +306,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <label class="ck" id="texEraseL" title="The Brush smooths texture away where you drag (or hold Shift while you drag)"><input type="checkbox" id="texErase"> Erase (or hold Shift)</label>
       <label class="ck" id="texCombL" title="The Brush combs instead: scales, feathers, grain and bark under it turn to lie the way you drag"><input type="checkbox" id="texComb"> Comb</label></div>
       <div class="f2"><label class="fl" title="How fine the surface is split: the longest edge. Finer shows small features better but is heavier (0.2 mm finest)"><span>Detail <span class="u">mm</span></span><input class="inp" id="texDetail" type="number" step="any" min="0.2"></label><button class="btn" id="texShuffle" title="A new random layout of the same texture">Shuffle</button></div>
+      <div id="texColF"><label class="ck" title="The texture prints in 2 to 4 filament slots by height: for example dark in the gaps and lighter tips. The surface is cut exactly where each colour starts, so the bands print crisp"><input type="checkbox" id="texColOn"> Colours by height</label>
+      <div id="texColBox"><div class="seg seg3" id="texColN"><button data-v="2">2 colours</button><button data-v="3">3 colours</button><button data-v="4">4 colours</button></div>
+      <div class="texBar" id="texColBar" role="group" aria-label="Colour bands, gaps to tips"></div><div class="texBarEnds"><span>gaps</span><span>tips</span></div>
+      <p class="hint">Click a band to give it the slot chosen in the palette. Drag the white marks to move where each colour starts.</p></div></div>
       <label class="ck" title="Draws textured parts coarser (about 0.6 mm) while you work; export always builds full detail"><input type="checkbox" id="texLight"> Light preview</label>
       <label class="ck" title="The texture fades out near sharp edges, so they stay crisp"><input type="checkbox" id="texEdges"> Keep sharp edges clean</label>
       <label class="ck" title="No texture inside holes, so screws and pins still fit"><input type="checkbox" id="texHoles"> Keep holes smooth</label>

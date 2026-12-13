@@ -265,6 +265,9 @@ function syncTexture() {
   }
   for (const [k, , kind] of opts) { const el = $('texOpts').querySelector(`[data-o="${k}"]`); if (!el || el === document.activeElement) continue; if (kind === 'check') el.checked = !!s[k]; else el.value = kind === 'len' ? fmtLen(s[k]) : kind === 'sel' ? s[k] : kind === 'num' ? +(+s[k]).toFixed(3) : Math.round((s[k] ?? 0) * 100); }
   $('texFlowF').hidden = !T.flow; if (T.flow) { if (!$('texFlow').options.length) $('texFlow').innerHTML = FLOWS.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); setVal('texFlow', s.flow || 'down'); [...$('texFlow').options].forEach(op => op.disabled = !!T.axis && op.value === 'point'); } // grain and knurling wind round an axis
+  // colours by height (not for fur printed as strands)
+  $('texColF').hidden = strand; const cols = st.texture.cols; $('texColOn').checked = !!cols; $('texColBox').hidden = !cols;
+  if (cols) { $('texColN').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.v === cols.s.length)); drawColBar(); }
   $('texLight').checked = st.texLight; $('texEdges').checked = st.texture.edges; $('texHoles').checked = st.texture.holes; $('texDown').checked = st.texture.down;
   const w = [], line = prefs.line, layer = prefs.layer;
   if (s.depth < layer) w.push(`Depth is under one layer (${fmtLenU(layer)}): flat tops won't show it.`);
@@ -279,6 +282,16 @@ function syncTexture() {
   if (st.texture.detail > s.size / 5) w.push(`Detail is coarse for this size: ${fmtLenU(Math.max(MIN_DETAIL, Math.round(s.size / 5 * 100) / 100))} or finer shows it properly.`);
   $('texWarn').hidden = !w.length; $('texWarn').textContent = w.join(' ');
 }
+
+// the colour bands bar: one band per slot from gaps (left) to tips (right), a white mark at each stop
+let colBand = -1;
+function drawColBar() {
+  const C = st.texture.cols, bar = $('texColBar'); if (!C) return;
+  const edges = [0, ...C.at, 1];
+  bar.innerHTML = C.s.map((s, i) => `<div class="band${i === colBand ? ' on' : ''}" data-i="${i}" style="left:${edges[i] * 100}%;width:${(edges[i + 1] - edges[i]) * 100}%;background:${doc.palette[s]}" title="Slot ${s + 1}: from ${Math.round(edges[i] * 100)}% to ${Math.round(edges[i + 1] * 100)}% of the height. Click to give it the slot chosen in the palette"></div>`).join('')
+    + C.at.map((a, i) => `<div class="stop" data-i="${i}" style="left:${a * 100}%" title="Drag to move where slot ${C.s[i + 1] + 1} starts"></div>`).join('');
+}
+const evenCols = (n, from) => { const s = Array.from({ length: n }, (_, i) => from && from.s[i] !== undefined ? from.s[i] : (st.active + i) % 16); return { s, at: Array.from({ length: n - 1 }, (_, i) => Math.round((i + 1) / n * 100) / 100) }; };
 
 export function syncPanel() {
   const T = toolById(st.tool), title = T.sub ? `${T.name} · ${T.sub}` : T.name, slot = slotOf(st.tool);
@@ -381,7 +394,7 @@ export function syncPanel() {
     // its 3D textures (texture.js): what they are, how heavy the textured surface is, and a way to take them off
     const tp = !multi && p.kind === 'solid' && p.tex && p.tex.length ? p : null; $('pTexF').hidden = !tp;
     if (tp) {
-      const info = (cachedGeo(tp.id) || {}).texInfo, names = tp.tex.map(L => L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t})`).join(', ');
+      const info = (cachedGeo(tp.id) || {}).texInfo, names = tp.tex.map(L => L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
       $('pTexT').textContent = `Texture: ${names}.` + (info ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : '');
     }
     const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
@@ -753,6 +766,17 @@ export function bindPanel() {
   $('texStr').onchange = () => { const v = num('texStr'); if (v !== null) st.texture.str = Math.min(1, Math.max(0.05, v / 100)); syncPanel(); };
   $('texErase').onchange = () => { st.texture.erase = $('texErase').checked; if (st.texture.erase) st.texture.comb = false; syncPanel(); emit('ui'); };
   $('texComb').onchange = () => { st.texture.comb = $('texComb').checked; if (st.texture.comb) st.texture.erase = false; syncPanel(); emit('ui'); };
+  $('texColOn').onchange = () => { st.texture.cols = $('texColOn').checked ? evenCols(3) : null; syncPanel(); };
+  $('texColN').onclick = e => { const b = e.target.closest('button[data-v]'); if (b && st.texture.cols) { st.texture.cols = evenCols(+b.dataset.v, st.texture.cols); syncPanel(); } };
+  $('texColBar').onclick = e => { const b = e.target.closest('.band'); if (!b || !st.texture.cols) return; colBand = +b.dataset.i; st.texture.cols.s[colBand] = st.active; drawColBar(); };
+  $('texColBar').onpointerdown = e => { // drag a stop between its neighbours
+    const h = e.target.closest('.stop'); if (!h || !st.texture.cols) return; e.preventDefault(); h.setPointerCapture(e.pointerId);
+    const i = +h.dataset.i, C = st.texture.cols, r = $('texColBar').getBoundingClientRect();
+    const move = ev => { const lo = (i ? C.at[i - 1] : 0) + 0.03, hi = (i < C.at.length - 1 ? C.at[i + 1] : 1) - 0.03; C.at[i] = Math.round(Math.min(hi, Math.max(lo, (ev.clientX - r.left) / r.width)) * 100) / 100; drawColBar(); };
+    const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
+    // the bar redraws while dragging, so follow the pointer on the bar itself
+    const bar = $('texColBar'); bar.addEventListener('pointermove', move); const end = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', end); bar.removeEventListener('pointerleave', end); }; bar.addEventListener('pointerup', end); bar.addEventListener('pointerleave', end);
+  };
   $('texFlow').onchange = () => { texSettings().flow = $('texFlow').value; emit('ui'); };
   $('texDetail').onchange = () => { const v = numLen('texDetail'); if (v > 0) st.texture.detail = Math.min(5, Math.max(MIN_DETAIL, v)); syncPanel(); };
   $('texShuffle').onclick = () => { st.texture.seed = (st.texture.seed + 1) % 10000; toast('Shuffled: the next texture you put down gets a new layout'); };
