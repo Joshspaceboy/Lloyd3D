@@ -628,6 +628,28 @@ function inHoleTest(hs) {
   test.dispose = () => items.forEach(it => it.g.dispose());
   return test;
 }
+/* fur printed as strands (texture.js): the tabs (8 corners each) and any bridge walls joined to the surface in one
+   union. The surface keeps each triangle's slot (its own mesh ID and face IDs); strands and walls take the part's slot. */
+function furOn(p, r) {
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const nt = r.idx.length / 3, id = M.Manifold.reserveIDs(1), own = p.color || 0;
+    const body = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: r.pos, triVerts: r.idx, runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) })));
+    const parts = [body], T = r.extra.tabs;
+    for (let k = 0; k < T.length; k += 24) { const pts = []; for (let i = 0; i < 8; i++) pts.push([T[k + i * 3], T[k + i * 3 + 1], T[k + i * 3 + 2]]); parts.push(track(M.Manifold.hull(pts))); }
+    for (const w of r.extra.walls) { // a ring round the roots' outline, standing on the bed: the bridges' far end
+      const ring = [w.hull.map(([x, z]) => [x, -z])]; // plan: x and printer y (= −z)
+      const outer = track(track(new M.CrossSection(ring, 'NonZero')).offset(w.off + w.t, 'Miter')), inner = track(track(new M.CrossSection(ring, 'NonZero')).offset(w.off, 'Miter'));
+      const band = track(outer.subtract(inner)), solid = track(band.extrude(Math.max(0.4, w.y1)));
+      parts.push(track(solid.rotate([-90, 0, 0]))); // extrude runs along +Z; turned so it stands up from the bed (world Y up)
+    }
+    const u = track(M.Manifold.union(parts)), out = u.getMesh(), n = out.triVerts.length / 3, sl = new Uint8Array(n).fill(own);
+    for (let k = 0; k < out.runOriginalID.length; k++) if (out.runOriginalID[k] === id) for (let t = out.runIndex[k] / 3; t < out.runIndex[k + 1] / 3; t++) sl[t] = r.slots ? r.slots[out.faceID[t]] ?? own : own;
+    const vp = out.vertProperties, np = out.numProp, pa = new Float32Array(vp.length / np * 3); for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+    return { geo: creasedMesh(pa, out.triVerts, BLEND_CREASE), slots: r.slots ? sl : null, info: { ...r.info, tris: n } };
+  } catch (e) { console.warn('Fur strands failed; showing the part without them', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
 function textureOn(p, geo, slots, hs, light) {
   const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
   const m = mergeVertices(w, 1e-5); w.dispose();
@@ -641,6 +663,7 @@ function textureOn(p, geo, slots, hs, light) {
   try {
     const r = applyTexture({ pos, loc, idx, slots, layers: p.tex, light, Rt, inHole }); m.dispose();
     if (!r) return null;
+    if (r.extra && (r.extra.tabs.length || r.extra.walls.length)) { const s = furOn(p, r); if (s) return s; }
     return { geo: creasedMesh(r.pos, r.idx, BLEND_CREASE), slots: r.slots, info: r.info };
   } catch (e) { console.warn('Texture failed; showing the part without it', e); return null; }
   finally { if (inHole) inHole.dispose(); }

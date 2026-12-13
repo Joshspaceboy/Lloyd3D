@@ -14,7 +14,7 @@
 //                        true, or return false to let Enter drop a carried part or clear the selection
 //   cancel(), back(), extrude(shift), path() -> optional: Esc, Backspace, E (Shift+E) and P; return true when the tool used the key
 //   leave() -> optional: the tool is being switched away from; finish or drop what it has in progress (nothing is left half-drawn)
-import { st } from '../state.js';
+import { st, prefs } from '../state.js';
 import { curGrid, placeCenter, surfaceAt } from '../grid.js';
 import { doc, partById, ext, bbox, compPts } from '../model.js';
 import { r3, fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
@@ -162,6 +162,7 @@ export function texSettings(type = st.texture.type) {
 export function texLayer(t, at, from) {
   const x = st.texture, L = { t, ...(at ? { at: at.map(r3) } : {}), type: x.type, ...texSettings(), seed: x.seed, detail: x.detail };
   if (L.flow === 'point') { const q = from || at; if (q) L.fat = q.map(r3); else L.flow = 'down'; }
+  if (L.type === 'fur') { L.lw = prefs.line; L.lh = prefs.layer; } // fur strands are sized for the printer they were made for
   ['edges', 'holes', 'down'].forEach(k => { if (!x[k]) L[k] = false; });
   return L;
 }

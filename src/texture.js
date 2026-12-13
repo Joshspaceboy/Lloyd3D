@@ -36,6 +36,12 @@ export const TEXTURES = [
   { id: 'wood', name: 'Wood grain', dir: 'sink', size: 1.6, depth: 0.35, flow: true, axis: true, opts: { wavy: 0.5, knots: 0.3 }, note: 'Grain lines along the flow, rings on the end faces' },
   { id: 'bark', name: 'Bark', dir: 'raise', size: 5, depth: 1.5, flow: true, opts: { rough: 0.6 }, note: 'Rough plates and deep furrows running along the flow' },
   { id: 'brick', name: 'Brick', dir: 'sink', size: 12, depth: 0.8, opts: { bh: 5, mortar: 1, bond: 'running', rough: 0.3 }, note: 'Bricks in courses level with the part, sunk mortar lines' },
+  /* fur prints three ways (method): tufts (clumped, grooved relief: nothing to do after printing); loops (Joshua's
+     fluffy-penguin method: thousands of flat tabs two printed lines wide and a little under a layer tall, level, sticking
+     straight out the way the surface faces, each printed as one loop of plastic out into the air and back); bridges
+     (strands bridged out to a removable wall round the part: take the wall off, soften the strands with heat, brush).
+     Loops and bridges are sized from the Printer setting kept on the layer (lw line width, lh layer height). */
+  { id: 'fur', name: 'Fur', dir: 'raise', size: 3, depth: 1.5, flow: true, opts: { method: 'tufts', curl: 0.3, len: 3.5, gap: 1.1, up: 30, down: 50, wall: 6 }, note: 'Fur: tufts in the surface, or real strands printed as loops or bridges' },
   { id: 'knurl', name: 'Knurling', dir: 'sink', size: 1.6, depth: 0.5, flow: true, axis: true, opts: { angle: 30, kind: 'diamond' }, note: 'The criss-cross grip of handles and knobs, wound round the flow axis' }
 ];
 /* flow: which way a texture lies, in the part's own frame. Axes are named as the user sees them (printer: Z up, Y back) */
@@ -98,22 +104,23 @@ function flowCells(x, y, z, s, jit, f, n, stretch = 1, diamond = false) {
 /* cell centres scattered evenly over the part's own surface (Poisson-disc: no two closer than `spacing`), so scales and
    feathers come out the same size on any shape. Set up per layer by applyTexture (SEEDS), in the part's own frame. */
 const SEEDS = new WeakMap();
+// (each seed also keeps the triangle it lies in and where in it, in tri and bar)
 function surfaceSeeds(P, T, nt, spacing, seed) {
   let s = ((seed | 0) * 2654435761 + 7) >>> 0; const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
-  const cand = [];
+  const cand = [], ctri = [], cbar = [];
   for (let t = 0; t < nt; t++) {
     const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
     const A = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2, want = A / (spacing * spacing) * 6;
-    for (let k = 0, n = Math.floor(want) + (rnd() < want % 1 ? 1 : 0); k < n; k++) { let r1 = rnd(), r2 = rnd(); if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; } cand.push(P[a] + ux * r1 + wx * r2, P[a + 1] + uy * r1 + wy * r2, P[a + 2] + uz * r1 + wz * r2); }
+    for (let k = 0, n = Math.floor(want) + (rnd() < want % 1 ? 1 : 0); k < n; k++) { let r1 = rnd(), r2 = rnd(); if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; } cand.push(P[a] + ux * r1 + wx * r2, P[a + 1] + uy * r1 + wy * r2, P[a + 2] + uz * r1 + wz * r2); ctri.push(t); cbar.push(r1, r2); }
   }
   const n = cand.length / 3, order = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  const grid = new Map(), pts = [], key = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791), S2 = spacing * spacing;
+  const grid = new Map(), pts = [], tri = [], bar = [], key = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791), S2 = spacing * spacing;
   for (const o of order) {
     const x = cand[o * 3], y = cand[o * 3 + 1], z = cand[o * 3 + 2], i0 = Math.floor(x / spacing), j0 = Math.floor(y / spacing), k0 = Math.floor(z / spacing); let ok = true;
     for (let i = -1; i <= 1 && ok; i++) for (let j = -1; j <= 1 && ok; j++) for (let k = -1; k <= 1 && ok; k++) for (const q of grid.get(key(i0 + i, j0 + j, k0 + k)) || []) if ((pts[q] - x) ** 2 + (pts[q + 1] - y) ** 2 + (pts[q + 2] - z) ** 2 < S2) { ok = false; break; }
-    if (!ok) continue; const g = key(i0, j0, k0), l = grid.get(g), at = pts.length; pts.push(x, y, z); if (l) l.push(at); else grid.set(g, [at]);
+    if (!ok) continue; const g = key(i0, j0, k0), l = grid.get(g), at = pts.length; pts.push(x, y, z); tri.push(ctri[o]); bar.push(cbar[o * 2], cbar[o * 2 + 1]); if (l) l.push(at); else grid.set(g, [at]);
   }
-  return { pts, grid, key, cell: spacing };
+  return { pts, grid, key, cell: spacing, tri, bar };
 }
 // like flowCells, but over a layer's surface seeds (mm in, cell units out: S = the texture's size)
 function seedCells(sd, p, f, n, S, stretch = 1, diamond = false) {
@@ -195,6 +202,17 @@ export function heightAt(L, p, n, tr, f = tangent(AXES.down, n, FL)) {
       const lip = Math.max(tr, (L.depth || 1) * 0.9) / S, h1 = one(c.a1, c.b1), h2 = one(c.a2, c.b2);
       return clamp01(h2 + (h1 - h2) * (0.5 + 0.5 * smoothstep(0, lip, c.edge)));
     }
+    case 'fur': { // tufts: clumps scattered over the surface, each raised toward its tip along the flow, combed into strands that can curl
+      if (o.method && o.method !== 'tufts') return 0; // loops and bridges are strands, built apart (furStrands)
+      const sd = SEEDS.get(L), c = sd ? seedCells(sd, p, f, n, S, 2.2) : flowCells(x, y, z, seed, 0.5, f, n, 2.2);
+      const sp = Math.max(0.5, 2 * (L.lw || 0.4)), one = (a, b) => {
+        const A = a / 2.2, am = a * S, bm = b * S + (o.curl ?? 0.3) * 0.8 * Math.sin(am * 1.3);
+        const tuft = smoothstep(-0.7, 0.45, A) * (1 - 0.7 * Math.min(1, (b / 0.6) ** 2));
+        return tuft * (1 - 0.35 * (0.5 - 0.5 * Math.cos(2 * Math.PI * bm / sp)));
+      };
+      const lip = Math.max(tr, (L.depth || 1) * 0.9) / S, h1 = one(c.a1, c.b1), h2 = one(c.a2, c.b2);
+      return clamp01(0.08 + 0.92 * (h2 + (h1 - h2) * (0.5 + 0.5 * smoothstep(0, lip, c.edge))));
+    }
     case 'wood': { // rings round the flow axis through the part's middle, warped, with knots
       const A = axisOf(L), z0 = p[0] * A[0] + p[1] * A[1] + p[2] * A[2], rx = p[0] - z0 * A[0], ry = p[1] - z0 * A[1], rz = p[2] - z0 * A[2];
       let r = Math.hypot(rx, ry, rz) / S;
@@ -265,8 +283,9 @@ function segDist3(x, y, z, a, b) {
   return Math.hypot(x - a[0] - ux * t, y - a[1] - uy * t, z - a[2] - uz * t);
 }
 const REGION = t => t === 'whole' || t === 'face', STROKE = t => t === 'stroke' || t === 'spray' || t === 'erase' || t === 'comb'; // comb: sets which way textures lie under it
-// a layer that puts texture down (not the eraser, not a smoothed face)
-const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth > 0;
+// a layer that moves the surface (not the eraser, not a smoothed face, not fur printed as strands)
+export const strands = L => L.type === 'fur' && L.t !== 'erase' && L.t !== 'comb' && (L.method === 'loops' || L.method === 'bridges');
+const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth > 0 && !strands(L);
 
 /* the whole job. input: { pos (Float32Array, welded world points), loc (the same points in the part's own frame), idx
    (Uint32Array), slots (per triangle, or null), layers, light (Light preview), Rt (the part's turn, world -> own frame,
@@ -282,7 +301,7 @@ const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth 
    that are kept smooth. */
 export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }) {
   const Q = Array.from(pos), P = Array.from(loc), T = Array.from(idx), nt0 = T.length / 3, NL = layers.length, fn = [0, 0, 0];
-  if (!layers.some(textures)) return null;
+  if (!layers.some(textures) && !layers.some(strands)) return null;
   const nrm = new Float32Array(nt0 * 3), area = new Float64Array(nt0);
   for (let t = 0; t < nt0; t++) { faceNormal(Q, T, t, fn); const L = Math.hypot(fn[0], fn[1], fn[2]) || 1; area[t] = L / 2; nrm[t * 3] = fn[0] / L; nrm[t * 3 + 1] = fn[1] / L; nrm[t * 3 + 2] = fn[2] / L; }
   const adj = new Map(); for (let t = 0; t < nt0; t++) for (let j = 0; j < 3; j++) { const k = ek(T[t * 3 + j], T[t * 3 + (j + 1) % 3]); const l = adj.get(k); if (l) l.push(t); else adj.set(k, [t]); }
@@ -309,7 +328,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
     }
   });
   // scales and feathers: cell centres scattered evenly over the surface (once per layer)
-  layers.forEach(L => { if (L.type === 'scales' || L.type === 'feathers') SEEDS.set(L, surfaceSeeds(P, T, nt0, Math.max(0.3, (L.size || 4)) * 0.92, (L.seed | 0) + 1)); });
+  layers.forEach(L => { if (L.type === 'scales' || L.type === 'feathers' || (L.type === 'fur' && !strands(L))) SEEDS.set(L, surfaceSeeds(P, T, nt0, Math.max(0.3, (L.size || 4)) * 0.92, (L.seed | 0) + 1)); });
   // strokes: their pieces in a grid (own frame) for quick lookups
   const pieces = []; layers.forEach((L, li) => { if (STROKE(L.t) && L.r > 0) pieces.push(...strokePieces(L, li)); });
   const cell = Math.max(0.5, ...pieces.map(q => q.r)), grid = new Map(), gk = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791);
@@ -326,6 +345,45 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
   };
   // how much a stroke layer covers a point dmin away: Strength inside, easing to nothing over its soft edge (tr at least)
   const cover = (L, d, tr) => { if (!(d < L.r)) return 0; const inner = Math.max(0, Math.min(L.r * (1 - (L.soft ?? 0.5)), L.r - tr)); return (L.str ?? 1) * (1 - smoothstep(inner, L.r, d)); };
+
+  /* fur strands (loops and bridges): flat tabs placed from seeds scattered evenly over the surface where a fur layer
+     covers it (and no later layer covers it again), level with the bed and lined up with the printer's layers, each
+     buried `bury` mm and pointing straight out the way its triangle faces, on slopes from `down`° below level to `up`°
+     above. Bridges run each strand out to a wall round the part (the roots' outline pushed out by `wall` mm). World mm. */
+  const extra = layers.some(strands) ? { tabs: [], walls: [] } : null;
+  if (extra) layers.forEach((L, li) => {
+    if (!strands(L)) return;
+    const lw = L.lw || 0.4, lh = L.lh || 0.2, wid = 2 * lw, th = Math.max(0.04, lh - 0.02), bury = 1, sd = surfaceSeeds(Q, T, nt0, Math.max(0.4, L.gap ?? 1.1), (L.seed | 0) + 11);
+    let s = ((L.seed | 0) * 747796405 + 3) >>> 0; const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+    const roots = [], up = Math.sin((L.up ?? 30) * Math.PI / 180), dn = -Math.sin((L.down ?? 50) * Math.PI / 180), pl = [0, 0, 0];
+    for (let i = 0; i < sd.tri.length; i++) {
+      const t = sd.tri[i], r1 = sd.bar[i * 2], r2 = sd.bar[i * 2 + 1], a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      for (let k = 0; k < 3; k++) pl[k] = P[a + k] + (P[b + k] - P[a + k]) * r1 + (P[c + k] - P[a + k]) * r2;
+      if (pieces.length) strokeDists(pl[0], pl[1], pl[2], false);
+      const on = j => bit[j] ? (Mask[t] & bit[j]) !== 0 : STROKE(layers[j].t) && layers[j].t !== 'comb' && cover(layers[j], dmin[j], 0.2) > 0.5;
+      if (!on(li) || (L.holes !== false && Hole[t])) continue;
+      let later = false; for (let j = li + 1; j < NL && !later; j++) later = on(j);
+      if (later) continue;
+      const nx = nrm[t * 3], ny = nrm[t * 3 + 1], nz = nrm[t * 3 + 2], hl = Math.hypot(nx, nz);
+      if (ny > up || ny < dn || hl < 0.17) continue;
+      const y = L.snap === false ? sd.pts[i * 3 + 1] : (Math.floor(sd.pts[i * 3 + 1] / lh) + 0.5) * lh;
+      if (y - th / 2 < 0) continue; // nothing under the bed
+      roots.push([sd.pts[i * 3], y, sd.pts[i * 3 + 2], nx / hl, nz / hl]);
+    }
+    let wallAt = null;
+    if (L.method === 'bridges' && roots.length >= 3) { // the wall: the roots' outline (seen from above) pushed out
+      const hull = convexHull(roots.map(r => [r[0], r[2]])), D = Math.max(1, L.wall ?? 6), wt = wid;
+      wallAt = { hull, D, wt, out: offsetConvex(hull, D + wt / 2) };
+      extra.walls.push({ hull, off: D, t: wt, y1: Math.max(...roots.map(r => r[1])) + th / 2 });
+    }
+    for (const [x, y, z, dx, dz] of roots) {
+      const len = wallAt ? rayOut(wallAt.out, x, z, dx, dz) : (L.len ?? 3.5) * (0.75 + 0.5 * rnd());
+      if (!(len > 0.2)) continue;
+      const sx = -dz, sz = dx; // across the strand, level
+      for (const al of [-bury, len]) for (const sy of [-th / 2, th / 2]) for (const sw of [-wid / 2, wid / 2]) extra.tabs.push(x + dx * al + sx * sw, y + sy, z + dz * al + sz * sw);
+    }
+  });
+  if (!layers.some(textures)) return { pos: Float32Array.from(Q), idx: Uint32Array.from(T), slots, info: { tris: nt0, detail: 0, coarse: false, strands: extra.tabs.length / 24 }, extra };
 
   // how fine each triangle must be split: the finest layer on it (its top region, the strokes reaching it)
   const want = layers.map(L => detailOf(L, light));
@@ -459,7 +517,34 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
     out[v * 3] = x + nx * o; out[v * 3 + 1] = y + ny * o; out[v * 3 + 2] = z + nz * o;
   }
   const used = edgeOf.filter((_, i) => textures(layers[i]));
-  return { pos: out, idx: Uint32Array.from(T), slots: Sl ? Uint8Array.from(Sl) : null, info: { tris: nt, detail: +Math.min(...used).toFixed(3), coarse: k > 1 } };
+  return { pos: out, idx: Uint32Array.from(T), slots: Sl ? Uint8Array.from(Sl) : null, info: { tris: nt, detail: +Math.min(...used).toFixed(3), coarse: k > 1, ...(extra ? { strands: extra.tabs.length / 24 } : {}) }, extra };
+}
+// 2D: the convex hull of points [x, z] (counter-clockwise), a convex polygon pushed out by d (mitred corners), and how far
+// a ray from inside (x, z) along (dx, dz) runs to leave a convex polygon
+function convexHull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], hi = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  return lo.slice(0, -1).concat(hi.slice(0, -1));
+}
+function offsetConvex(poly, d) {
+  const n = poly.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+    const n1 = [b[1] - a[1], a[0] - b[0]], n2 = [c[1] - b[1], b[0] - c[0]], l1 = Math.hypot(...n1) || 1, l2 = Math.hypot(...n2) || 1;
+    const m = [n1[0] / l1 + n2[0] / l2, n1[1] / l1 + n2[1] / l2], ml = Math.hypot(...m) || 1, cos = (m[0] / ml) * (n1[0] / l1) + (m[1] / ml) * (n1[1] / l1);
+    out.push([b[0] + m[0] / ml * d / Math.max(0.25, cos), b[1] + m[1] / ml * d / Math.max(0.25, cos)]); // outward normals: the hull runs counter-clockwise, so (dy, -dx) points out
+  }
+  return out;
+}
+function rayOut(poly, x, z, dx, dz) {
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], ex = b[0] - a[0], ez = b[1] - a[1], den = dx * ez - dz * ex; if (Math.abs(den) < 1e-12) continue;
+    const t = ((a[0] - x) * ez - (a[1] - z) * ex) / den, u = ((a[0] - x) * dz - (a[1] - z) * dx) / den;
+    if (t > 0 && u >= 0 && u <= 1 && t < best) best = t;
+  }
+  return best;
 }
 
 // rough triangle count for texturing `area` mm² at detail d (for the panel, before building)

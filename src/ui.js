@@ -235,7 +235,10 @@ const TEX_OPTS = { indent: [['reg', 'Regular rows', 'check'], ['sq', 'Square dim
   scales: [['shape', 'Shape', 'sel', [['round', 'Round'], ['pointed', 'Pointed'], ['diamond', 'Diamond']]], ['overlap', 'Overlap %', 'pct']],
   feathers: [['len', 'Length × width', 'num'], ['barbs', 'Barbs apart', 'len']], wood: [['wavy', 'Waviness %', 'pct'], ['knots', 'Knots %', 'pct']], bark: [['rough', 'Roughness %', 'pct']],
   brick: [['bh', 'Brick height', 'len'], ['mortar', 'Mortar', 'len'], ['bond', 'Bond', 'sel', [['running', 'Running'], ['stack', 'Stack']]], ['rough', 'Roughness %', 'pct']],
-  knurl: [['kind', 'Pattern', 'sel', [['diamond', 'Diamond'], ['straight', 'Straight']]], ['angle', 'Angle °', 'num']] };
+  knurl: [['kind', 'Pattern', 'sel', [['diamond', 'Diamond'], ['straight', 'Straight']]], ['angle', 'Angle °', 'num']],
+  // fur: the 5th entry lists the methods a setting is for
+  fur: [['method', 'Printed as', 'sel', [['tufts', 'Tufts'], ['loops', 'Loops'], ['bridges', 'Bridges']]], ['curl', 'Curl %', 'pct', null, ['tufts']], ['len', 'Length out', 'len', null, ['loops']], ['gap', 'Spacing', 'len', null, ['loops', 'bridges']], ['wall', 'Wall distance', 'len', null, ['bridges']], ['up', 'Up to °', 'num', null, ['loops', 'bridges']], ['down', 'Down to °', 'num', null, ['loops', 'bridges']]] };
+const FUR_NOTES = { tufts: 'Tufts: clumped, grooved fur in the surface; nothing to do after printing.', loops: 'Loops: thousands of flat tabs two lines wide and just under a layer tall, sticking straight out; each prints as one loop of plastic out into the air and back, which droops into a soft hair. Sized from the Printer setting.', bridges: 'Bridges: strands run out to a thin wall built round the part. After printing, take the wall off, soften the strands with heat (a heat gun or hot water) and brush them out.' };
 const TEX_TOOLS = ['paint', 'face', 'brush', 'spray'];
 let texOptsFor = '';
 function syncTexture() {
@@ -247,13 +250,15 @@ function syncTexture() {
   $('fillRow').hidden = true; $('spDot').closest('label').hidden = true; // colour-only settings (the brush size and spray density stay: they size texture strokes too)
   const stroke = ['brush', 'spray'].includes(st.tool); $('texBrushF').hidden = !stroke; $('texEraseL').hidden = $('texCombL').hidden = st.tool !== 'brush';
   if (stroke) { setVal('texSoft', Math.round(st.texture.soft * 100)); setVal('texStr', Math.round(st.texture.str * 100)); $('texErase').checked = st.texture.erase; $('texComb').checked = st.texture.comb; }
-  const type = st.texture.type, s = texSettings(type), T = textureOf(type), opts = TEX_OPTS[type] || [];
+  const type = st.texture.type, s = texSettings(type), T = textureOf(type), opts = (TEX_OPTS[type] || []).filter(o => !o[4] || o[4].includes(s.method));
+  const strand = type === 'fur' && s.method !== 'tufts'; // fur printed as strands: no relief settings
+  $('texSize').closest('.f2').hidden = $('texDir').hidden = $('texDetail').closest('.f2').hidden = strand;
   $('texPick').innerHTML = TEXTURES.map(t => `<button class="btn${t.id === type ? ' on' : ''}" data-t="${t.id}" title="${t.note}">${t.name}</button>`).join('');
-  $('texNote').textContent = T.note + '.';
+  $('texNote').textContent = type === 'fur' ? FUR_NOTES[s.method] || T.note : T.note + '.';
   setLen('texSize', s.size); setLen('texDepth', s.depth); setLen('texDetail', st.texture.detail);
   $('texDir').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === s.dir));
-  if (texOptsFor !== type) {
-    texOptsFor = type;
+  if (texOptsFor !== type + (s.method || '')) {
+    texOptsFor = type + (s.method || '');
     const field = ([k, name, kind, ch]) => kind === 'check' ? '' : kind === 'sel' ? `<label class="fl">${name}<select class="inp" data-o="${k}">${ch.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>` : kind === 'len' ? `<label class="fl"><span>${name} <span class="u">${unitLabel()}</span></span><input class="inp" data-o="${k}" type="number" step="any" min="0"></label>` : kind === 'num' ? `<label class="fl">${name}<input class="inp" data-o="${k}" type="number" step="any" min="0"></label>` : `<label class="fl">${name}<input class="inp" data-o="${k}" type="number" step="5" min="0" max="100"></label>`;
     const nums = opts.filter(o => o[2] !== 'check'), checks = opts.filter(o => o[2] === 'check');
     $('texOpts').innerHTML = (nums.length ? `<div class="${nums.length > 2 ? 'f3' : 'f2'}">${nums.map(field).join('')}</div>` : '') + checks.map(([k, name]) => `<label class="ck"><input type="checkbox" data-o="${k}"> ${name}</label>`).join('');
@@ -269,6 +274,8 @@ function syncTexture() {
   if (type === 'brick' && s.mortar < line) w.push(`Mortar narrower than a line (${fmtLenU(line)}) fills in.`);
   if ((type === 'knurl' || type === 'wood') && s.size < 2 * line) w.push(`Lines closer than two printed lines (${fmtLenU(2 * line)}) merge.`);
   if (type === 'feathers' && s.barbs < 2 * line) w.push(`Barbs closer than two printed lines (${fmtLenU(2 * line)}) won't show.`);
+  if (strand && s.gap < 2.5 * line) w.push(`Strands this close (under ${fmtLenU(2.5 * line)} apart) run into each other.`);
+  if (strand && s.method === 'loops' && s.len > 8) w.push('Loops longer than about 8 mm sag a lot before they cool.');
   if (st.texture.detail > s.size / 5) w.push(`Detail is coarse for this size: ${fmtLenU(Math.max(MIN_DETAIL, Math.round(s.size / 5 * 100) / 100))} or finer shows it properly.`);
   $('texWarn').hidden = !w.length; $('texWarn').textContent = w.join(' ');
 }
