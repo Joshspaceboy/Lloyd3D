@@ -18,7 +18,7 @@ import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
-import { TEXTURES, textureOf, MIN_DETAIL } from './texture.js';
+import { TEXTURES, textureOf, MIN_DETAIL, FLOWS } from './texture.js';
 import { cachedGeo } from './geom.js';
 import { texSettings, texName } from './tools/shared.js';
 
@@ -230,7 +230,12 @@ export async function addPicture(f) {
 
 /* texture painting (the Paint slot in Texture mode): the texture, its settings and the printable checks against the
    Printer setting (prefs.line, prefs.layer) */
-const TEX_OPTS = { indent: [['reg', 'Regular rows', 'check'], ['sq', 'Square dimples', 'check']], honeycomb: [['wall', 'Wall', 'len']], concrete: [['rough', 'Roughness %', 'pct'], ['pits', 'Pits %', 'pct']], skin: [['wrinkle', 'Wrinkles %', 'pct'], ['pores', 'Pores %', 'pct']], stone: [['gap', 'Gap', 'len'], ['dome', 'Dome %', 'pct'], ['rough', 'Roughness %', 'pct']] };
+// each texture's own settings: [key, label, kind (check, len mm, pct share, num, sel), choices for sel]
+const TEX_OPTS = { indent: [['reg', 'Regular rows', 'check'], ['sq', 'Square dimples', 'check']], honeycomb: [['wall', 'Wall', 'len']], concrete: [['rough', 'Roughness %', 'pct'], ['pits', 'Pits %', 'pct']], skin: [['wrinkle', 'Wrinkles %', 'pct'], ['pores', 'Pores %', 'pct']], stone: [['gap', 'Gap', 'len'], ['dome', 'Dome %', 'pct'], ['rough', 'Roughness %', 'pct']],
+  scales: [['shape', 'Shape', 'sel', [['round', 'Round'], ['pointed', 'Pointed'], ['diamond', 'Diamond']]], ['overlap', 'Overlap %', 'pct']],
+  feathers: [['len', 'Length × width', 'num'], ['barbs', 'Barbs apart', 'len']], wood: [['wavy', 'Waviness %', 'pct'], ['knots', 'Knots %', 'pct']], bark: [['rough', 'Roughness %', 'pct']],
+  brick: [['bh', 'Brick height', 'len'], ['mortar', 'Mortar', 'len'], ['bond', 'Bond', 'sel', [['running', 'Running'], ['stack', 'Stack']]], ['rough', 'Roughness %', 'pct']],
+  knurl: [['kind', 'Pattern', 'sel', [['diamond', 'Diamond'], ['straight', 'Straight']]], ['angle', 'Angle °', 'num']] };
 const TEX_TOOLS = ['paint', 'face', 'brush', 'spray'];
 let texOptsFor = '';
 function syncTexture() {
@@ -240,8 +245,8 @@ function syncTexture() {
   $('texF').hidden = !on;
   if (!on) return;
   $('fillRow').hidden = true; $('spDot').closest('label').hidden = true; // colour-only settings (the brush size and spray density stay: they size texture strokes too)
-  const stroke = ['brush', 'spray'].includes(st.tool); $('texBrushF').hidden = !stroke; $('texEraseL').hidden = st.tool !== 'brush';
-  if (stroke) { setVal('texSoft', Math.round(st.texture.soft * 100)); setVal('texStr', Math.round(st.texture.str * 100)); $('texErase').checked = st.texture.erase; }
+  const stroke = ['brush', 'spray'].includes(st.tool); $('texBrushF').hidden = !stroke; $('texEraseL').hidden = $('texCombL').hidden = st.tool !== 'brush';
+  if (stroke) { setVal('texSoft', Math.round(st.texture.soft * 100)); setVal('texStr', Math.round(st.texture.str * 100)); $('texErase').checked = st.texture.erase; $('texComb').checked = st.texture.comb; }
   const type = st.texture.type, s = texSettings(type), T = textureOf(type), opts = TEX_OPTS[type] || [];
   $('texPick').innerHTML = TEXTURES.map(t => `<button class="btn${t.id === type ? ' on' : ''}" data-t="${t.id}" title="${t.note}">${t.name}</button>`).join('');
   $('texNote').textContent = T.note + '.';
@@ -249,17 +254,21 @@ function syncTexture() {
   $('texDir').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === s.dir));
   if (texOptsFor !== type) {
     texOptsFor = type;
-    const field = ([k, name, kind]) => kind === 'check' ? '' : kind === 'len' ? `<label class="fl"><span>${name} <span class="u">${unitLabel()}</span></span><input class="inp" data-o="${k}" type="number" step="any" min="0"></label>` : `<label class="fl">${name}<input class="inp" data-o="${k}" type="number" step="5" min="0" max="100"></label>`;
+    const field = ([k, name, kind, ch]) => kind === 'check' ? '' : kind === 'sel' ? `<label class="fl">${name}<select class="inp" data-o="${k}">${ch.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>` : kind === 'len' ? `<label class="fl"><span>${name} <span class="u">${unitLabel()}</span></span><input class="inp" data-o="${k}" type="number" step="any" min="0"></label>` : kind === 'num' ? `<label class="fl">${name}<input class="inp" data-o="${k}" type="number" step="any" min="0"></label>` : `<label class="fl">${name}<input class="inp" data-o="${k}" type="number" step="5" min="0" max="100"></label>`;
     const nums = opts.filter(o => o[2] !== 'check'), checks = opts.filter(o => o[2] === 'check');
     $('texOpts').innerHTML = (nums.length ? `<div class="${nums.length > 2 ? 'f3' : 'f2'}">${nums.map(field).join('')}</div>` : '') + checks.map(([k, name]) => `<label class="ck"><input type="checkbox" data-o="${k}"> ${name}</label>`).join('');
   }
-  for (const [k, , kind] of opts) { const el = $('texOpts').querySelector(`[data-o="${k}"]`); if (!el || el === document.activeElement) continue; if (kind === 'check') el.checked = !!s[k]; else el.value = kind === 'len' ? fmtLen(s[k]) : Math.round((s[k] ?? 0) * 100); }
+  for (const [k, , kind] of opts) { const el = $('texOpts').querySelector(`[data-o="${k}"]`); if (!el || el === document.activeElement) continue; if (kind === 'check') el.checked = !!s[k]; else el.value = kind === 'len' ? fmtLen(s[k]) : kind === 'sel' ? s[k] : kind === 'num' ? +(+s[k]).toFixed(3) : Math.round((s[k] ?? 0) * 100); }
+  $('texFlowF').hidden = !T.flow; if (T.flow) { if (!$('texFlow').options.length) $('texFlow').innerHTML = FLOWS.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); setVal('texFlow', s.flow || 'down'); [...$('texFlow').options].forEach(op => op.disabled = !!T.axis && op.value === 'point'); } // grain and knurling wind round an axis
   $('texLight').checked = st.texLight; $('texEdges').checked = st.texture.edges; $('texHoles').checked = st.texture.holes; $('texDown').checked = st.texture.down;
   const w = [], line = prefs.line, layer = prefs.layer;
   if (s.depth < layer) w.push(`Depth is under one layer (${fmtLenU(layer)}): flat tops won't show it.`);
   if (s.size < 4 * line) w.push(`Features this small blur at a ${fmtLenU(line)} line.`);
   if (type === 'honeycomb' && s.wall < 2 * line) w.push(`Walls thinner than two lines (${fmtLenU(2 * line)}) won't print solid.`);
   if (type === 'stone' && s.gap < line) w.push(`Gaps narrower than a line (${fmtLenU(line)}) fill in.`);
+  if (type === 'brick' && s.mortar < line) w.push(`Mortar narrower than a line (${fmtLenU(line)}) fills in.`);
+  if ((type === 'knurl' || type === 'wood') && s.size < 2 * line) w.push(`Lines closer than two printed lines (${fmtLenU(2 * line)}) merge.`);
+  if (type === 'feathers' && s.barbs < 2 * line) w.push(`Barbs closer than two printed lines (${fmtLenU(2 * line)}) won't show.`);
   if (st.texture.detail > s.size / 5) w.push(`Detail is coarse for this size: ${fmtLenU(Math.max(MIN_DETAIL, Math.round(s.size / 5 * 100) / 100))} or finer shows it properly.`);
   $('texWarn').hidden = !w.length; $('texWarn').textContent = w.join(' ');
 }
@@ -365,7 +374,7 @@ export function syncPanel() {
     // its 3D textures (texture.js): what they are, how heavy the textured surface is, and a way to take them off
     const tp = !multi && p.kind === 'solid' && p.tex && p.tex.length ? p : null; $('pTexF').hidden = !tp;
     if (tp) {
-      const info = (cachedGeo(tp.id) || {}).texInfo, names = tp.tex.map(L => L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t})`).join(', ');
+      const info = (cachedGeo(tp.id) || {}).texInfo, names = tp.tex.map(L => L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t})`).join(', ');
       $('pTexT').textContent = `Texture: ${names}.` + (info ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : '');
     }
     const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
@@ -730,12 +739,14 @@ export function bindPanel() {
   $('texDir').onclick = e => { const b = e.target.closest('button[data-v]'); if (b) { texSettings().dir = b.dataset.v; syncPanel(); emit('ui'); } };
   $('texOpts').onchange = e => {
     const el = e.target, k = el.dataset.o, s = texSettings(), kind = ((TEX_OPTS[st.texture.type] || []).find(o => o[0] === k) || [])[2]; if (!kind) return;
-    if (kind === 'check') s[k] = el.checked; else { const v = parseFloat(el.value); if (isFinite(v) && v >= 0) s[k] = kind === 'len' ? fromUnit(v) : Math.min(1, v / 100); }
+    if (kind === 'check') s[k] = el.checked; else if (kind === 'sel') s[k] = el.value; else { const v = parseFloat(el.value); if (isFinite(v) && v >= 0) s[k] = kind === 'len' ? fromUnit(v) : kind === 'num' ? v : Math.min(1, v / 100); }
     syncPanel(); emit('ui');
   };
   $('texSoft').onchange = () => { const v = num('texSoft'); if (v !== null) st.texture.soft = Math.min(1, Math.max(0, v / 100)); syncPanel(); };
   $('texStr').onchange = () => { const v = num('texStr'); if (v !== null) st.texture.str = Math.min(1, Math.max(0.05, v / 100)); syncPanel(); };
-  $('texErase').onchange = () => { st.texture.erase = $('texErase').checked; emit('ui'); };
+  $('texErase').onchange = () => { st.texture.erase = $('texErase').checked; if (st.texture.erase) st.texture.comb = false; syncPanel(); emit('ui'); };
+  $('texComb').onchange = () => { st.texture.comb = $('texComb').checked; if (st.texture.comb) st.texture.erase = false; syncPanel(); emit('ui'); };
+  $('texFlow').onchange = () => { texSettings().flow = $('texFlow').value; emit('ui'); };
   $('texDetail').onchange = () => { const v = numLen('texDetail'); if (v > 0) st.texture.detail = Math.min(5, Math.max(MIN_DETAIL, v)); syncPanel(); };
   $('texShuffle').onclick = () => { st.texture.seed = (st.texture.seed + 1) % 10000; toast('Shuffled: the next texture you put down gets a new layout'); };
   $('texLight').onchange = () => { st.texLight = $('texLight').checked; emit('redraw'); syncPanel(); };

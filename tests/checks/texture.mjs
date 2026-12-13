@@ -14,7 +14,7 @@ export default async ({ page, L, wait, click, select, check }) => {
   const plain = await info();
   check('the Paint slot has a Colour / Texture switch, on Colour at first', await L("!document.getElementById('pmRow').hidden && document.getElementById('pmColour').classList.contains('on') && document.getElementById('texF').hidden"));
   await page.click('#pmTex'); await wait(150);
-  check('Texture shows the texture panel and hides the colour fill settings', await L("!document.getElementById('texF').hidden && document.getElementById('fillRow').hidden && document.querySelectorAll('#texPick button').length === 5"));
+  check('Texture shows the texture panel and hides the colour fill settings', await L("!document.getElementById('texF').hidden && document.getElementById('fillRow').hidden && document.querySelectorAll('#texPick button').length === 11"));
   await page.click('#texPick button[data-t="stone"]'); await wait(100);
   check('picking Stone shows its sizes and Sink', (await L("document.getElementById('texSize').value")) === '7' && await L("document.querySelector('#texDir button[data-v=\"sink\"]').classList.contains('on')") && (await L("document.querySelectorAll('#texOpts input').length")) === 3);
   // Bucket: the whole part

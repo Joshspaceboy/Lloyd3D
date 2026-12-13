@@ -25,6 +25,6 @@ export default {
     setGhost('paint' + target.id + st.active + doc.palette[st.active], g => { const c = cachedGeo(target.id); if (c) ghostEdges(g, c.edges, doc.palette[st.active]); });
     return [`Fill ${partName(target)} slot ${st.active + 1}`, st.paint.over ? 'over everything' : 'this colour only'];
   },
-  primary() { if (!st.aim) return; if (st.texture.on) setTexture(st.aim.pid, texLayer('whole')); else paintBucket(st.aim.pid, st.active, st.paint.over, st.aim.at); },
+  primary() { if (!st.aim) return; if (st.texture.on) setTexture(st.aim.pid, texLayer('whole', null, st.aim.at)); else paintBucket(st.aim.pid, st.active, st.paint.over, st.aim.at); },
   secondary() { if (st.texture.on) { if (st.aim) clearTexture(st.aim.pid); } else pickSlot(); }
 };

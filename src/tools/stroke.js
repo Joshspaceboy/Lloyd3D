@@ -24,6 +24,7 @@ export function makeStrokeTool({ id, name, hint, icon, layer }) {
   const texTemplate = erase => {
     const x = st.texture, base = { tex: true, r: st.paint.r, soft: x.soft };
     if (erase) return { ...base, t: 'erase' };
+    if (id === 'brush' && x.comb) return { ...base, t: 'comb' }; // the Comb: textures under it lie the way you drag
     return { ...texLayer(id === 'spray' ? 'spray' : 'stroke'), ...base, str: x.str, ...(id === 'spray' ? { density: st.paint.density, seed: Math.floor(Math.random() * 1e6) } : {}) };
   };
   const start = e => { trail.length = 0; beginStroke(st.texture.on ? texTemplate(id === 'brush' && (st.texture.erase || (e && e.shiftKey))) : layer()); dab(); };
@@ -39,7 +40,8 @@ export function makeStrokeTool({ id, name, hint, icon, layer }) {
           if (at) ghostRing(g, at, n, st.paint.r, ACCENT);
           if (live) ghostSolid(g, linePreview({ pts: trail.slice(), curve: 'straight', th: st.paint.r * 2, prof: 'round' }), ACCENT, 0.25);
         });
-        const erase = id === 'brush' && st.texture.erase;
+        const erase = id === 'brush' && st.texture.erase, combing = id === 'brush' && st.texture.comb && !erase;
+        if (combing) return [`Comb Ø${fmtLen(st.paint.r * 2)} ${unitLabel()}: drag the way scales, feathers, fur, grain and bark should lie`, 'Alt+scroll sizes it'];
         return [erase ? `Eraser Ø${fmtLen(st.paint.r * 2)} ${unitLabel()}: smooths texture away` : `${texName(st.texture.type)} ${id === 'spray' ? 'patches' : 'stroke'} Ø${fmtLen(st.paint.r * 2)} ${unitLabel()}`, target && target.locked ? 'locked' : id === 'brush' && !erase ? 'hold Shift to erase · Alt+scroll sizes it' : 'Alt+scroll sizes it'];
       }
       if (!hit || hit.floor || !target) { setGhost('', null); return []; }

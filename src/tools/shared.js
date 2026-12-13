@@ -154,11 +154,14 @@ export function ghostStem(g, on, w) { if (st.lift && on && w) ghostSolid(g, line
 /* texture painting (texture.js): the settings of the chosen texture, and a layer for the paint tools to put down */
 export function texSettings(type = st.texture.type) {
   const T = textureOf(type) || TEXTURES[0];
-  if (!st.texture.by[type]) st.texture.by[type] = { size: T.size, depth: T.depth, dir: T.dir, ...T.opts };
+  if (!st.texture.by[type]) st.texture.by[type] = { size: T.size, depth: T.depth, dir: T.dir, ...(T.flow ? { flow: 'down' } : {}), ...T.opts };
   return st.texture.by[type];
 }
-export function texLayer(t, at) {
+// a layer from the current settings; `at` = a Face layer's point; `from` = where the click landed (own frame), the flow's
+// start when it runs out from a point
+export function texLayer(t, at, from) {
   const x = st.texture, L = { t, ...(at ? { at: at.map(r3) } : {}), type: x.type, ...texSettings(), seed: x.seed, detail: x.detail };
+  if (L.flow === 'point') { const q = from || at; if (q) L.fat = q.map(r3); else L.flow = 'down'; }
   ['edges', 'holes', 'down'].forEach(k => { if (!x[k]) L[k] = false; });
   return L;
 }

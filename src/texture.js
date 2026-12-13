@@ -9,11 +9,16 @@
      { t: 'stroke', pts, r, soft, str, type, ... }   Brush: along its points, radius r, soft edge (share of r), strength
      { t: 'spray', pts, r, soft, str, density, seed, type, ... }   Spray: round patches scattered round its points
      { t: 'erase', pts, r, soft }    the eraser: blends back to the smooth surface along its points
+     { t: 'comb', pts, r, soft }     the Comb: textures under it lie the way it was dragged
+   Flow (textures with flow: true): flow 'down' | 'up' | '+x' | '-x' | '+y' | '-y' (the part's own axes, printer names)
+   or 'point' with fat (outward from that point); a Brush or Spray stroke lies along its own drag direction.
    Every layer: type (TEXTURES ids), size (mm, how big its features are), depth (mm), dir ('raise' | 'sink' | 'centre'),
    seed (Shuffle), detail (mm, the longest edge of the split surface), and the printable keeps (true unless false):
    edges (fade to nothing at sharp edges), holes (none inside holes), down (none on faces turned down past 45°).
    Type settings: indent { reg (regular rows), sq (square) }, honeycomb { wall (mm) }, concrete { rough, pits },
-   skin { wrinkle, pores }, stone { gap (mm), dome, rough }; shares are 0–1.
+   skin { wrinkle, pores }, stone { gap (mm), dome, rough }, scales { shape round/pointed/diamond, overlap },
+   feathers { len (length ÷ width), barbs (mm apart) }, wood { wavy, knots }, bark { rough }, brick { bh (brick
+   height mm), mortar (mm), bond running/stack, rough }, knurl { angle (°), kind diamond/straight }; shares are 0–1.
 
    Heights are worked out in 3D from where each point sits in the part (no wrapping, so no seams on any shape):
    indent, concrete, skin and stone from 3D noise and cells; honeycomb and regular indents from flat patterns laid on
@@ -24,8 +29,27 @@ export const TEXTURES = [
   { id: 'honeycomb', name: 'Honeycomb', dir: 'sink', size: 5, depth: 1, opts: { wall: 0.9 }, note: 'Hexagon cells with walls between' },
   { id: 'concrete', name: 'Concrete', dir: 'sink', size: 3, depth: 0.6, opts: { rough: 0.7, pits: 0.5 }, note: 'Rough grain with small pits' },
   { id: 'skin', name: 'Skin', dir: 'raise', size: 3.5, depth: 0.6, opts: { wrinkle: 0.7, pores: 0.4 }, note: 'Wrinkles and pores, lizard to elephant' },
-  { id: 'stone', name: 'Stone', dir: 'sink', size: 7, depth: 1, opts: { gap: 1, dome: 0.6, rough: 0.4 }, note: 'Domed cobbles with sunk gaps' }
+  { id: 'stone', name: 'Stone', dir: 'sink', size: 7, depth: 1, opts: { gap: 1, dome: 0.6, rough: 0.4 }, note: 'Domed cobbles with sunk gaps' },
+  // these lie along a flow (flow: true): an axis of the part, outward from a point, a Brush stroke's own direction, combed
+  { id: 'scales', name: 'Scales', dir: 'raise', size: 4, depth: 0.8, flow: true, opts: { shape: 'round', overlap: 0.6 }, note: 'Overlapping scales, raised at the tail, pointing along the flow' },
+  { id: 'feathers', name: 'Feathers', dir: 'raise', size: 5, depth: 0.8, flow: true, opts: { len: 2.5, barbs: 0.8 }, note: 'Layered feathers with a quill and barbs, lying along the flow' },
+  { id: 'wood', name: 'Wood grain', dir: 'sink', size: 1.6, depth: 0.35, flow: true, axis: true, opts: { wavy: 0.5, knots: 0.3 }, note: 'Grain lines along the flow, rings on the end faces' },
+  { id: 'bark', name: 'Bark', dir: 'raise', size: 5, depth: 1.5, flow: true, opts: { rough: 0.6 }, note: 'Rough plates and deep furrows running along the flow' },
+  { id: 'brick', name: 'Brick', dir: 'sink', size: 12, depth: 0.8, opts: { bh: 5, mortar: 1, bond: 'running', rough: 0.3 }, note: 'Bricks in courses level with the part, sunk mortar lines' },
+  { id: 'knurl', name: 'Knurling', dir: 'sink', size: 1.6, depth: 0.5, flow: true, axis: true, opts: { angle: 30, kind: 'diamond' }, note: 'The criss-cross grip of handles and knobs, wound round the flow axis' }
 ];
+/* flow: which way a texture lies, in the part's own frame. Axes are named as the user sees them (printer: Z up, Y back) */
+export const FLOWS = [['down', 'Down'], ['up', 'Up'], ['+x', 'Along +X'], ['-x', 'Along −X'], ['+y', 'Along +Y (back)'], ['-y', 'Along −Y (front)'], ['point', 'Out from where you click']];
+const AXES = { down: [0, -1, 0], up: [0, 1, 0], '+x': [1, 0, 0], '-x': [-1, 0, 0], '+y': [0, 0, -1], '-y': [0, 0, 1] }; // printer +Y is world −Z
+export const axisOf = L => AXES[L.flow] || AXES.down;
+// v laid flat on the surface (normal n), as a unit vector; a flow along the normal falls back to the part's X, then Z
+function tangent(v, n, out) {
+  for (const w of [v, [1, 0, 0], [0, 0, 1]]) {
+    const d = w[0] * n[0] + w[1] * n[1] + w[2] * n[2], x = w[0] - d * n[0], y = w[1] - d * n[1], z = w[2] - d * n[2], L = Math.hypot(x, y, z);
+    if (L > 0.15) { out[0] = x / L; out[1] = y / L; out[2] = z / L; return out; }
+  }
+  out[0] = 1; out[1] = 0; out[2] = 0; return out;
+}
 export const textureOf = id => TEXTURES.find(t => t.id === id);
 export const DIRS = [['raise', 'Raise'], ['sink', 'Sink'], ['centre', 'Centred']];
 export const MIN_DETAIL = 0.2, LIGHT_DETAIL = 0.6, MAX_TRIS = 3000000;
@@ -55,6 +79,55 @@ function worley(x, y, z, s, jit = 0.9, n = null) {
   const ux = bx - ax, uy = by - ay, uz = bz - az, un = n ? ux * n[0] + uy * n[1] + uz * n[2] : 0, ut = Math.sqrt(Math.max(1e-6, ux * ux + uy * uy + uz * uz - un * un));
   W.f1 = f1; W.f2 = f2; W.edge = (f2 * f2 - f1 * f1) / (2 * ut); return W;
 }
+// the nearest two cell points measured in the flow's frame (f along the flow, s across it, n out of the surface; the
+// along-flow distance divided by `stretch`, and diamond = |a| + |b|): the offsets (a, b) from each, and how far the
+// border between them is (cell units)
+const C = { a1: 0, b1: 0, a2: 0, b2: 0, d1: 0, d2: 0, edge: 0 };
+function flowCells(x, y, z, s, jit, f, n, stretch = 1, diamond = false) {
+  const sd = [n[1] * f[2] - n[2] * f[1], n[2] * f[0] - n[0] * f[2], n[0] * f[1] - n[1] * f[0]];
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); let d1 = 1e9, d2 = 1e9;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+    const cx = xi + i, cy = yi + j, cz = zi + k;
+    const qx = x - (cx + 0.5 + (hash3(cx, cy, cz, s) - 0.5) * jit), qy = y - (cy + 0.5 + (hash3(cx, cy, cz, s + 7) - 0.5) * jit), qz = z - (cz + 0.5 + (hash3(cx, cy, cz, s + 13) - 0.5) * jit);
+    const a = qx * f[0] + qy * f[1] + qz * f[2], b = qx * sd[0] + qy * sd[1] + qz * sd[2], c = qx * n[0] + qy * n[1] + qz * n[2];
+    const as = a / stretch, d = diamond ? Math.abs(as) + Math.abs(b) + Math.abs(c) * 0.5 : Math.sqrt(as * as + b * b + c * c * 0.25);
+    if (d < d1) { d2 = d1; C.a2 = C.a1; C.b2 = C.b1; d1 = d; C.a1 = a; C.b1 = b; } else if (d < d2) { d2 = d; C.a2 = a; C.b2 = b; }
+  }
+  C.d1 = d1; C.d2 = d2; C.edge = (d2 - d1) / 2; return C;
+}
+/* cell centres scattered evenly over the part's own surface (Poisson-disc: no two closer than `spacing`), so scales and
+   feathers come out the same size on any shape. Set up per layer by applyTexture (SEEDS), in the part's own frame. */
+const SEEDS = new WeakMap();
+function surfaceSeeds(P, T, nt, spacing, seed) {
+  let s = ((seed | 0) * 2654435761 + 7) >>> 0; const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+  const cand = [];
+  for (let t = 0; t < nt; t++) {
+    const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+    const A = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2, want = A / (spacing * spacing) * 6;
+    for (let k = 0, n = Math.floor(want) + (rnd() < want % 1 ? 1 : 0); k < n; k++) { let r1 = rnd(), r2 = rnd(); if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; } cand.push(P[a] + ux * r1 + wx * r2, P[a + 1] + uy * r1 + wy * r2, P[a + 2] + uz * r1 + wz * r2); }
+  }
+  const n = cand.length / 3, order = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const grid = new Map(), pts = [], key = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791), S2 = spacing * spacing;
+  for (const o of order) {
+    const x = cand[o * 3], y = cand[o * 3 + 1], z = cand[o * 3 + 2], i0 = Math.floor(x / spacing), j0 = Math.floor(y / spacing), k0 = Math.floor(z / spacing); let ok = true;
+    for (let i = -1; i <= 1 && ok; i++) for (let j = -1; j <= 1 && ok; j++) for (let k = -1; k <= 1 && ok; k++) for (const q of grid.get(key(i0 + i, j0 + j, k0 + k)) || []) if ((pts[q] - x) ** 2 + (pts[q + 1] - y) ** 2 + (pts[q + 2] - z) ** 2 < S2) { ok = false; break; }
+    if (!ok) continue; const g = key(i0, j0, k0), l = grid.get(g), at = pts.length; pts.push(x, y, z); if (l) l.push(at); else grid.set(g, [at]);
+  }
+  return { pts, grid, key, cell: spacing };
+}
+// like flowCells, but over a layer's surface seeds (mm in, cell units out: S = the texture's size)
+function seedCells(sd, p, f, n, S, stretch = 1, diamond = false) {
+  const sdv = [n[1] * f[2] - n[2] * f[1], n[2] * f[0] - n[0] * f[2], n[0] * f[1] - n[1] * f[0]], R = stretch > 1.5 ? 2 : 1;
+  const i0 = Math.floor(p[0] / sd.cell), j0 = Math.floor(p[1] / sd.cell), k0 = Math.floor(p[2] / sd.cell); let d1 = 1e9, d2 = 1e9;
+  for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) for (const q of sd.grid.get(sd.key(i0 + i, j0 + j, k0 + k)) || []) {
+    const qx = (p[0] - sd.pts[q]) / S, qy = (p[1] - sd.pts[q + 1]) / S, qz = (p[2] - sd.pts[q + 2]) / S;
+    const a = qx * f[0] + qy * f[1] + qz * f[2], b = qx * sdv[0] + qy * sdv[1] + qz * sdv[2], c = qx * n[0] + qy * n[1] + qz * n[2];
+    const as = a / stretch, d = diamond ? Math.abs(as) + Math.abs(b) + Math.abs(c) * 0.5 : Math.sqrt(as * as + b * b + c * c * 0.25);
+    if (d < d1) { d2 = d1; C.a2 = C.a1; C.b2 = C.b1; d1 = d; C.a1 = a; C.b1 = b; } else if (d < d2) { d2 = d; C.a2 = a; C.b2 = b; }
+  }
+  if (d2 > 1e8) { d2 = d1 + 1; C.a2 = C.a1; C.b2 = C.b1; }
+  C.d1 = d1; C.d2 = d2; C.edge = (d2 - d1) / 2; return C;
+}
 // flat patterns laid on from the side a point faces most: weights of the x, y and z sides from the normal
 function sides(n) { const a = n[0] ** 8, b = n[1] ** 8, c = n[2] ** 8, t = a + b + c || 1; return [a / t, b / t, c / t]; }
 function laid(fn, p, n) {
@@ -72,8 +145,10 @@ function hexVec(u, v) {
 // how far (in cell units) a point is from its hexagon's edge: 0.5 at the centre, 0 on the wall
 function hexEdge(u, v) { const [x, y] = hexVec(u, v), X = Math.abs(x), Y = Math.abs(y); return 0.5 - Math.max(X, (X + S3 * Y) / 2); }
 
-// a texture's height (0 low – 1 high) at local point p with local unit normal n; L = layer, tr = soft step (mm)
-export function heightAt(L, p, n, tr) {
+// a texture's height (0 low – 1 high) at local point p with local unit normal n; L = layer, tr = soft step (mm), f = the
+// flow there (unit, flat on the surface), for the textures that lie along one
+const FL = [0, 0, 0];
+export function heightAt(L, p, n, tr, f = tangent(AXES.down, n, FL)) {
   const T = textureOf(L.type), o = { ...(T ? T.opts : {}), ...L }, S = Math.max(0.3, L.size || (T ? T.size : 4)), seed = (L.seed | 0) + 1;
   const x = p[0] / S, y = p[1] / S, z = p[2] / S;
   switch (L.type) {
@@ -104,6 +179,50 @@ export function heightAt(L, p, n, tr) {
       const stone = smoothstep(gh, gh + bevel, toGap), dome = 1 - (o.dome ?? 0.6) * 0.55 * Math.min(1, w.f1 / 0.75) ** 2;
       return clamp01(stone * (dome - (o.rough ?? 0.4) * 0.25 * (1 - fbm(x * 2.3, y * 2.3, z * 2.3, seed + 4, 4))));
     }
+    case 'scales': case 'feathers': { // overlapping: each rises from its head to its raised tail along the flow; neighbours blend over a soft lip
+      const fe = L.type === 'feathers', stretch = fe ? Math.max(1, o.len ?? 2.5) : 1, dia = !fe && o.shape === 'diamond', sd = SEEDS.get(L);
+      const c = sd ? seedCells(sd, p, f, n, S, stretch, dia) : flowCells(x, y, z, seed, fe ? 0.5 : 0.35, f, n, stretch, dia);
+      const ov = o.overlap ?? 0.6, pointed = !fe && o.shape === 'pointed';
+      const one = (a, b) => {
+        const A = a / stretch, ramp = smoothstep(-0.6 + 0.35 * ov, 0.5, A), w = pointed ? 0.55 * (1 - 0.6 * smoothstep(-0.2, 0.6, A)) : 0.6;
+        let h = 0.12 + 0.88 * ramp * (1 - 0.65 * Math.min(1, (b / w) ** 2));
+        if (fe) { // a quill down the middle and barbs slanting off it
+          const bm = b * S, am = a * S, sp = Math.max(0.3, o.barbs ?? 0.8);
+          h += 0.18 * Math.exp(-((bm / Math.max(0.25, tr)) ** 2)) - 0.22 * (0.5 - 0.5 * Math.cos(2 * Math.PI * (Math.abs(bm) * 0.8 - am * 0.6) / sp)) * smoothstep(0.2, 0.8, Math.abs(bm));
+        }
+        return h;
+      };
+      const lip = Math.max(tr, (L.depth || 1) * 0.9) / S, h1 = one(c.a1, c.b1), h2 = one(c.a2, c.b2);
+      return clamp01(h2 + (h1 - h2) * (0.5 + 0.5 * smoothstep(0, lip, c.edge)));
+    }
+    case 'wood': { // rings round the flow axis through the part's middle, warped, with knots
+      const A = axisOf(L), z0 = p[0] * A[0] + p[1] * A[1] + p[2] * A[2], rx = p[0] - z0 * A[0], ry = p[1] - z0 * A[1], rz = p[2] - z0 * A[2];
+      let r = Math.hypot(rx, ry, rz) / S;
+      r += (o.wavy ?? 0.5) * 1.6 * (fbm(x * 0.25, y * 0.25, z * 0.25, seed, 3) - 0.5);
+      const k = worley(x * 0.12, y * 0.12, z * 0.12, seed + 3, 1); r += (o.knots ?? 0.3) * 3 * Math.exp(-((k.f1 / 0.22) ** 2));
+      const ring = r - Math.floor(r), line = Math.min(ring, 1 - ring), soft = Math.max(0.12, tr / S);
+      return clamp01(smoothstep(0, soft, line) * (0.9 + 0.1 * fbm(x * 3, y * 3, z * 3, seed + 5, 2)));
+    }
+    case 'bark': { // noise stretched along the flow into long plates, with deep furrows between
+      const t = (x * f[0] + y * f[1] + z * f[2]) * 0.86, qx = x - f[0] * t, qy = y - f[1] * t, qz = z - f[2] * t;
+      const nz = fbm(qx, qy, qz, seed, 4), fur = 1 - smoothstep(0.0, 0.16, Math.abs(nz - 0.5));
+      return clamp01((1 - fur) * (0.78 + 0.22 * fbm(qx * 2.2, qy * 2.2, qz * 2.2, seed + 4, 3)) - (o.rough ?? 0.6) * 0.18 * fbm(x * 4, y * 4, z * 4, seed + 8, 3));
+    }
+    case 'brick': { // courses level with the part (its own up), laid on from the side each point faces; the top as paving
+      const H = Math.max(0.5, o.bh ?? 5), m = Math.max(0.1, o.mortar ?? 1), bev = Math.max(tr, 0.3), run = (o.bond ?? 'running') !== 'stack';
+      const bk = (u, v) => { const row = Math.floor(v / H), du = (((u + (run && row % 2 ? S / 2 : 0)) % S) + S) % S, dv = v - row * H; return smoothstep(m / 2, m / 2 + bev, Math.min(du, S - du, dv, H - dv)); };
+      const w = sides(n); let h = 0;
+      if (w[0] > 0.01) h += w[0] * bk(p[2], p[1]); if (w[2] > 0.01) h += w[2] * bk(p[0], p[1]); if (w[1] > 0.01) h += w[1] * bk(p[0], p[2]);
+      return clamp01(h * (1 - (o.rough ?? 0.3) * 0.25 * fbm(x * 1.5, y * 1.5, z * 1.5, seed, 3)));
+    }
+    case 'knurl': { // grooves wound round the flow axis: straight ridges along it, or two helices crossing into diamonds
+      const A = axisOf(L), z0 = p[0] * A[0] + p[1] * A[1] + p[2] * A[2], rx = p[0] - z0 * A[0], ry = p[1] - z0 * A[1], rz = p[2] - z0 * A[2], r = Math.hypot(rx, ry, rz);
+      const B1 = tangent([1, 0, 0], A, [0, 0, 0]), B2 = [A[1] * B1[2] - A[2] * B1[1], A[2] * B1[0] - A[0] * B1[2], A[0] * B1[1] - A[1] * B1[0]];
+      const th = Math.atan2(rx * B2[0] + ry * B2[1] + rz * B2[2], rx * B1[0] + ry * B1[1] + rz * B1[2]), N = Math.max(3, Math.round(2 * Math.PI * r / S));
+      const s = th / (2 * Math.PI) * N, t = z0 / S, tri = u => 1 - Math.abs(2 * (u - Math.floor(u)) - 1);
+      if (o.kind === 'straight') return tri(s);
+      const k = Math.tan((o.angle ?? 30) * Math.PI / 180); return Math.min(tri(s + t * k), tri(s - t * k));
+    }
     default: return 0;
   }
 }
@@ -132,9 +251,12 @@ function strokePieces(L, li) {
     const n = 1 + Math.round((L.density ?? 0.35) * 4), pr = L.r * 0.35;
     for (const p of pts) for (let k = 0; k < n; k++) {
       let x, y, z; do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd() * 2 - 1; } while (x * x + y * y + z * z > 1);
-      const c = [p[0] + x * L.r * 0.75, p[1] + y * L.r * 0.75, p[2] + z * L.r * 0.75]; out.push({ a: c, b: c, r: pr, li });
+      const c = [p[0] + x * L.r * 0.75, p[1] + y * L.r * 0.75, p[2] + z * L.r * 0.75]; out.push({ a: c, b: c, r: pr, li, dir: null });
     }
-  } else for (let i = 0; i < pts.length; i++) out.push({ a: pts[i], b: pts[Math.min(i + 1, pts.length - 1)], r: L.r, li });
+  } else for (let i = 0; i < pts.length; i++) { // dir: the way the stroke was dragged there (its flow, and a comb's)
+    const a = pts[Math.max(0, Math.min(i, pts.length - 2))], b = pts[Math.min(i + 1, pts.length - 1)], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d);
+    out.push({ a: pts[i], b: pts[Math.min(i + 1, pts.length - 1)], r: L.r, li, dir: l > 1e-9 ? d.map(v => v / l) : null });
+  }
   return out;
 }
 function segDist3(x, y, z, a, b) {
@@ -142,7 +264,7 @@ function segDist3(x, y, z, a, b) {
   const t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((x - a[0]) * ux + (y - a[1]) * uy + (z - a[2]) * uz) / L2)) : 0;
   return Math.hypot(x - a[0] - ux * t, y - a[1] - uy * t, z - a[2] - uz * t);
 }
-const REGION = t => t === 'whole' || t === 'face', STROKE = t => t === 'stroke' || t === 'spray' || t === 'erase';
+const REGION = t => t === 'whole' || t === 'face', STROKE = t => t === 'stroke' || t === 'spray' || t === 'erase' || t === 'comb'; // comb: sets which way textures lie under it
 // a layer that puts texture down (not the eraser, not a smoothed face)
 const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth > 0;
 
@@ -186,6 +308,8 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
       for (let j = 0; j < 3; j++) for (const o of adj.get(ek(T[t * 3 + j], T[t * 3 + (j + 1) % 3]))) if (!seen[o] && nrm[o * 3] * nrm[t * 3] + nrm[o * 3 + 1] * nrm[t * 3 + 1] + nrm[o * 3 + 2] * nrm[t * 3 + 2] > CREASE) { seen[o] = 1; stack.push(o); }
     }
   });
+  // scales and feathers: cell centres scattered evenly over the surface (once per layer)
+  layers.forEach(L => { if (L.type === 'scales' || L.type === 'feathers') SEEDS.set(L, surfaceSeeds(P, T, nt0, Math.max(0.3, (L.size || 4)) * 0.92, (L.seed | 0) + 1)); });
   // strokes: their pieces in a grid (own frame) for quick lookups
   const pieces = []; layers.forEach((L, li) => { if (STROKE(L.t) && L.r > 0) pieces.push(...strokePieces(L, li)); });
   const cell = Math.max(0.5, ...pieces.map(q => q.r)), grid = new Map(), gk = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791);
@@ -193,12 +317,12 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
     const lo = [0, 1, 2].map(i => Math.floor((Math.min(q.a[i], q.b[i]) - q.r) / cell)), hi = [0, 1, 2].map(i => Math.floor((Math.max(q.a[i], q.b[i]) + q.r) / cell));
     for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const g = gk(i, j, k), l = grid.get(g); if (l) l.push(n); else grid.set(g, [n]); }
   });
-  const dmin = new Float64Array(NL);
-  // the nearest distance to each stroke layer's pieces (into dmin; Infinity = out of reach) from own-frame x, y, z
+  const dmin = new Float64Array(NL), dpc = new Int32Array(NL);
+  // the nearest distance to each stroke layer's pieces (into dmin; Infinity = out of reach; dpc = that piece) from own-frame x, y, z
   const strokeDists = (x, y, z, all) => {
     dmin.fill(Infinity); if (!pieces.length) return;
     const list = all ? pieces.map((_, n) => n) : grid.get(gk(Math.floor(x / cell), Math.floor(y / cell), Math.floor(z / cell))) || [];
-    for (const n of list) { const q = pieces[n], d = segDist3(x, y, z, q.a, q.b); if (d < dmin[q.li]) dmin[q.li] = d; }
+    for (const n of list) { const q = pieces[n], d = segDist3(x, y, z, q.a, q.b); if (d < dmin[q.li]) { dmin[q.li] = d; dpc[q.li] = n; } }
   };
   // how much a stroke layer covers a point dmin away: Strength inside, easing to nothing over its soft edge (tr at least)
   const cover = (L, d, tr) => { if (!(d < L.r)) return 0; const inner = Math.max(0, Math.min(L.r * (1 - (L.soft ?? 0.5)), L.r - tr)); return (L.str ?? 1) * (1 - smoothstep(inner, L.r, d)); };
@@ -298,6 +422,18 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
   };
   // move every point by the layers' combined height along its normal
   const out = new Float32Array(nv * 3), np = [0, 0, 0], p = [0, 0, 0], trOf = edgeOf.map(e => Math.max(0.15, e * 1.2));
+  const hasComb = layers.some(L => L.t === 'comb'), comb = [0, 0, 0], fv = [0, 0, 0], ff = [0, 0, 0];
+  // the flow of layer li at the point: a stroke's own drag direction, outward from a layer's point, or its axis; bent
+  // toward the combed direction by how much the combs cover the point (cc), then laid flat on the surface
+  let cc = 0;
+  const flowAt = (L, li) => {
+    const pc = STROKE(L.t) && dmin[li] < Infinity ? pieces[dpc[li]] : null;
+    if (pc && pc.dir) { fv[0] = pc.dir[0]; fv[1] = pc.dir[1]; fv[2] = pc.dir[2]; }
+    else if (L.flow === 'point' && L.fat) { fv[0] = p[0] - L.fat[0]; fv[1] = p[1] - L.fat[1]; fv[2] = p[2] - L.fat[2]; const l = Math.hypot(fv[0], fv[1], fv[2]) || 1; fv[0] /= l; fv[1] /= l; fv[2] /= l; }
+    else { const A = axisOf(L); fv[0] = A[0]; fv[1] = A[1]; fv[2] = A[2]; }
+    if (cc > 0) { const t = tangent(fv, np, ff), l = Math.hypot(comb[0], comb[1], comb[2]) || 1; for (let i = 0; i < 3; i++) fv[i] = t[i] * (1 - cc) + comb[i] / l * cc; }
+    return tangent(fv, np, ff);
+  };
   for (let v = 0; v < nv; v++) {
     const x = Q[v * 3], y = Q[v * 3 + 1], z = Q[v * 3 + 2]; out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
     if (!vOn[v]) continue;
@@ -306,13 +442,18 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }
     if (Rt) { np[0] = Rt[0] * nx + Rt[1] * ny + Rt[2] * nz; np[1] = Rt[3] * nx + Rt[4] * ny + Rt[5] * nz; np[2] = Rt[6] * nx + Rt[7] * ny + Rt[8] * nz; } else { np[0] = nx; np[1] = ny; np[2] = nz; }
     p[0] = P[v * 3]; p[1] = P[v * 3 + 1]; p[2] = P[v * 3 + 2];
     if (pieces.length) strokeDists(p[0], p[1], p[2], false);
+    cc = 0;
+    if (hasComb) { // the combed direction here: the combs' drag directions weighted by how much each covers the point
+      comb[0] = comb[1] = comb[2] = 0;
+      for (let li = 0; li < NL; li++) { const L = layers[li]; if (L.t !== 'comb' || !(dmin[li] < L.r)) continue; const c = cover(L, dmin[li], trOf[li]), d = pieces[dpc[li]].dir; if (c > 0 && d) { comb[0] += d[0] * c; comb[1] += d[1] * c; comb[2] += d[2] * c; cc = Math.max(cc, c); } }
+    }
     let o = 0;
     for (let li = 0; li < NL; li++) {
       const L = layers[li];
-      if (bit[li]) { if (vmask[v] & bit[li]) o = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li])) : 0; continue; }
-      if (!STROKE(L.t) || !(dmin[li] < L.r) || (L.down !== false && vDown[v]) || (L.holes !== false && vHole[v])) continue;
+      if (bit[li]) { if (vmask[v] & bit[li]) o = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; continue; }
+      if (L.t === 'comb' || !STROKE(L.t) || !(dmin[li] < L.r) || (L.down !== false && vDown[v]) || (L.holes !== false && vHole[v])) continue;
       const c = cover(L, dmin[li], trOf[li]); if (c <= 0) continue;
-      const target = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li])) : 0; o += (target - o) * c;
+      const target = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; o += (target - o) * c;
     }
     o *= w;
     out[v * 3] = x + nx * o; out[v * 3 + 1] = y + ny * o; out[v * 3 + 2] = z + nz * o;
