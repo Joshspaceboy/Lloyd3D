@@ -235,13 +235,16 @@ const TEX_TOOLS = ['paint', 'face', 'brush', 'spray'];
 let texOptsFor = '';
 function syncTexture() {
   const on = st.texture.on && TEX_TOOLS.includes(st.tool);
+  $('spDot').closest('label').hidden = on;
   $('pmColour').classList.toggle('on', !st.texture.on); $('pmTex').classList.toggle('on', st.texture.on);
   $('texF').hidden = !on;
   if (!on) return;
-  $('fillRow').hidden = true; document.querySelectorAll('#secTool [data-for="brush spray"], #secTool [data-for="spray"]').forEach(d => d.hidden = true); // colour settings
+  $('fillRow').hidden = true; $('spDot').closest('label').hidden = true; // colour-only settings (the brush size and spray density stay: they size texture strokes too)
+  const stroke = ['brush', 'spray'].includes(st.tool); $('texBrushF').hidden = !stroke; $('texEraseL').hidden = st.tool !== 'brush';
+  if (stroke) { setVal('texSoft', Math.round(st.texture.soft * 100)); setVal('texStr', Math.round(st.texture.str * 100)); $('texErase').checked = st.texture.erase; }
   const type = st.texture.type, s = texSettings(type), T = textureOf(type), opts = TEX_OPTS[type] || [];
   $('texPick').innerHTML = TEXTURES.map(t => `<button class="btn${t.id === type ? ' on' : ''}" data-t="${t.id}" title="${t.note}">${t.name}</button>`).join('');
-  $('texNote').textContent = T.note + (['brush', 'spray'].includes(st.tool) ? '. Brush and Spray textures come in the next step: use Bucket or Face for now.' : '.');
+  $('texNote').textContent = T.note + '.';
   setLen('texSize', s.size); setLen('texDepth', s.depth); setLen('texDetail', st.texture.detail);
   $('texDir').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === s.dir));
   if (texOptsFor !== type) {
@@ -362,7 +365,7 @@ export function syncPanel() {
     // its 3D textures (texture.js): what they are, how heavy the textured surface is, and a way to take them off
     const tp = !multi && p.kind === 'solid' && p.tex && p.tex.length ? p : null; $('pTexF').hidden = !tp;
     if (tp) {
-      const info = (cachedGeo(tp.id) || {}).texInfo, names = tp.tex.map(L => L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${L.t === 'face' ? 'one face' : 'whole part'})`).join(', ');
+      const info = (cachedGeo(tp.id) || {}).texInfo, names = tp.tex.map(L => L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t})`).join(', ');
       $('pTexT').textContent = `Texture: ${names}.` + (info ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : '');
     }
     const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
@@ -730,6 +733,9 @@ export function bindPanel() {
     if (kind === 'check') s[k] = el.checked; else { const v = parseFloat(el.value); if (isFinite(v) && v >= 0) s[k] = kind === 'len' ? fromUnit(v) : Math.min(1, v / 100); }
     syncPanel(); emit('ui');
   };
+  $('texSoft').onchange = () => { const v = num('texSoft'); if (v !== null) st.texture.soft = Math.min(1, Math.max(0, v / 100)); syncPanel(); };
+  $('texStr').onchange = () => { const v = num('texStr'); if (v !== null) st.texture.str = Math.min(1, Math.max(0.05, v / 100)); syncPanel(); };
+  $('texErase').onchange = () => { st.texture.erase = $('texErase').checked; emit('ui'); };
   $('texDetail').onchange = () => { const v = numLen('texDetail'); if (v > 0) st.texture.detail = Math.min(5, Math.max(MIN_DETAIL, v)); syncPanel(); };
   $('texShuffle').onclick = () => { st.texture.seed = (st.texture.seed + 1) % 10000; toast('Shuffled: the next texture you put down gets a new layout'); };
   $('texLight').onchange = () => { st.texLight = $('texLight').checked; emit('redraw'); syncPanel(); };

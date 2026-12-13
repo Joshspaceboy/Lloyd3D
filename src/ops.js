@@ -30,7 +30,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
-  if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (k !== 1 && n.size) n.size = r3(n.size * k); return n; }); // texture layers (texture.js) follow the same way
+  if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(q => fn(q).map(r3)); if (k !== 1) { if (n.size) n.size = r3(n.size * k); if (n.r) n.r = r3(n.r * k); } return n; }); // texture layers (texture.js) follow the same way
   if (!p.paint) return;
   p.paint = p.paint.map(L => {
     const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(w => fn(w).map(r3));
@@ -351,13 +351,16 @@ export function addPaint(id, layer) {
 }
 // brush and spray strokes: beginStroke(layer template), strokeTo(part id, point in its frame) as the aim moves, then
 // endStroke: one undo step, even when the stroke crosses several parts (each gets its own layer)
+// a template with tex: true is a texture stroke (Brush, Spray or the eraser in Texture mode): it goes into p.tex, and
+// the textured surface is built once when the stroke ends (the tool shows a trail meanwhile)
 export function beginStroke(template) { st.stroke = { before: snapshot(), template, layers: new Map() }; }
 export function strokeTo(pid, q) {
   const s = st.stroke, p = partById(pid); if (!s || !p || p.kind !== 'solid') return; if (p.locked) return;
+  const tex = !!s.template.tex, key = tex ? 'tex' : 'paint';
   let L = s.layers.get(pid);
-  if (!L) { L = { ...JSON.parse(JSON.stringify(s.template)), pts: [] }; p.paint = [...(p.paint || []), L]; s.layers.set(pid, L); }
+  if (!L) { L = { ...JSON.parse(JSON.stringify(s.template)), pts: [] }; delete L.tex; p[key] = [...(p[key] || []), L]; s.layers.set(pid, L); }
   const last = L.pts.at(-1); if (last && Math.hypot(q[0] - last[0], q[1] - last[1], q[2] - last[2]) < L.r / 4) return;
-  L.pts.push(q.map(r3)); emit('paint:live', pid); // the view repaints near the new point; the full update waits for endStroke
+  L.pts.push(q.map(r3)); if (!tex) emit('paint:live', pid); // the view repaints near the new point; the full update waits for endStroke
 }
 export function endStroke() { const s = st.stroke; st.stroke = null; if (s && s.layers.size) { syncFrom([...s.layers.keys()]); undoS.push(s.before); redoS.length = 0; } changed(); }
 // texture creator: keep a pattern with the model

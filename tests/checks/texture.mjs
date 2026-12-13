@@ -67,8 +67,8 @@ export default async ({ page, L, wait, click, select, check }) => {
   await page.fill('#prLayer', '0.3'); await page.press('#prLayer', 'Enter'); await page.fill('#texDepth', '0.2'); await page.press('#texDepth', 'Enter'); await wait(150);
   check('the panel warns when the depth is under one layer', await L("!document.getElementById('texWarn').hidden && /under one layer/.test(document.getElementById('texWarn').textContent)"));
   await page.fill('#prLayer', '0.2'); await page.press('#prLayer', 'Enter');
-  // Brush in Texture mode waits for step 2 and paints nothing
-  await L("__lloyd.setTool('brush')"); await wait(200); await click([8, 20, 8]); await wait(300);
-  check('Brush in Texture mode paints nothing yet (says so)', !(await part()).paint && /next step/.test(await L("document.getElementById('texNote').textContent")));
+  // Brush in Texture mode puts texture down, not colour (strokes are checked in texbrush.mjs)
+  await L("__lloyd.setTool('brush')"); await wait(200); await click([8, 20, 8]); await wait(1500);
+  check('Brush in Texture mode puts down texture, not colour', !(await part()).paint && (await part()).tex && (await part()).tex[0].t === 'stroke');
   await page.click('#pmColour'); await L("__lloyd.setTool('select')");
 };

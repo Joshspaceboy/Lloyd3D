@@ -3,9 +3,12 @@
    returns the surface split finer where it is textured and moved straight out or in along the surface by each
    texture's height there. Only moving along the surface keeps the part one watertight piece with no undercuts.
 
-   Layers, in order (a later layer wins where they overlap). Points are in the part's own frame (model.localOf):
+   Layers, in order (a later layer wins where they overlap; strokes blend in by how much they cover). Points are in the part's own frame (model.localOf):
      { t: 'whole', type, ... }       Bucket: the whole part
      { t: 'face', at, type, ... }    Face: the face at `at` (stops at edges sharper than 30°); type 'none' smooths it
+     { t: 'stroke', pts, r, soft, str, type, ... }   Brush: along its points, radius r, soft edge (share of r), strength
+     { t: 'spray', pts, r, soft, str, density, seed, type, ... }   Spray: round patches scattered round its points
+     { t: 'erase', pts, r, soft }    the eraser: blends back to the smooth surface along its points
    Every layer: type (TEXTURES ids), size (mm, how big its features are), depth (mm), dir ('raise' | 'sink' | 'centre'),
    seed (Shuffle), detail (mm, the longest edge of the split surface), and the printable keeps (true unless false):
    edges (fade to nothing at sharp edges), holes (none inside holes), down (none on faces turned down past 45°).
@@ -119,134 +122,203 @@ function faceNormal(Q, T, t, out) {
   out[0] = uy * wz - uz * wy; out[1] = uz * wx - ux * wz; out[2] = ux * wy - uy * wx; return out; // area-weighted (twice the area)
 }
 
+/* stroke layers (Brush, Spray, eraser) as pieces: segments along a stroke, or round patches for Spray (scattered
+   from its points by its seed), each with a radius (mm, own frame) */
+function strokePieces(L, li) {
+  const out = [], pts = L.pts || [];
+  if (L.t === 'spray') {
+    let s = ((L.seed | 0) * 2654435761 + 1) >>> 0;
+    const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+    const n = 1 + Math.round((L.density ?? 0.35) * 4), pr = L.r * 0.35;
+    for (const p of pts) for (let k = 0; k < n; k++) {
+      let x, y, z; do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd() * 2 - 1; } while (x * x + y * y + z * z > 1);
+      const c = [p[0] + x * L.r * 0.75, p[1] + y * L.r * 0.75, p[2] + z * L.r * 0.75]; out.push({ a: c, b: c, r: pr, li });
+    }
+  } else for (let i = 0; i < pts.length; i++) out.push({ a: pts[i], b: pts[Math.min(i + 1, pts.length - 1)], r: L.r, li });
+  return out;
+}
+function segDist3(x, y, z, a, b) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], L2 = ux * ux + uy * uy + uz * uz;
+  const t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((x - a[0]) * ux + (y - a[1]) * uy + (z - a[2]) * uz) / L2)) : 0;
+  return Math.hypot(x - a[0] - ux * t, y - a[1] - uy * t, z - a[2] - uz * t);
+}
+const REGION = t => t === 'whole' || t === 'face', STROKE = t => t === 'stroke' || t === 'spray' || t === 'erase';
+// a layer that puts texture down (not the eraser, not a smoothed face)
+const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth > 0;
+
 /* the whole job. input: { pos (Float32Array, welded world points), loc (the same points in the part's own frame), idx
    (Uint32Array), slots (per triangle, or null), layers, light (Light preview), Rt (the part's turn, world -> own frame,
    9 numbers, or null), inHole (world x, y, z -> true inside a hole, or null) }.
    output: { pos (Float32Array), idx (Uint32Array), slots, info: { tris, detail, coarse (the detail was raised to stay
-   under MAX_TRIS) } } or null when nothing is textured. */
+   under MAX_TRIS) } } or null when nothing is textured.
+
+   Where texture goes: Bucket and Face layers are regions of whole triangles (a bit each in Mask); Brush, Spray and
+   eraser strokes reach round their pieces with a soft edge. Each point of the surface takes the layers in order:
+   a region it is fully inside sets the height outright (a smoothed face sets it to nothing), and a stroke blends its
+   own height in by how much it covers the point (Strength × the soft edge), the eraser blending back to nothing.
+   The result fades out over a feature's width at sharp edges, where regions end and next to holes and downward faces
+   that are kept smooth. */
 export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole }) {
-  const Q = Array.from(pos), P = Array.from(loc), T = Array.from(idx), nt0 = T.length / 3;
-  const lay = new Int32Array(nt0).fill(-1), fn = [0, 0, 0];
+  const Q = Array.from(pos), P = Array.from(loc), T = Array.from(idx), nt0 = T.length / 3, NL = layers.length, fn = [0, 0, 0];
+  if (!layers.some(textures)) return null;
   const nrm = new Float32Array(nt0 * 3), area = new Float64Array(nt0);
   for (let t = 0; t < nt0; t++) { faceNormal(Q, T, t, fn); const L = Math.hypot(fn[0], fn[1], fn[2]) || 1; area[t] = L / 2; nrm[t * 3] = fn[0] / L; nrm[t * 3 + 1] = fn[1] / L; nrm[t * 3 + 2] = fn[2] / L; }
-  // neighbours across each edge (for faces)
   const adj = new Map(); for (let t = 0; t < nt0; t++) for (let j = 0; j < 3; j++) { const k = ek(T[t * 3 + j], T[t * 3 + (j + 1) % 3]); const l = adj.get(k); if (l) l.push(t); else adj.set(k, [t]); }
+  // printable keeps, per triangle: turned down past 45° (the bottom on the bed stays flat), part of a hole's wall
+  const Down = Array.from({ length: nt0 }, (_, t) => nrm[t * 3 + 1] < -0.7072 ? 1 : 0), Hole = new Array(nt0).fill(0);
+  if (inHole && layers.some(L => L.holes !== false)) for (let t = 0; t < nt0; t++) {
+    let cx = 0, cy = 0, cz = 0; for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; cx += Q[v]; cy += Q[v + 1]; cz += Q[v + 2]; }
+    if (inHole(cx / 3 + nrm[t * 3] * 0.05, cy / 3 + nrm[t * 3 + 1] * 0.05, cz / 3 + nrm[t * 3 + 2] * 0.05)) Hole[t] = 1;
+  }
+  const kept = (L, t) => (L.down !== false && Down[t]) || (L.holes !== false && Hole[t]); // this layer leaves triangle t smooth
+  // regions: a bit per Bucket / Face layer (the first 30)
+  const bit = layers.map((L, li) => REGION(L.t) && li < 30 ? 1 << li : 0), Mask = new Array(nt0).fill(0);
   layers.forEach((L, li) => {
-    if (L.t === 'whole') { lay.fill(li); return; }
-    if (L.t !== 'face' || !L.at) return;
-    let best = -1, bd = Infinity; // the triangle nearest `at` (local)
+    if (!bit[li]) return;
+    if (L.t === 'whole') { for (let t = 0; t < nt0; t++) if (!kept(L, t)) Mask[t] |= bit[li]; return; }
+    if (!L.at) return;
+    let best = -1, bd = Infinity; // the triangle nearest `at` (own frame)
     for (let t = 0; t < nt0; t++) { let cx = 0, cy = 0, cz = 0; for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; cx += P[v]; cy += P[v + 1]; cz += P[v + 2]; } const d = Math.hypot(cx / 3 - L.at[0], cy / 3 - L.at[1], cz / 3 - L.at[2]); if (d < bd) { bd = d; best = t; } }
     if (best < 0) return;
     const seen = new Uint8Array(nt0), stack = [best]; seen[best] = 1;
     while (stack.length) {
-      const t = stack.pop(); lay[t] = li;
+      const t = stack.pop(); if (!kept(L, t)) Mask[t] |= bit[li];
       for (let j = 0; j < 3; j++) for (const o of adj.get(ek(T[t * 3 + j], T[t * 3 + (j + 1) % 3]))) if (!seen[o] && nrm[o * 3] * nrm[t * 3] + nrm[o * 3 + 1] * nrm[t * 3 + 1] + nrm[o * 3 + 2] * nrm[t * 3 + 2] > CREASE) { seen[o] = 1; stack.push(o); }
     }
   });
-  // printable keeps: no texture inside holes or on faces turned down past 45° (the bottom on the bed stays flat)
-  for (let t = 0; t < nt0; t++) {
-    const li = lay[t]; if (li < 0) continue; const L = layers[li];
-    if (!L.type || L.type === 'none' || !(L.depth > 0)) { lay[t] = -1; continue; }
-    if (L.down !== false && nrm[t * 3 + 1] < -0.7072) { lay[t] = -1; continue; }
-    if (inHole && L.holes !== false) {
-      let cx = 0, cy = 0, cz = 0; for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; cx += Q[v]; cy += Q[v + 1]; cz += Q[v + 2]; }
-      if (inHole(cx / 3 + nrm[t * 3] * 0.05, cy / 3 + nrm[t * 3 + 1] * 0.05, cz / 3 + nrm[t * 3 + 2] * 0.05)) lay[t] = -1;
+  // strokes: their pieces in a grid (own frame) for quick lookups
+  const pieces = []; layers.forEach((L, li) => { if (STROKE(L.t) && L.r > 0) pieces.push(...strokePieces(L, li)); });
+  const cell = Math.max(0.5, ...pieces.map(q => q.r)), grid = new Map(), gk = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791);
+  pieces.forEach((q, n) => {
+    const lo = [0, 1, 2].map(i => Math.floor((Math.min(q.a[i], q.b[i]) - q.r) / cell)), hi = [0, 1, 2].map(i => Math.floor((Math.max(q.a[i], q.b[i]) + q.r) / cell));
+    for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const g = gk(i, j, k), l = grid.get(g); if (l) l.push(n); else grid.set(g, [n]); }
+  });
+  const dmin = new Float64Array(NL);
+  // the nearest distance to each stroke layer's pieces (into dmin; Infinity = out of reach) from own-frame x, y, z
+  const strokeDists = (x, y, z, all) => {
+    dmin.fill(Infinity); if (!pieces.length) return;
+    const list = all ? pieces.map((_, n) => n) : grid.get(gk(Math.floor(x / cell), Math.floor(y / cell), Math.floor(z / cell))) || [];
+    for (const n of list) { const q = pieces[n], d = segDist3(x, y, z, q.a, q.b); if (d < dmin[q.li]) dmin[q.li] = d; }
+  };
+  // how much a stroke layer covers a point dmin away: Strength inside, easing to nothing over its soft edge (tr at least)
+  const cover = (L, d, tr) => { if (!(d < L.r)) return 0; const inner = Math.max(0, Math.min(L.r * (1 - (L.soft ?? 0.5)), L.r - tr)); return (L.str ?? 1) * (1 - smoothstep(inner, L.r, d)); };
+
+  // how fine each triangle must be split: the finest layer on it (its top region, the strokes reaching it)
+  const want = layers.map(L => detailOf(L, light));
+  let k = 1;
+  const wantOf = (Ms, Dn, Hl, t, edges) => {
+    let w = Infinity;
+    for (let li = NL - 1; li >= 0; li--) if (bit[li] & Ms) { if (textures(layers[li])) w = edges[li]; break; }
+    if (pieces.length) {
+      let cx = 0, cy = 0, cz = 0, R = 0; for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; cx += P[v]; cy += P[v + 1]; cz += P[v + 2]; } cx /= 3; cy /= 3; cz /= 3;
+      for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; R = Math.max(R, Math.hypot(P[v] - cx, P[v + 1] - cy, P[v + 2] - cz)); }
+      strokeDists(cx, cy, cz, R > cell * 0.9);
+      for (let li = 0; li < NL; li++) { const L = layers[li]; if (STROKE(L.t) && textures(L) && dmin[li] < L.r + R && !((L.down !== false && Dn) || (L.holes !== false && Hl))) w = Math.min(w, edges[li]); }
     }
-  }
-  let any = false; for (let t = 0; t < nt0; t++) if (lay[t] >= 0) { any = true; break; }
-  if (!any) return null;
-  // how fine: each layer's detail, raised for all when the split surface would pass MAX_TRIS
-  const want = layers.map(L => detailOf(L, light)); let est = 0;
-  for (let t = 0; t < nt0; t++) est += lay[t] >= 0 ? area[t] / (0.2 * want[lay[t]] ** 2) : 1;
-  const k = est > MAX_TRIS ? Math.sqrt(est / MAX_TRIS) : 1, edgeOf = layers.map((L, i) => want[i] * k);
+    return w;
+  };
+  // the split surface would pass MAX_TRIS: raise the detail for all
+  let est = 0; for (let t = 0; t < nt0; t++) { const w = wantOf(Mask[t], Down[t], Hole[t], t, want); est += isFinite(w) ? area[t] / (0.2 * w * w) : 1; }
+  if (est > MAX_TRIS) k = Math.sqrt(est / MAX_TRIS);
+  const edgeOf = want.map(w => w * k);
 
   /* split: every textured triangle is cut in half across its longest edge until no edge is longer than its detail.
      Both triangles sharing an edge are cut there, so the surface stays closed, and a triangle is only ever cut across
      its own longest edge (when the neighbour's longest edge is another, longer one, the neighbour is cut first: Rivara's
      longest-edge bisection), so triangles keep good shapes and the splitting always ends. Ties between equal edges
      are broken the same way everywhere, by their key. */
-  const Lay = Array.from(lay), Sl = slots ? Array.from(slots) : null, E = new Map();
+  const Sl = slots ? Array.from(slots) : null, E = new Map(), Want = [];
   const addE = (a, b, t) => { const key = ek(a, b), l = E.get(key); if (l) l.push(t); else E.set(key, [t]); };
   const delE = (a, b, t) => { const key = ek(a, b), l = E.get(key); if (!l) return; const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); if (!l.length) E.delete(key); };
-  for (let t = 0; t < nt0; t++) for (let j = 0; j < 3; j++) addE(T[t * 3 + j], T[t * 3 + (j + 1) % 3], t);
+  for (let t = 0; t < nt0; t++) { for (let j = 0; j < 3; j++) addE(T[t * 3 + j], T[t * 3 + (j + 1) % 3], t); Want[t] = wantOf(Mask[t], Down[t], Hole[t], t, edgeOf); }
   const len2 = (a, b) => (Q[a * 3] - Q[b * 3]) ** 2 + (Q[a * 3 + 1] - Q[b * 3 + 1]) ** 2 + (Q[a * 3 + 2] - Q[b * 3 + 2]) ** 2;
   const LE = { a: 0, b: 0, d: 0, k: 0 };
   const longest = t => { // t's longest edge into LE
     LE.d = -1;
-    for (let j = 0; j < 3; j++) { const a = T[t * 3 + j], b = T[t * 3 + (j + 1) % 3], d = len2(a, b), k = ek(a, b); if (d > LE.d * (1 + 1e-9) || (d >= LE.d * (1 - 1e-9) && k > LE.k)) { LE.a = a; LE.b = b; LE.d = d; LE.k = k; } }
+    for (let j = 0; j < 3; j++) { const a = T[t * 3 + j], b = T[t * 3 + (j + 1) % 3], d = len2(a, b), key = ek(a, b); if (d > LE.d * (1 + 1e-9) || (d >= LE.d * (1 - 1e-9) && key > LE.k)) { LE.a = a; LE.b = b; LE.d = d; LE.k = key; } }
     return LE;
   };
-  const work = []; for (let t = 0; t < nt0; t++) if (Lay[t] >= 0) work.push(t);
-  const putTri = (t, a, b, c, li, sl) => {
-    if (t === T.length / 3) { T.push(a, b, c); Lay.push(li); if (Sl) Sl.push(sl); } else { T[t * 3] = a; T[t * 3 + 1] = b; T[t * 3 + 2] = c; Lay[t] = li; if (Sl) Sl[t] = sl; }
+  const work = []; for (let t = 0; t < nt0; t++) if (isFinite(Want[t])) work.push(t);
+  const putTri = (t, a, b, c, from) => { // triangle t (new when t is the count) takes over `from`'s region, keeps and slot
+    const ms = Mask[from], dn = Down[from], hl = Hole[from], sl = Sl ? Sl[from] : 0;
+    if (t === T.length / 3) T.push(a, b, c); else { T[t * 3] = a; T[t * 3 + 1] = b; T[t * 3 + 2] = c; }
+    Mask[t] = ms; Down[t] = dn; Hole[t] = hl; if (Sl) Sl[t] = sl;
     addE(a, b, t); addE(b, c, t); addE(c, a, t);
+    Want[t] = wantOf(ms, dn, hl, t, edgeOf);
   };
   const bisect = (e0, e1) => { // cut edge e0–e1 at its middle, in every triangle that has it
     const m = Q.length / 3; for (let i = 0; i < 3; i++) { Q.push((Q[e0 * 3 + i] + Q[e1 * 3 + i]) / 2); P.push((P[e0 * 3 + i] + P[e1 * 3 + i]) / 2); }
     for (const s of (E.get(ek(e0, e1)) || []).slice()) {
-      const A = T[s * 3], B = T[s * 3 + 1], C = T[s * 3 + 2], sl = Sl ? Sl[s] : 0, sli = Lay[s];
+      const A = T[s * 3], B = T[s * 3 + 1], C = T[s * 3 + 2];
       delE(A, B, s); delE(B, C, s); delE(C, A, s);
       // turn the triangle so the cut edge is its first: (x, y) cut, z opposite; the halves keep its winding
       const [x, y, z] = (A === e0 || A === e1) && (B === e0 || B === e1) ? [A, B, C] : (B === e0 || B === e1) && (C === e0 || C === e1) ? [B, C, A] : [C, A, B];
-      const s2 = T.length / 3; putTri(s, x, m, z, sli, sl); putTri(s2, m, y, z, sli, sl);
-      if (sli >= 0) work.push(s2);
+      const s2 = T.length / 3; putTri(s2, m, y, z, s); putTri(s, x, m, z, s);
+      if (isFinite(Want[s2])) work.push(s2);
     }
   };
   const refine = t => { // cut t across its longest edge, cutting neighbours first where they need it
     const stack = [t];
     while (stack.length && T.length / 3 < MAX_TRIS * 1.5) {
-      const u = stack[stack.length - 1], { a, b, k } = longest(u), l = E.get(k) || [], s = l.length > 1 ? (l[0] === u ? l[1] : l[0]) : -1;
-      if (s < 0 || longest(s).k === k) { bisect(a, b); stack.pop(); } else stack.push(s);
+      const u = stack[stack.length - 1], { a, b, k: key } = longest(u), l = E.get(key) || [], s = l.length > 1 ? (l[0] === u ? l[1] : l[0]) : -1;
+      if (s < 0 || longest(s).k === key) { bisect(a, b); stack.pop(); } else stack.push(s);
     }
   };
   while (work.length && T.length / 3 < MAX_TRIS * 1.5) {
-    const t = work.pop(); if (Lay[t] < 0) continue;
-    while (Lay[t] >= 0 && longest(t).d > edgeOf[Lay[t]] ** 2 && T.length / 3 < MAX_TRIS * 1.5) refine(t);
+    const t = work.pop();
+    while (isFinite(Want[t]) && longest(t).d > Want[t] ** 2 && T.length / 3 < MAX_TRIS * 1.5) refine(t);
   }
   const nv = Q.length / 3, nt = T.length / 3;
-  // a point moves only when every triangle round it has the same texture; its smooth normal (world)
-  const vl = new Int32Array(nv).fill(-2), vn = new Float32Array(nv * 3);
+  // per point: its smooth normal (world); the regions it is fully inside; whether it touches a kept-smooth triangle;
+  // whether anything textures round it
+  const vn = new Float32Array(nv * 3), vmask = new Int32Array(nv).fill(-1), vDown = new Uint8Array(nv), vHole = new Uint8Array(nv), vOn = new Uint8Array(nv);
   for (let t = 0; t < nt; t++) {
-    faceNormal(Q, T, t, fn); const li = Lay[t];
-    for (let j = 0; j < 3; j++) { const v = T[t * 3 + j]; vn[v * 3] += fn[0]; vn[v * 3 + 1] += fn[1]; vn[v * 3 + 2] += fn[2]; vl[v] = vl[v] === -2 ? li : vl[v] === li ? li : -1; }
+    faceNormal(Q, T, t, fn); const on = isFinite(Want[t]) ? 1 : 0;
+    for (let j = 0; j < 3; j++) { const v = T[t * 3 + j]; vn[v * 3] += fn[0]; vn[v * 3 + 1] += fn[1]; vn[v * 3 + 2] += fn[2]; vmask[v] &= Mask[t]; vDown[v] |= Down[t]; vHole[v] |= Hole[t]; vOn[v] |= on; }
   }
-  // fade lines: where a texture ends, and sharp edges (unless a layer keeps them); a point fades in over fadeOf from them
-  const segs = [], tn = new Float32Array(nt * 3);
+  // fade lines: sharp edges (unless every layer lets them be), where regions end, and next to kept-smooth triangles
+  const sharpKeep = layers.some(L => textures(L) && L.edges !== false), segs = [], tn = new Float32Array(nt * 3);
   for (let t = 0; t < nt; t++) { faceNormal(Q, T, t, fn); const L = Math.hypot(fn[0], fn[1], fn[2]) || 1; tn[t * 3] = fn[0] / L; tn[t * 3 + 1] = fn[1] / L; tn[t * 3 + 2] = fn[2] / L; }
   for (const [key, l] of E) {
-    if (l.length < 2) continue; const [s, u] = l, ls = Lay[s], lu = Lay[u];
-    if (ls < 0 && lu < 0) continue;
-    const sharp = tn[s * 3] * tn[u * 3] + tn[s * 3 + 1] * tn[u * 3 + 1] + tn[s * 3 + 2] * tn[u * 3 + 2] < CREASE;
-    if (ls !== lu || (sharp && (layers[ls] || {}).edges !== false)) segs.push(Math.floor(key / 4194304), key % 4194304);
+    if (l.length < 2) continue; const [s, u] = l;
+    if (!isFinite(Want[s]) && !isFinite(Want[u])) continue;
+    const sharp = sharpKeep && tn[s * 3] * tn[u * 3] + tn[s * 3 + 1] * tn[u * 3 + 1] + tn[s * 3 + 2] * tn[u * 3 + 2] < CREASE;
+    if (sharp || Mask[s] !== Mask[u] || Down[s] !== Down[u] || Hole[s] !== Hole[u]) segs.push(Math.floor(key / 4194304), key % 4194304);
   }
-  const F = Math.max(...layers.map(fadeOf)), cell = F, grid = new Map(), gk = (i, j, k2) => (i * 73856093) ^ (j * 19349663) ^ (k2 * 83492791);
+  const F = Math.max(...layers.filter(textures).map(fadeOf)), fcell = F, fgrid = new Map();
   for (let s = 0; s < segs.length; s += 2) {
     const a = segs[s] * 3, b = segs[s + 1] * 3;
-    const lo = [0, 1, 2].map(i => Math.floor((Math.min(Q[a + i], Q[b + i]) - F) / cell)), hi = [0, 1, 2].map(i => Math.floor((Math.max(Q[a + i], Q[b + i]) + F) / cell));
-    for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k2 = lo[2]; k2 <= hi[2]; k2++) { const g = gk(i, j, k2), l = grid.get(g); if (l) l.push(s); else grid.set(g, [s]); }
+    const lo = [0, 1, 2].map(i => Math.floor((Math.min(Q[a + i], Q[b + i]) - F) / fcell)), hi = [0, 1, 2].map(i => Math.floor((Math.max(Q[a + i], Q[b + i]) + F) / fcell));
+    for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k2 = lo[2]; k2 <= hi[2]; k2++) { const g = gk(i, j, k2), l = fgrid.get(g); if (l) l.push(s); else fgrid.set(g, [s]); }
   }
-  const segDist = (x, y, z) => {
-    const l = grid.get(gk(Math.floor(x / cell), Math.floor(y / cell), Math.floor(z / cell))); if (!l) return Infinity; let best = Infinity;
-    for (const s of l) {
-      const a = segs[s] * 3, b = segs[s + 1] * 3, ux = Q[b] - Q[a], uy = Q[b + 1] - Q[a + 1], uz = Q[b + 2] - Q[a + 2], L2 = ux * ux + uy * uy + uz * uz || 1e-12;
-      const t = Math.max(0, Math.min(1, ((x - Q[a]) * ux + (y - Q[a + 1]) * uy + (z - Q[a + 2]) * uz) / L2));
-      const d = Math.hypot(x - Q[a] - ux * t, y - Q[a + 1] - uy * t, z - Q[a + 2] - uz * t); if (d < best) best = d;
-    }
+  const fadeDist = (x, y, z) => {
+    const l = fgrid.get(gk(Math.floor(x / fcell), Math.floor(y / fcell), Math.floor(z / fcell))); if (!l) return Infinity; let best = Infinity;
+    for (const s of l) { const d = segDist3(x, y, z, [Q[segs[s] * 3], Q[segs[s] * 3 + 1], Q[segs[s] * 3 + 2]], [Q[segs[s + 1] * 3], Q[segs[s + 1] * 3 + 1], Q[segs[s + 1] * 3 + 2]]); if (d < best) best = d; }
     return best;
   };
-  // move every point by its texture's height along its normal
-  const out = new Float32Array(nv * 3), np = [0, 0, 0], p = [0, 0, 0];
+  // move every point by the layers' combined height along its normal
+  const out = new Float32Array(nv * 3), np = [0, 0, 0], p = [0, 0, 0], trOf = edgeOf.map(e => Math.max(0.15, e * 1.2));
   for (let v = 0; v < nv; v++) {
     const x = Q[v * 3], y = Q[v * 3 + 1], z = Q[v * 3 + 2]; out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
-    const li = vl[v]; if (li < 0) continue; const L = layers[li];
-    const w = smoothstep(0, fadeOf(L), segDist(x, y, z)); if (w <= 0) continue;
+    if (!vOn[v]) continue;
+    const w = smoothstep(0, F, fadeDist(x, y, z)); if (w <= 0) continue;
     const n0 = vn[v * 3], n1 = vn[v * 3 + 1], n2 = vn[v * 3 + 2], nl = Math.hypot(n0, n1, n2) || 1, nx = n0 / nl, ny = n1 / nl, nz = n2 / nl;
     if (Rt) { np[0] = Rt[0] * nx + Rt[1] * ny + Rt[2] * nz; np[1] = Rt[3] * nx + Rt[4] * ny + Rt[5] * nz; np[2] = Rt[6] * nx + Rt[7] * ny + Rt[8] * nz; } else { np[0] = nx; np[1] = ny; np[2] = nz; }
     p[0] = P[v * 3]; p[1] = P[v * 3 + 1]; p[2] = P[v * 3 + 2];
-    const d = offsetOf(L, heightAt(L, p, np, Math.max(0.15, edgeOf[li] * 1.2))) * w;
-    out[v * 3] = x + nx * d; out[v * 3 + 1] = y + ny * d; out[v * 3 + 2] = z + nz * d;
+    if (pieces.length) strokeDists(p[0], p[1], p[2], false);
+    let o = 0;
+    for (let li = 0; li < NL; li++) {
+      const L = layers[li];
+      if (bit[li]) { if (vmask[v] & bit[li]) o = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li])) : 0; continue; }
+      if (!STROKE(L.t) || !(dmin[li] < L.r) || (L.down !== false && vDown[v]) || (L.holes !== false && vHole[v])) continue;
+      const c = cover(L, dmin[li], trOf[li]); if (c <= 0) continue;
+      const target = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li])) : 0; o += (target - o) * c;
+    }
+    o *= w;
+    out[v * 3] = x + nx * o; out[v * 3 + 1] = y + ny * o; out[v * 3 + 2] = z + nz * o;
   }
-  return { pos: out, idx: Uint32Array.from(T), slots: Sl ? Uint8Array.from(Sl) : null, info: { tris: nt, detail: +Math.max(...edgeOf.filter((_, i) => layers[i].type && layers[i].type !== 'none')).toFixed(3), coarse: k > 1 } };
+  const used = edgeOf.filter((_, i) => textures(layers[i]));
+  return { pos: out, idx: Uint32Array.from(T), slots: Sl ? Uint8Array.from(Sl) : null, info: { tris: nt, detail: +Math.min(...used).toFixed(3), coarse: k > 1 } };
 }
 
 // rough triangle count for texturing `area` mm² at detail d (for the panel, before building)

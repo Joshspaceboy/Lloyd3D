@@ -49,7 +49,7 @@ export const st = {
   // texture painting (texture.js): on = the paint tools put down textures instead of colours; type = the texture;
   // by = each texture's own settings (size, depth, dir and its type settings), kept while switching; detail (mm);
   // the printable keeps (edges, holes, down); seed (Shuffle)
-  texture: { on: false, type: 'stone', by: {}, detail: 0.4, edges: true, holes: true, down: true, seed: 0 },
+  texture: { on: false, type: 'stone', by: {}, detail: 0.4, edges: true, holes: true, down: true, seed: 0, soft: 0.5, str: 1, erase: false }, // soft, str, erase: Brush and Spray (soft edge share, strength, the eraser)
   texLight: false, // Light preview: textured parts are drawn coarser while you work (export always builds full detail)
   pattern: { type: 'stripes', slots: [0, 1], size: 4, angle: 0 },
   stroke: null,      // brush or spray stroke in progress (ops.beginStroke)
