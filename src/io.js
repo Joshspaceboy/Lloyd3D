@@ -26,6 +26,8 @@ export function loadPrefs(knownTools) {
   if (/^#[0-9a-f]{6}$/i.test(p.plateColor || '')) prefs.plateColor = p.plateColor;
   if (typeof p.showPlate === 'boolean') prefs.showPlate = p.showPlate;
   if (typeof p.fit === 'number' && p.fit >= 0 && p.fit <= 2) prefs.fit = p.fit;
+  if (typeof p.line === 'number' && p.line >= 0.1 && p.line <= 2) prefs.line = p.line;
+  if (typeof p.layer === 'number' && p.layer >= 0.04 && p.layer <= 1) prefs.layer = p.layer;
 }
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} saveMeshes(); }

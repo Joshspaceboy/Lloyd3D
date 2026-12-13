@@ -14,6 +14,7 @@ import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
 import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } from './sweep.js';
+import { applyTexture } from './texture.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -608,6 +609,42 @@ export function sectionOf(geo, o, ax, ar) {
   } catch (e) { console.warn('Section failed', e); return []; }
   finally { keep.forEach(o2 => o2.delete()); }
 }
+/* 3D texture painting (texture.js): the cut surface welded, split finer where textured and moved out or in by each
+   texture's height. Hole walls are found by testing just outside each triangle against the holes that cut the part.
+   Returns { geo, slots, info } or null (nothing textured). */
+function inHoleTest(hs) {
+  if (!hs.length) return null;
+  const items = hs.map(h => { const g = geoOf(h, 0.02); g.computeBoundingBox(); return { g, bb: g.boundingBox, bvh: new MeshBVH(g) }; });
+  const rays = BLEND_RAYS.map(r => r.clone()), q = new THREE.Vector3();
+  const test = (x, y, z) => {
+    q.set(x, y, z);
+    for (const it of items) {
+      if (!it.bb.containsPoint(q)) continue;
+      let odd = 0; for (const r of rays) { r.origin.copy(q); odd += it.bvh.raycast(r, THREE.DoubleSide).length & 1; }
+      if (odd >= 2) return true;
+    }
+    return false;
+  };
+  test.dispose = () => items.forEach(it => it.g.dispose());
+  return test;
+}
+function textureOn(p, geo, slots, hs, light) {
+  const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
+  const m = mergeVertices(w, 1e-5); w.dispose();
+  const pos = m.attributes.position.array, idx = m.index.array, n = pos.length / 3, loc = new Float32Array(pos.length), R = p.rot ? rotMat(p.rot) : null;
+  for (let k = 0; k < n; k++) { // into the part's own frame: about its centre, turned back
+    const x = pos[k * 3] - p.p[0], y = pos[k * 3 + 1] - p.p[1], z = pos[k * 3 + 2] - p.p[2];
+    if (R) { loc[k * 3] = R[0] * x + R[3] * y + R[6] * z; loc[k * 3 + 1] = R[1] * x + R[4] * y + R[7] * z; loc[k * 3 + 2] = R[2] * x + R[5] * y + R[8] * z; }
+    else { loc[k * 3] = x; loc[k * 3 + 1] = y; loc[k * 3 + 2] = z; }
+  }
+  const Rt = R ? [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] : null, inHole = inHoleTest(hs);
+  try {
+    const r = applyTexture({ pos, loc, idx, slots, layers: p.tex, light, Rt, inHole }); m.dispose();
+    if (!r) return null;
+    return { geo: creasedMesh(r.pos, r.idx, BLEND_CREASE), slots: r.slots, info: r.info };
+  } catch (e) { console.warn('Texture failed; showing the part without it', e); return null; }
+  finally { if (inHole) inHole.dispose(); }
+}
 // a partner's own cut surface (before any blend of its own, so two blended parts don't wait on each other)
 const bases = new Map(); // part id -> { key, geo }
 function baseOf(q, qholes) {
@@ -620,15 +657,17 @@ function baseOf(q, qholes) {
 
 // a solid part with every overlapping hole cut out, and its smooth blend with its partners ([{ part, holes }], the
 // solids it touches, found by the caller: model.blendPartners); cached until any of them change
-export function solidGeo(p, holes, partners = []) {
+// light = the Light preview for textured parts (export builds full detail)
+export function solidGeo(p, holes, partners = [], light = false) {
   const hs = holesOn(p, holes), blend = M && p.blend > 0 && partners.length ? partners : null;
   const pk = blend ? blend.map(({ part: q, holes: qh }) => [q.id, shapeKey(q), holesOn(q, qh).map(shapeKey)]) : 0;
-  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, pk]);
+  const tex = p.tex && p.tex.length ? [p.tex, !!light] : 0;
+  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, pk, tex]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting
   // again, which matters for big imported meshes; view.js refits the aim's search tree when it sees `moved`
   const rel = q => { const k = shapeKey(q); k[1] = q.p.map((v, i) => +(v - p.p[i]).toFixed(5)); return k; };
-  const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, blend ? blend.map(({ part: q, holes: qh }) => [rel(q), holesOn(q, qh).map(rel)]) : 0]);
+  const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, blend ? blend.map(({ part: q, holes: qh }) => [rel(q), holesOn(q, qh).map(rel)]) : 0, tex]);
   if (c && c.relKey === relKey) {
     const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);
     c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; return c;
@@ -638,13 +677,15 @@ export function solidGeo(p, holes, partners = []) {
     const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
     if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
   }
+  let texInfo = null;
+  if (tex) { const t = textureOn(p, geo, slots, hs, light); if (t) { geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; } } // after holes and blend, before twist (a twisted part twists its texture)
   if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
-  const many = geo.attributes.position.count > 450000 || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
-  const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
+  const many = geo.attributes.position.count > 450000 || texInfo || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
+  const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, texInfo, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
   cache.set(p.id, entry); return entry;
 }
 export const cachedGeo = id => cache.get(id);

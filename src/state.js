@@ -46,6 +46,11 @@ export const st = {
   follow: true,      // Shape tool and Drill: stand square to curved and slanted surfaces (off: square to the axes)
   tilt: [0, 0, 0],   // Shape tool and Drill: turn what you place by these printer X, Y, Z degrees (pivoting where you aim)
   paint: { over: false, r: 2, density: 0.35, dot: 0.8 },
+  // texture painting (texture.js): on = the paint tools put down textures instead of colours; type = the texture;
+  // by = each texture's own settings (size, depth, dir and its type settings), kept while switching; detail (mm);
+  // the printable keeps (edges, holes, down); seed (Shuffle)
+  texture: { on: false, type: 'stone', by: {}, detail: 0.4, edges: true, holes: true, down: true, seed: 0 },
+  texLight: false, // Light preview: textured parts are drawn coarser while you work (export always builds full detail)
   pattern: { type: 'stripes', slots: [0, 1], size: 4, angle: 0 },
   stroke: null,      // brush or spray stroke in progress (ops.beginStroke)
   boxSel: null,      // box select in progress: [x0, y0, x1, y1] canvas pixels
@@ -82,7 +87,7 @@ export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = 
 export const DEFAULT_HOTBAR = ['select', 'shape', 'line', 'modeling', 'push', 'drill', 'scale', 'paint', 'measure'];
 export const DEFAULT_PLATE_COLOR = '#7a5c30';
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
-export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, known: [] };
+export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [] }; // line, layer: the printer's line width and layer height (mm), what textures are checked against
 
 // fly camera (perspective) and ortho camera (top/front/right) positions
 export const fly = { pos: new THREE.Vector3(95, 75, 120), yaw: 0, pitch: 0 };

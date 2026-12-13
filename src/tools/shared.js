@@ -18,6 +18,7 @@ import { st } from '../state.js';
 import { curGrid, placeCenter, surfaceAt } from '../grid.js';
 import { doc, partById, ext, bbox, compPts } from '../model.js';
 import { r3, fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
+import { TEXTURES, textureOf } from '../texture.js';
 import { setGhost, ghostBox, ghostSolid, highlightGizmo } from '../view.js';
 import { moveHeld, addPart, delPart, lineSpec } from '../ops.js';
 import { linePreview } from '../geom.js';
@@ -149,3 +150,16 @@ export const liftTag = () => st.lift ? ` · ${fmtLen(st.lift)} ${unitLabel()} up
 export const liftHint = () => st.lift ? ` · lifted ${fmtLen(st.lift)} ${unitLabel()} (E higher, Shift+E lower)` : ' · E lifts the point';
 // the ghost's stem from the surface point to the lifted point above it
 export function ghostStem(g, on, w) { if (st.lift && on && w) ghostSolid(g, linePreview({ pts: [on, w], curve: 'straight', th: 0.25, prof: 'round' }), ACCENT); }
+
+/* texture painting (texture.js): the settings of the chosen texture, and a layer for the paint tools to put down */
+export function texSettings(type = st.texture.type) {
+  const T = textureOf(type) || TEXTURES[0];
+  if (!st.texture.by[type]) st.texture.by[type] = { size: T.size, depth: T.depth, dir: T.dir, ...T.opts };
+  return st.texture.by[type];
+}
+export function texLayer(t, at) {
+  const x = st.texture, L = { t, ...(at ? { at: at.map(r3) } : {}), type: x.type, ...texSettings(), seed: x.seed, detail: x.detail };
+  ['edges', 'holes', 'down'].forEach(k => { if (!x[k]) L[k] = false; });
+  return L;
+}
+export const texName = type => (textureOf(type) || { name: 'Smooth' }).name;

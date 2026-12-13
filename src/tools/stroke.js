@@ -15,15 +15,16 @@ export function makeStrokeTool({ id, name, hint, icon, layer }) {
     id, name, hint, icon,
     castOpts: () => ({ holes: false }),
     aim(hit, target) {
+      if (st.texture.on) { setGhost('', null); return target ? [`${name} textures come in the next step`, 'use Bucket or Face, or switch to Colour'] : []; } // texture strokes: step 2 of the texture plan
       if (!hit || hit.floor || !target) { setGhost('', null); return []; }
       const n = (hit.nn || hit.n).toArray(), at = hit.point.toArray().map((v, i) => v + n[i] * 0.02);
       setGhost('ring' + at.map(v => v.toFixed(2)) + st.paint.r + doc.palette[st.active], g => ghostRing(g, at, n, st.paint.r, doc.palette[st.active]));
       return [`${name} Ø${fmtLen(st.paint.r * 2)} ${unitLabel()} · slot ${st.active + 1}`, target.locked ? 'locked' : 'Alt+scroll sizes it'];
     },
-    down() { beginStroke(layer()); dab(); return {}; },
-    drag() { dab(); },
-    up() { endStroke(); },
-    primary() { beginStroke(layer()); dab(); endStroke(); }, // a tap without press/release tracking (touch)
+    down() { if (st.texture.on) return null; beginStroke(layer()); dab(); return {}; },
+    drag(g) { if (g) dab(); },
+    up(g) { if (g) endStroke(); },
+    primary() { if (st.texture.on) return; beginStroke(layer()); dab(); endStroke(); }, // a tap without press/release tracking (touch)
     secondary() { pickSlot(); },
     scroll(dir) { st.paint.r = r3(Math.min(50, Math.max(0.2, st.paint.r * (dir > 0 ? 1.15 : 1 / 1.15)))); invalidateGhost(); emit('ui'); }
   };

@@ -145,7 +145,7 @@ export function rebuild() {
     if (p.kind === 'solid') {
       // a smooth blend waits while something is being dragged or scaled (it takes a moment to work out): sharp seams
       // until you let go
-      const c = solidGeo(p, cuttersOf(p, holes), st.drag || st.scaling ? [] : blendPartners(p, holes)), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
+      const c = solidGeo(p, cuttersOf(p, holes), st.drag || st.scaling ? [] : blendPartners(p, holes), st.texLight), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
       // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
       // painted surface on top, which can then change while you paint without the aim needing a new tree
       if (c.slots && !pe) colourSlots(c); // an imported mesh drawn in its own colours

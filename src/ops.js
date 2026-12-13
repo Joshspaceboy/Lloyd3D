@@ -27,9 +27,10 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
+  if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (k !== 1 && n.size) n.size = r3(n.size * k); return n; }); // texture layers (texture.js) follow the same way
   if (!p.paint) return;
   p.paint = p.paint.map(L => {
     const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(w => fn(w).map(r3));
@@ -326,6 +327,17 @@ export function makePockets(ids, fit) {
   }));
   emit('toast', `Pocket made with ${fmtLenU(fit)} clearance. Hide the part (J) to see it.`);
 }
+/* 3D texture painting (layers in texture.js, p.tex). Points are in the part's own frame (model.localOf). */
+// Bucket: the whole part, replacing every texture on it
+export function setTexture(id, layer) { const p = partById(id); if (!p || p.kind !== 'solid') return; commit(() => { p.tex = [JSON.parse(JSON.stringify(layer))]; }); }
+// Face (and, type 'none', smoothing a face): added over what is there
+export function addTexture(id, layer) {
+  const p = partById(id); if (!p || p.kind !== 'solid') return false;
+  if (layer.type === 'none' && !(p.tex && p.tex.length)) return false; // nothing to smooth
+  commit(() => { p.tex = [...(p.tex || []), JSON.parse(JSON.stringify(layer))]; }); return true;
+}
+export function clearTexture(id) { const p = partById(id); if (p && p.tex) commit(() => { delete p.tex; }); }
+
 /* paint (layers in paint.js). Points are in the part's own frame (model.localOf). */
 // Bucket: over = cover everything (the part's colour, paint cleared); otherwise fill the connected area of the colour at `at`
 export function paintBucket(id, slot, over, at) {

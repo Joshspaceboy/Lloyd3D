@@ -1,12 +1,13 @@
 // bucket tool (id 'paint'): fills with the active filament slot. "Over everything" colours the whole part and clears its
 // paint; "This colour only" fills the connected area of the colour you click, stopping at other colours.
 // Shares the Paint slot with Face, Brush, Spray and Pattern. Right click picks up the colour under the aim.
+// In Texture mode (st.texture.on) it puts the chosen 3D texture on the whole part instead; right click takes it off.
 import { doc, localOf } from '../model.js';
 import { st } from '../state.js';
 import { cachedGeo } from '../geom.js';
 import { setGhost, ghostEdges } from '../view.js';
-import { paintBucket } from '../ops.js';
-import { partName, pickSlot } from './shared.js';
+import { paintBucket, setTexture, clearTexture } from '../ops.js';
+import { partName, pickSlot, texLayer, texName, ACCENT } from './shared.js';
 
 export default {
   id: 'paint', name: 'Bucket',
@@ -17,9 +18,13 @@ export default {
     if (!(target && target.kind === 'solid')) { setGhost('', null); return []; }
     if (target.locked) { setGhost('', null); return [partName(target)]; }
     st.aim = { pid: target.id, at: localOf(target, hit.point.toArray()) };
+    if (st.texture.on) {
+      setGhost('ptex' + target.id, g => { const c = cachedGeo(target.id); if (c) ghostEdges(g, c.edges, ACCENT); });
+      return [`${texName(st.texture.type)} texture on all of ${partName(target)}`, target.tex && target.tex.length ? 'replaces its texture · right click takes it off' : 'right click takes a texture off'];
+    }
     setGhost('paint' + target.id + st.active + doc.palette[st.active], g => { const c = cachedGeo(target.id); if (c) ghostEdges(g, c.edges, doc.palette[st.active]); });
     return [`Fill ${partName(target)} slot ${st.active + 1}`, st.paint.over ? 'over everything' : 'this colour only'];
   },
-  primary() { if (st.aim) paintBucket(st.aim.pid, st.active, st.paint.over, st.aim.at); },
-  secondary() { pickSlot(); }
+  primary() { if (!st.aim) return; if (st.texture.on) setTexture(st.aim.pid, texLayer('whole')); else paintBucket(st.aim.pid, st.active, st.paint.over, st.aim.at); },
+  secondary() { if (st.texture.on) { if (st.aim) clearTexture(st.aim.pid); } else pickSlot(); }
 };

@@ -176,6 +176,9 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #palList{display:grid;grid-template-columns:repeat(8,27px);gap:6px;justify-content:start}
 #palList .sw{width:27px;height:27px}
 #ptPrev{width:100%;height:64px;border-radius:8px;border:1px solid #363c45;margin:2px 0 8px}
+.texPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.texPick button{padding:7px 4px}
+.texWarn{color:var(--warn,#f0a040)}
 .ptcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .ptsav{position:relative;width:64px;height:30px;border-radius:7px;border:1px solid #363c45;cursor:pointer;background-size:cover}
 .ptsav b{position:absolute;right:-6px;top:-7px;width:18px;height:18px;border-radius:50%;background:#2a2f37;border:1px solid #3a414b;font:600 11px/16px Rubik,sans-serif;text-align:center}
@@ -286,6 +289,20 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
       <div class="f2"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
     </div>
+    <div data-for="paint face brush spray" class="seg" id="pmRow"><button id="pmColour" title="Paint filament colours">Colour</button><button id="pmTex" title="Paint 3D textures: relief pushed out of or cut into the surface">Texture</button></div>
+    <div data-for="paint face brush spray" id="texF" hidden>
+      <div class="texPick" id="texPick" role="group" aria-label="Texture"></div>
+      <p class="hint" id="texNote"></p>
+      <div class="f2"><label class="fl" title="How big the texture's features are"><span>Size <span class="u">mm</span></span><input class="inp" id="texSize" type="number" step="any" min="0.3"></label><label class="fl" title="How far the texture stands out or cuts in"><span>Depth <span class="u">mm</span></span><input class="inp" id="texDepth" type="number" step="any" min="0.05"></label></div>
+      <div class="seg seg3" id="texDir"><button data-v="raise" title="Stands out from the surface (the part grows by the depth)">Raise</button><button data-v="sink" title="Cuts into the surface (the part keeps its outside size)">Sink</button><button data-v="centre" title="Half out, half in">Centred</button></div>
+      <div id="texOpts"></div>
+      <div class="f2"><label class="fl" title="How fine the surface is split: the longest edge. Finer shows small features better but is heavier (0.2 mm finest)"><span>Detail <span class="u">mm</span></span><input class="inp" id="texDetail" type="number" step="any" min="0.2"></label><button class="btn" id="texShuffle" title="A new random layout of the same texture">Shuffle</button></div>
+      <label class="ck" title="Draws textured parts coarser (about 0.6 mm) while you work; export always builds full detail"><input type="checkbox" id="texLight"> Light preview</label>
+      <label class="ck" title="The texture fades out near sharp edges, so they stay crisp"><input type="checkbox" id="texEdges"> Keep sharp edges clean</label>
+      <label class="ck" title="No texture inside holes, so screws and pins still fit"><input type="checkbox" id="texHoles"> Keep holes smooth</label>
+      <label class="ck" title="No texture on faces turned down past 45°, so the bottom stays flat on the bed and nothing hangs over"><input type="checkbox" id="texDown"> Keep downward faces smooth</label>
+      <p class="hint texWarn" id="texWarn" hidden></p>
+    </div>
     <div data-for="paint face pattern" class="seg" id="fillRow"><button id="fillOnly" title="Stop where other colours start">This colour only</button><button id="fillOver" title="Paint over any colour">Over everything</button></div>
     <div data-for="brush spray" class="f2"><label class="fl"><span>Size Ø <span class="u">mm</span></span><input class="inp" id="brD" type="number" step="any" min="0.4"></label></div>
     <div data-for="spray" class="f2"><label class="fl">Density %<input class="inp" id="spDen" type="number" step="5" min="5" max="100"></label><label class="fl"><span>Dot size <span class="u">mm</span></span><input class="inp" id="spDot" type="number" step="any" min="0.2"></label></div>
@@ -341,6 +358,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div id="pMeshF"><p class="hint" id="pMeshT"></p><div class="btns"><button class="btn" id="pInch" title="The file was made in inches: scale it up 25.4 times">Was in inches (×25.4)</button><button class="btn" id="pFileCols" title="Put the file's own colours in the slots it prints in, so it prints exactly as it was painted">Use the file's colours</button></div></div>
     <div class="f2" id="pStretchF"><p class="hint" id="pStretchT"></p><div class="btns"><button class="btn" id="pUnstretch" title="Back to the round shape its sizes describe">Remove stretch</button></div></div>
     <div class="f2" id="pHollowF"><label class="fl"><span>Hollow wall <span class="u">mm</span></span><input class="inp" id="phw" type="number" step="any" min="0" title="0 = solid"></label><label class="fl">Open<select class="inp" id="phop"><option value="top">Top end</option><option value="both">Both ends</option><option value="none">Closed</option></select></label></div>
+    <div id="pTexF" hidden><p class="hint" id="pTexT"></p><div class="btns"><button class="btn" id="pTexOff" title="Take every texture off this part (undo brings it back)">Remove texture</button></div></div>
     <div id="pBlendF"><div class="f2"><label class="fl" title="Rounds the seam where this part meets the solids it touches, as if they melted together. 0 = a sharp seam"><span>Smooth blend <span class="u">mm</span></span><input class="inp" id="pbl" type="number" step="any" min="0"></label></div><p class="hint" id="pBlendT" hidden></p></div>
     <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
@@ -402,6 +420,9 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <p id="warn"></p>
     <div class="btns"><button class="btn" id="showHidden" hidden>Show hidden parts</button></div>
     <p class="hint">Saving, opening and exporting print files are in the File menu, top left.</p>
+    <h2>Printer <small>what textures are checked against</small></h2>
+    <div class="f2"><label class="fl" title="Your nozzle's line width (usually about the nozzle size)"><span>Line width <span class="u">mm</span></span><input class="inp" id="prLine" type="number" step="any" min="0.1" max="2"></label><label class="fl" title="The layer height you print at"><span>Layer height <span class="u">mm</span></span><input class="inp" id="prLayer" type="number" step="any" min="0.04" max="1"></label></div>
+    <p class="hint">Textures warn when a feature is thinner than this printer can lay down, so what you model can print.</p>
     <h2>Bed size <small><span class="u">mm</span></small></h2>
     <div class="f3"><label class="fl">Width X<input class="inp" id="bedW" type="number" step="any" min="1"></label><label class="fl">Depth Y<input class="inp" id="bedD" type="number" step="any" min="1"></label><label class="fl">Height Z<input class="inp" id="bedH" type="number" step="any" min="1"></label></div>
     <p class="hint">A boundary for this model only. It can be smaller than your printer, and it never changes any printer settings.</p>
