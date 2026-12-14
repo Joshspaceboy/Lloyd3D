@@ -92,3 +92,43 @@ export function nutSpan(q) {
   const S = screwOf(q.m), ac = S.af * 2 / Math.sqrt(3), x1 = q.style === 'slot' ? Math.max(S.af / 2, q.sl || 0) : S.af / 2;
   return { e: [x1 + S.af / 2, q.h, ac], cx: (x1 - S.af / 2) / 2 };
 }
+
+/* print-in-place joints (type joint), in the joint's own frame: side A toward -x, side B toward +x, up +y.
+   hinge: a barrel Ø d along z, h long, in three knuckles (the outer two are A, the middle one B) with a pin Ø 0.45 d
+   (B) through them; ball: a ball Ø d (B) on a neck out along +x, in a socket (A) open toward +x (45°); link: two
+   interlocking rings Ø d (A centred at -x, B at +x, tilted 45° opposite ways about x); chain: rings along pts, each one
+   tilted 45° the other way about the path, so they all stand on the bed and print without supports. g = the print
+   gap between the moving bodies. */
+export const JOINTS = { hinge: 'hinge', ball: 'ball joint', link: 'chain link', chain: 'chain' };
+export function jointDims(p) {
+  const d = p.d, g = p.g ?? 0.35, h = p.h || d * 2.5;
+  const pin = 0.45 * d, kl = (h - 2 * g) / 3, wall = Math.max(1.2, 0.2 * d), t = Math.max(1.2, 0.18 * d), r = t / 2;
+  // rings: radius R to the tube's middle; pitch between centres: far enough that every other ring (facing the same
+  // way) clears its neighbour but one (pitch ≥ R + r + g/2), near enough that neighbours interlock (pitch ≤ 2R − 2r − g)
+  const R = Math.max(d / 2 - r, 3 * r + 1.5 * g + 0.1), pitch = (3 * R - r - g / 2) / 2;
+  return { d, g, h, pin, kl, wall, t, R, pitch, ro: d / 2 + g + wall, neck: 0.45 * d, reach: d / 2 + g + wall + 0.5 * d };
+}
+// how far below its centre its lowest point sits (resting on a surface): its own y half-size
+export const jointRest = p => jointSpan(p)[1] / 2;
+// the size it fills along its own x, y, z
+export function jointSpan(p) {
+  const J = jointDims(p);
+  if (p.jt === 'hinge') return [J.d, J.d, J.h];
+  if (p.jt === 'ball') return [2 * J.reach, 2 * J.ro, 2 * J.ro];
+  if (p.jt === 'link') { const w = 2 * (J.R * Math.SQRT1_2 + J.t / 2); return [J.pitch + 2 * (J.R + J.t / 2), w, w]; }
+  const pts = p.pts || [[0, 0, 0]], e = [0, 1, 2].map(i => Math.max(...pts.map(q => q[i])) - Math.min(...pts.map(q => q[i])));
+  return e.map(v => v + J.d);
+}
+/* a chain's rings: centres a pitch apart along its path (pts, relative to the part's centre), each with the direction it
+   runs (tangent) and its tilt (+45° or -45° about it) */
+export function chainRings(p) {
+  const J = jointDims(p), pts = p.pts || [], out = []; if (pts.length < 2) return out;
+  const seg = []; let L = 0; for (let i = 1; i < pts.length; i++) { const l = Math.hypot(...[0, 1, 2].map(k => pts[i][k] - pts[i - 1][k])); seg.push(l); L += l; }
+  const n = Math.max(2, Math.floor(L / J.pitch) + 1);
+  for (let k = 0; k < n; k++) {
+    let s = Math.min(L, k * J.pitch), i = 0; while (i < seg.length - 1 && s > seg[i]) { s -= seg[i]; i++; }
+    const a = pts[i], b = pts[i + 1], f = seg[i] ? s / seg[i] : 0, T = [0, 1, 2].map(q => (b[q] - a[q]) / (seg[i] || 1));
+    out.push({ c: [0, 1, 2].map(q => a[q] + (b[q] - a[q]) * f), T, tilt: k % 2 ? 45 : -45 });
+  }
+  return out;
+}

@@ -17,7 +17,7 @@ import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } 
 import { applyTexture } from './texture.js';
 import { emit } from './events.js';
 import { creased } from './crease.js';
-import { gearOutline, boreOutline, screwProfile, nutPieces, nutSpan } from './mech.js';
+import { gearOutline, boreOutline, screwProfile, nutPieces, nutSpan, jointDims, jointSpan, chainRings } from './mech.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -289,18 +289,19 @@ function shapeGeo(p) {
   }
   if (p.type === 'torus') { const R = (p.d - p.t) / 2, rt = p.t / 2; return revolve(Array.from({ length: 2 * k }, (_, i) => { const a = 2 * Math.PI * i / (2 * k); return [R + rt * Math.cos(a), rt * Math.sin(a)]; }), n, true); }
   if (p.type === 'screw') return revolve(screwProfile(p.m, p.head, p.h, FIT), segs(p.d || 6));
-  if (p.type === 'gear' || p.type === 'nut') return mechGeo(p);
+  if (p.type === 'gear' || p.type === 'nut' || p.type === 'joint' || p.type === 'jointcut') return mechGeo(p);
   throw new Error('unknown part type ' + p.type);
 }
 /* gears and nut traps: their pieces (mech.js) joined in the engine, around the origin along y; built once per shape
    (the newest 64 kept). Without the engine, a gear shows as a plain disc and a nut trap as its pieces overlapping. */
 const mechBase = new Map();
 function mechGeo(p) {
-  const key = JSON.stringify([p.type, p.n, p.d, p.h, p.bore, p.ph, p.m, p.style, p.at, p.sl, FIT]); let base = mechBase.get(key);
+  const key = JSON.stringify([p.type, p.n, p.d, p.h, p.bore, p.ph, p.m, p.style, p.at, p.sl, p.jt, p.g, p.side, p.pts, FIT]); let base = mechBase.get(key);
   if (!base) {
     base = M ? mechManifold(p) : null;
     if (!base) { // no engine yet: something of the right size
       if (p.type === 'gear') base = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)).toNonIndexed();
+      else if (p.type === 'joint' || p.type === 'jointcut') base = new THREE.BoxGeometry(...(p.type === 'joint' ? jointSpan(p) : [1, 1, 1])).toNonIndexed();
       else { const { e } = nutSpan(p); base = new THREE.BoxGeometry(...e).toNonIndexed(); }
     }
     mechBase.set(key, base); if (mechBase.size > 64) { const old = mechBase.keys().next().value; mechBase.get(old).dispose(); mechBase.delete(old); }
@@ -316,7 +317,8 @@ function mechManifold(p) {
   const keep = []; const track = o => (keep.push(o), o);
   try {
     let u;
-    if (p.type === 'gear') {
+    if (p.type === 'joint' || p.type === 'jointcut') u = jointManifold(p, track);
+    else if (p.type === 'gear') {
       let cs = track(new M.CrossSection([gearOutline(p.n, p.d, p.ph || 0)], 'Positive'));
       const b = boreOutline(p.bore, FIT); if (b.length) cs = track(cs.subtract(track(new M.CrossSection([b], 'Positive'))));
       const ex = track(cs.extrude(p.h)); u = track(track(ex.rotate([-90, 0, 0])).translate([0, -p.h / 2, 0]));
@@ -330,6 +332,48 @@ function mechManifold(p) {
     return creasedMesh(v, out.triVerts, Math.PI / 6);
   } catch (e) { console.warn('Could not build the ' + p.type, e); return null; }
   finally { keep.forEach(o => o.delete()); }
+}
+/* print-in-place joints (mech.js), in their own frame: the two bodies (or a chain's rings) with the print gap between
+   them; and a jointcut, what a solid on one side may not fill: the other side's body grown by the gap, and a slab from
+   the seam (the gap's middle) outward through the other side, d either side of the joint's middle along y */
+function jointManifold(p, track) {
+  const J = jointDims(p), g = J.g, S = 48, BIG = 300;
+  const cylZ = (r, z0, z1) => track(track(M.Manifold.cylinder(z1 - z0, r, r, S)).translate([0, 0, z0]));
+  const cylX = (r, x0, x1) => track(track(track(M.Manifold.cylinder(x1 - x0, r, r, S)).rotate([0, 90, 0])).translate([x0, 0, 0]));
+  const ring = (R, r) => track(track(M.CrossSection.circle(r, 24)).translate([R, 0])); // a ring's section, turned about y
+  const torus = (R, r) => { const cs = ring(R, r), t = track(cs.revolve(S)); return t; }; // lies flat in x-y, axis z
+  const ball = r => track(M.Manifold.sphere(r, S));
+  const U = list => track(M.Manifold.union(list)); // the pieces are tracked already
+  let A, B; const grow = p.type === 'jointcut' ? g : 0;
+  if (p.jt === 'hinge') {
+    const h = J.h, k1 = [-h / 2, -h / 2 + J.kl], k3 = [h / 2 - J.kl, h / 2], k2 = [-h / 2 + J.kl + g, h / 2 - J.kl - g];
+    const tube = (z) => track(cylZ(J.d / 2 + grow, z[0] - grow, z[1] + grow).subtract(cylZ(J.pin / 2 + g, z[0] - 1, z[1] + 1)));
+    A = grow ? U([cylZ(J.d / 2 + g, k1[0] - g, k1[1] + g), cylZ(J.d / 2 + g, k3[0] - g, k3[1] + g)]) : U([tube(k1), tube(k3)]);
+    const pinEnd = Math.min(J.kl - 0.6, J.kl * 0.75);
+    B = U([cylZ(J.d / 2 + grow, k2[0] - grow, k2[1] + grow), cylZ(J.pin / 2 + grow, k1[1] - pinEnd - grow, k3[0] + pinEnd + grow)]);
+  } else if (p.jt === 'ball') {
+    const r = J.d / 2, cone = track(track(M.Manifold.cylinder(J.ro * 2, 0, J.ro * 2, S)).rotate([0, 90, 0])); // opening toward +x, 45°
+    A = grow ? ball(J.ro + g) : track(track(ball(J.ro).subtract(ball(r + g))).subtract(cone));
+    B = U([ball(r + grow), cylX(J.neck / 2 + grow, 0, J.reach + grow)]);
+  } else if (p.jt === 'link') {
+    const r = J.t / 2;
+    // both tilted 45° about x, opposite ways (their planes at right angles), so both stand on the bed
+    A = track(track(torus(J.R, r + grow).rotate([-45, 0, 0])).translate([-J.pitch / 2, 0, 0]));
+    B = track(track(torus(J.R, r + grow).rotate([45, 0, 0])).translate([J.pitch / 2, 0, 0]));
+  } else { // chain: every ring on its own
+    const r = J.t / 2, rings = chainRings(p).map(({ c, T, tilt }) => {
+      // a ring whose plane holds the path direction T and an up-direction turned by tilt about T
+      const t0 = Math.hypot(...T) ? T.map(v => v / Math.hypot(...T)) : [1, 0, 0], up0 = Math.abs(t0[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+      const side = [t0[1] * up0[2] - t0[2] * up0[1], t0[2] * up0[0] - t0[0] * up0[2], t0[0] * up0[1] - t0[1] * up0[0]], sl = Math.hypot(...side), s1 = side.map(v => v / sl), u1 = [s1[1] * t0[2] - s1[2] * t0[1], s1[2] * t0[0] - s1[0] * t0[2], s1[0] * t0[1] - s1[1] * t0[0]];
+      const a = tilt * Math.PI / 180, uu = u1.map((v, i) => v * Math.cos(a) + s1[i] * Math.sin(a)), nn = [t0[1] * uu[2] - t0[2] * uu[1], t0[2] * uu[0] - t0[0] * uu[2], t0[0] * uu[1] - t0[1] * uu[0]];
+      // the ring's x along T, its y along uu, its axis (z) along nn, centred at c (a column-major 4 × 4)
+      return track(torus(J.R, r).transform([...t0, 0, ...uu, 0, ...nn, 0, ...c, 1]));
+    });
+    return track(M.Manifold.union(rings));
+  }
+  if (p.type === 'joint') return track(M.Manifold.union([A, B]));
+  const Y = J.d, slab = p.side === 'a' ? track(track(M.Manifold.cube([BIG, 2 * Y, 2 * BIG])).translate([-g / 2, -Y, -BIG])) : track(track(M.Manifold.cube([BIG, 2 * Y, 2 * BIG])).translate([g / 2 - BIG, -Y, -BIG]));
+  return track(M.Manifold.union([slab, p.side === 'a' ? B : A]));
 }
 /* a box with rounded edges and corners (rr mm): the hull of a ball at each corner, shaded smooth over the rounds */
 const roundBase = new Map();
@@ -508,7 +552,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

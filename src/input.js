@@ -187,6 +187,7 @@ export function bindInput() {
     else if (k === 'c') { st.active = (st.active + 1) % SLOTS; emit('ui'); }
     else if (k === 'r') {
       if (st.held) rotateHeld();
+      else if (st.tool === 'joint') { st.joint.turn = (st.joint.turn + 1) % 4; emit('ui'); } // which way the joint's sides face
       else if (st.tool === 'drill' && st.drill.kind === 'nut') { st.drill.turn = (st.drill.turn + 1) % 4; emit('ui'); } // a nut trap's side slot turns a quarter
       else if (st.tool === 'shape' && st.shape === 'box') { st.box = [st.box[2], st.box[1], st.box[0]]; emit('ui'); }
       else if (st.tool === 'shape' && st.dims[st.shape] && st.dims[st.shape].turn !== undefined) { st.dims[st.shape].turn = (st.dims[st.shape].turn + 1) % 4; emit('ui'); } // wedge, text: a quarter turn

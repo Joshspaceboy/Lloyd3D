@@ -276,6 +276,7 @@ export function setMech(ids, v) {
       if (p.type === 'screw') p.d = screwWidest(p.m, p.head);
       p.p = E.map((x, i) => r3(x - entryOff(p)[i]));
     }
+    if (p.type === 'joint') { if (v.jd >= 3) p.d = r3(v.jd); if (v.jh >= 4 && p.jt === 'hinge') p.h = r3(v.jh); if (v.jg >= 0.1 && v.jg <= 1.5) p.g = r3(v.jg); }
     if (p.type === 'box' && v.rr !== undefined) { if (v.rr > 0) p.rr = r3(Math.min(v.rr, ...p.s.map(x => x / 2))); else delete p.rr; }
     if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }
   }));

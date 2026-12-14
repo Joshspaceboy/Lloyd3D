@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, kids, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage } from './model.js';
+import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
@@ -19,7 +19,7 @@ import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
-import { SCREWS, screwOf, gearModule, HEADS } from './mech.js';
+import { SCREWS, screwOf, gearModule, HEADS, jointDims } from './mech.js';
 import { cachedGeo } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
@@ -370,6 +370,8 @@ export function syncPanel() {
   $('dFit').checked = D.fit; setVal('dM', String(D.m)); setVal('dHead', D.head); setLen('dAt', D.at); setLen('dSl', D.sl);
   { const S = screwOf(D.m); $('dNote').textContent = D.kind === 'plain' ? (D.fit ? `Holes take the printer fit (${fmtLenU(prefs.fit)} all round, set under Printer).` : 'Exactly the Ø typed, no fit.') : D.kind === 'nut' ? `M${D.m} nut: ${fmtLen(S.af)} across the flats, ${fmtLen(S.nutH)} thick, with a ${fmtLen(S.clear)} clearance hole; the printer fit is added.` : D.head === 'tap' ? `A ${fmtLen(S.tap)} pilot: the screw cuts its own thread (no fit).` : D.head === 'insert' ? `A ${fmtLen(S.ins)} hole for the insert (${fmtLen(S.insL)} long), plus the printer fit.` : `${fmtLen(S.clear)} clearance${D.head === 'bore' ? `, head ${fmtLen(S.head)} × ${fmtLen(S.headH)} deep` : D.head === 'sink' ? `, countersunk to ${fmtLen(S.sink)}` : ''}, plus the printer fit.`; }
   setLen('prFit', prefs.fit);
+  { const J = st.joint, D = jointDims({ d: J.d, g: J.g, h: J.h }); document.querySelectorAll('#jKind button').forEach(b => b.classList.toggle('on', b.dataset.v === J.jt)); setLen('jD', J.d); setLen('jH', J.h); setLen('jG', J.g); $('jHL').hidden = J.jt !== 'hinge';
+    $('jNote').textContent = J.jt === 'hinge' ? `Three knuckles ${fmtLen(D.kl)} long, pin Ø${fmtLen(D.pin)}.${D.kl < 3 ? ' Short knuckles: make it longer.' : ''}` : J.jt === 'ball' ? `Socket ${fmtLen(2 * D.ro)} across, open 45° toward its neck.` : `Rings Ø${fmtLen(2 * (D.R + D.t / 2))}, ${fmtLen(D.t)} thick, ${fmtLen(D.pitch)} apart.`; }
   document.querySelectorAll('#measMode button').forEach(b => b.classList.toggle('on', b.dataset.v === st.measMode));
   // section view: the cut's axis and where it is (within the bed)
   { const S = st.section, lim = S.ax === 'x' ? [-doc.bed[0] / 2, doc.bed[0] / 2] : S.ax === 'y' ? [-doc.bed[1] / 2, doc.bed[1] / 2] : [0, doc.bed[2]];
@@ -436,10 +438,11 @@ export function syncPanel() {
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     // the mechanical kit: a gear's teeth, a screw hole's or nut trap's settings, a box's rounded edges, a hole's fit
-    const mech = !multi && ['gear', 'screw', 'nut'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
+    const mech = !multi && ['gear', 'screw', 'nut', 'joint'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
     $('pMechF').hidden = !(mech || (!multi && p.type === 'box') || plainHole);
     if (!$('pMechF').hidden) {
-      $('pGearF').hidden = $('pBoreF').hidden = p.type !== 'gear'; $('pScrewF').hidden = p.type !== 'screw' && p.type !== 'nut'; $('psHeadL').hidden = p.type !== 'screw'; $('psStyleL').hidden = p.type !== 'nut';
+      $('pGearF').hidden = $('pBoreF').hidden = p.type !== 'gear'; $('pJointF').hidden = p.type !== 'joint'; $('pjHL').hidden = p.jt !== 'hinge';
+      if (p.type === 'joint') { setLen('pjD', p.d); setLen('pjH', p.h || 0); setLen('pjG', p.g ?? 0.35); } $('pScrewF').hidden = p.type !== 'screw' && p.type !== 'nut'; $('psHeadL').hidden = p.type !== 'screw'; $('psStyleL').hidden = p.type !== 'nut';
       $('pNutF').hidden = p.type !== 'nut' || p.style === 'pocket'; $('psSlL').hidden = p.style !== 'slot'; $('pRoundF').hidden = p.type !== 'box' && !plainHole;
       $('prr').parentElement.hidden = p.type !== 'box'; $('pFitL').hidden = !plainHole; if (plainHole) $('pFit').checked = !!p.fit;
       if (p.type === 'box') setLen('prr', p.rr || 0);
@@ -447,7 +450,8 @@ export function syncPanel() {
       if (p.type === 'screw' || p.type === 'nut') { setVal('psM', String(p.m)); setVal('psHead', p.head || 'clear'); setVal('psStyle', p.style || 'pocket'); setLen('psH', p.h); setLen('psAt', p.at || 0); setLen('psSl', p.sl || 10); }
       $('pMechNote').textContent = p.type === 'gear' ? `Module ${+gearModule(p.n, p.d).toFixed(4)}: pitch Ø ${fmtLenU(gearModule(p.n, p.d) * p.n)}.${p.bore ? ` The bore takes the printer fit (${fmtLenU(prefs.fit)}).` : ''}` : p.type === 'screw' ? (p.head === 'tap' ? 'Self-tapping: no fit.' : `Takes the printer fit (${fmtLenU(prefs.fit)} all round).`) : p.type === 'nut' ? `Takes the printer fit (${fmtLenU(prefs.fit)} all round).` : '';
     }
-    if (mech && p.type !== 'gear') $('pCylF').hidden = true; // screw holes and nut traps are set by their own fields
+    if (mech && p.type !== 'gear') $('pCylF').hidden = true;
+    if (!multi && p.type === 'joint') $('pMechNote').textContent = jointProblems().includes(p.id) ? 'Something bridges this joint\'s gap: it would print fused.' : 'Prints in place: its sides move apart once printed.'; // screw holes and nut traps are set by their own fields
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
     $('alignF').hidden = ids.length < 2; $('distBtns').hidden = ids.length < 3;
@@ -468,6 +472,7 @@ export function syncWarn() {
   const msg = [`${solids} part${solids === 1 ? '' : 's'}, ${holes} hole${holes === 1 ? '' : 's'}.`];
   const bad = [];
   if (out.length) bad.push(`${out.length} part${out.length === 1 ? ' is' : 's are'} off the bed or below it`);
+  const jp = jointProblems(); if (jp.length) bad.push(`${jp.length} joint${jp.length === 1 ? '' : 's'} would print fused: a part touches both sides`);
   if (st.overhang) msg.push(overhangCount ? `${overhangCount} red triangle${overhangCount === 1 ? '' : 's'} need support.` : 'No overhangs past 45°.');
   $('warn').innerHTML = ''; $('warn').append(msg.join(' '));
   if (bad.length) { const s = document.createElement('span'); s.className = 'bad'; s.textContent = ' ' + bad.join('; ') + '.'; $('warn').append(s); }
@@ -941,6 +946,11 @@ export function bindPanel() {
   $('secAt').oninput = () => { st.section.at = +$('secAt').value; setLen('secAtN', st.section.at); };
   $('secAtN').onchange = () => { const v = lenField('secAtN', st.section.at); if (v !== null) st.section.at = v; syncPanel(); };
   $('secFlip').onchange = e => { st.section.flip = e.target.checked; };
+  $('jKind').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.joint.jt = b.dataset.v; syncPanel(); emit('ui'); };
+  $('jD').onchange = () => { const v = lenField('jD', st.joint.d); if (v >= 3) st.joint.d = v; syncPanel(); emit('ui'); };
+  $('jH').onchange = () => { const v = lenField('jH', st.joint.h); if (v >= 4) st.joint.h = v; syncPanel(); emit('ui'); };
+  $('jG').onchange = () => { const v = lenField('jG', st.joint.g); if (v >= 0.1 && v <= 1.5) st.joint.g = v; syncPanel(); emit('ui'); };
+  ['pjD', 'pjH', 'pjG'].forEach(id => $(id).onchange = () => { const p = partById(st.sel); if (p) ops.setMech([p.id], { jd: lenField('pjD', p.d), jh: lenField('pjH', p.h || 0), jg: lenField('pjG', p.g ?? 0.35) }); });
   $('measMode').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.measMode = b.dataset.v; st.measure = []; syncPanel(); emit('ui'); };
   $('pChamf').onchange = () => { const v = lenField('pChamf', 0); if (v !== null && v >= 0 && v <= 5) ops.setChamfer(selIds(), v); syncPanel(); };
   $('pBake').onclick = () => { const id = st.sel; const m = bakedMesh(id); if (m) ops.bakePart(id, m); else toast('Only a solid part can be baked'); };

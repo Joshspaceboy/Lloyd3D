@@ -10,7 +10,8 @@ export const st = {
   held: null, measure: [], cursorMode: false, aim: null,
   measMode: 'dist', // Measure tool: 'dist' (two points), 'angle' (three points, the angle at the middle one) or 'size' (bounding size)
   section: { on: false, ax: 'x', at: 0, flip: false },
-  pegs: { n: 2, d: 4, len: 8 }, // Split with pegs: how many, Ø and full length (half in each side) // section view: cut along printer axis ax at printer mm at; flip keeps the other side
+  pegs: { n: 2, d: 4, len: 8 },
+  joint: { jt: 'hinge', d: 8, h: 24, g: 0.35, turn: 0 }, chainDraft: null, // Joint tool: kind, size Ø, hinge length, print gap, quarter turns (R); the chain being dragged (world points) // Split with pegs: how many, Ø and full length (half in each side) // section view: cut along printer axis ax at printer mm at; flip keeps the other side
   shape: 'box', // active shape inside the Shape tool
   groupPick: { push: 'mold' }, // tool groups: the tool last picked in each (group head -> tool id), kept until the page closes; slot 5 starts on Mold
   // sizes of the other shapes (part fields, model.js); turn = quarter turns about the vertical for shapes R can't swap

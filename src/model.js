@@ -1,6 +1,6 @@
 // model: the document. Plain JSON parts, palette and version. The single source of truth.
 // Only ops.js changes it (through commit). Other modules read it.
-import { HEADS, screwWidest, nutSpan } from './mech.js';
+import { HEADS, screwWidest, nutSpan, jointSpan, jointDims, JOINTS, chainRings } from './mech.js';
 export const AX = 'xyz';
 import { outlinePoint } from './sweep.js';
 export const SAVE_VERSION = 1;
@@ -118,9 +118,12 @@ export const ROUND = ['cyl', 'prism'];
 // of its bottom) or lamp (wall mm: hollowed with the bottom open and a roof that never overhangs past 45°).
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw', 'nut'];
-export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve'];
+// A joint (type joint, mech.js) is a print-in-place joint: jt 'hinge' (d barrel Ø, h long), 'ball' (d ball Ø), 'link'
+// (two rings Ø d) or 'chain' (rings Ø d along pts, relative to p); g = its print gap. Its own frame (turned by rot):
+// side A toward -x, side B toward +x. Solids touching a two-sided joint are cut clear of the other side (cuttersOf).
+export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'joint'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
-  gear: `${p.n}-tooth gear`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
+  joint: JOINTS[p.jt] ? JOINTS[p.jt][0].toUpperCase() + JOINTS[p.jt].slice(1) : 'Joint', gear: `${p.n}-tooth gear`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
   mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
@@ -170,6 +173,8 @@ function extBase(p) {
   if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) return sclAbs(p, p.ms);
   if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
+  if (p.type === 'joint') return jointSpan(p);
+  if (p.type === 'jointcut') return [600, 2 * p.d, 600];
   if (p.type === 'screw') { const D = screwWidest(p.m, p.head); return axisRot(p.axis, [D, p.h, D]).map(Math.abs); }
   if (p.type === 'nut') return axisRot(p.axis, nutSpan(p).e).map(Math.abs);
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
@@ -277,7 +282,42 @@ export function clipboardOf(ids) {
   return list;
 }
 // the holes that cut part p: a hole made by Make pocket spares the part it was shaped from (h.spare = that id)
-export const cuttersOf = (p, holes) => holes.filter(h => h.spare !== p.id);
+export const cuttersOf = (p, holes) => { const hs = holes.filter(h => h.spare !== p.id); return p.kind === 'solid' && p.type !== 'joint' ? hs.concat(jointCutsFor(p)) : hs; };
+/* print-in-place joints keep the two sides apart: a solid touching a hinge, ball joint or link is cut clear of the
+   other side's body and of a thin slab across the seam (a virtual cutter, type jointcut, built by geom.js). Its side
+   is where its middle lies in the joint's own frame (-x: side A). */
+export function jointCutsFor(p) {
+  const out = [], b = bbox(p), c = b.min.map((v, i) => (v + b.max[i]) / 2);
+  for (const j of doc.parts) {
+    if (j.type !== 'joint' || j.kind !== 'solid' || j.jt === 'chain' || j.hidden) continue;
+    const jb = bbox(j), near = { min: jb.min.map(v => v - 0.5), max: jb.max.map(v => v + 0.5) }; if (!overlap(near, b)) continue;
+    const d = c.map((v, i) => v - j.p[i]), x = j.rot ? (m => m[0] * d[0] + m[3] * d[1] + m[6] * d[2])(rotMat(j.rot)) : d[0];
+    out.push({ type: 'jointcut', kind: 'hole', jt: j.jt, d: j.d, h: j.h, g: j.g, p: j.p, ...(j.rot ? { rot: j.rot } : {}), side: x < 0 ? 'a' : 'b', id: 'j' + j.id + (x < 0 ? 'a' : 'b'), color: 0 });
+  }
+  return out;
+}
+/* the gap check: joints that something would fuse. A part on one side touching a part on the other side outside the
+   slab cut across the seam (which reaches d either side of the joint's middle, along its own y), or one part spanning
+   the joint from side to side, joins the two sides. Chains: a part touching two of its rings. Returns joint ids. */
+export function jointProblems() {
+  const out = [], solids = doc.parts.filter(q => q.kind === 'solid' && q.type !== 'joint' && !q.hidden);
+  const local = (j, q) => { const b = bbox(q), R = j.rot ? rotMat(j.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let k = 0; k < 8; k++) { const w = [k & 1 ? b.max[0] : b.min[0], k & 2 ? b.max[1] : b.min[1], k & 4 ? b.max[2] : b.min[2]].map((v, i) => v - j.p[i]); for (let a = 0; a < 3; a++) { const x = R[a] * w[0] + R[3 + a] * w[1] + R[6 + a] * w[2]; lo[a] = Math.min(lo[a], x); hi[a] = Math.max(hi[a], x); } }
+    return { min: lo, max: hi }; };
+  for (const j of doc.parts.filter(q => q.type === 'joint' && q.kind === 'solid' && !q.hidden)) {
+    if (j.jt === 'chain') { // a part touching two rings
+      const J = jointDims(j), rings = chainRingsWorld(j); if (solids.some(q => { const b = bbox(q); return rings.filter(c => [0, 1, 2].every(i => c[i] + J.d / 2 > b.min[i] && c[i] - J.d / 2 < b.max[i])).length > 1; })) out.push(j.id); continue;
+    }
+    const A = [], B = [];
+    for (const q of solids) { const cut = jointCutsFor(q).find(h => h.id === 'j' + j.id + h.side); if (cut) (cut.side === 'a' ? A : B).push(local(j, q)); }
+    const fused = A.some(a => B.some(b => overlap(a, b) && (Math.min(a.max[1], b.max[1]) > j.d + 0.01 || Math.max(a.min[1], b.min[1]) < -j.d - 0.01)));
+    const spans = [...A, ...B].some(l => l.min[0] < -jointSpan(j)[0] / 2 - 0.5 && l.max[0] > jointSpan(j)[0] / 2 + 0.5);
+    if (fused || spans) out.push(j.id);
+  }
+  return out;
+}
+// a chain's ring centres in the world
+export const chainRingsWorld = j => chainRings(j).map(r => { const w = j.rot ? matVec(rotMat(j.rot), r.c) : r.c; return w.map((v, i) => v + j.p[i]); });
 // the solids a smooth-blended part melts into (every other shown solid within its blend radius), each with its holes
 export function blendPartners(p, holes) {
   if (!(p.blend > 0) || p.kind !== 'solid') return [];
