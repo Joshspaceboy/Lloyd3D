@@ -9,7 +9,8 @@ export const st = {
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
   held: null, measure: [], cursorMode: false, aim: null,
   measMode: 'dist', // Measure tool: 'dist' (two points), 'angle' (three points, the angle at the middle one) or 'size' (bounding size)
-  section: { on: false, ax: 'x', at: 0, flip: false }, // section view: cut along printer axis ax at printer mm at; flip keeps the other side
+  section: { on: false, ax: 'x', at: 0, flip: false },
+  pegs: { n: 2, d: 4, len: 8 }, // Split with pegs: how many, Ø and full length (half in each side) // section view: cut along printer axis ax at printer mm at; flip keeps the other side
   shape: 'box', // active shape inside the Shape tool
   groupPick: { push: 'mold' }, // tool groups: the tool last picked in each (group head -> tool id), kept until the page closes; slot 5 starts on Mold
   // sizes of the other shapes (part fields, model.js); turn = quarter turns about the vertical for shapes R can't swap

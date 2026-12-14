@@ -508,7 +508,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
+  q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
@@ -702,6 +702,113 @@ function furOn(p, r) {
   } catch (e) { console.warn('Fur strands failed; showing the part without them', e); return null; }
   finally { keep.forEach(o => o.delete()); }
 }
+/* hollowing any part from slices (the part turned so world y is the engine's z): layer k's cavity is the part's
+   cross-section there pulled in by the wall w, and kept w below the part's top (the cross-section w higher, pulled in).
+   Shell (closed): also w above its bottom, so the cavity is sealed; a drain hole (Ø drain) goes up through the middle
+   of the bottom into it. Lamp: worked out from the top down, each layer's cavity at most one step wider than the one
+   above, so its roof never overhangs past 45° (it steps in like an attic), and open through the bottom.
+   Returns the hollowed surface with the outside's slots kept (new faces take the part's own) and inner = 1 per
+   triangle that faces the cavity (textures leave those alone). */
+function hollowOn(p, geo, slots, lamp, w, drain) {
+  geo.computeBoundingBox(); const bb = geo.boundingBox, H = bb.max.y - bb.min.y; if (!(w > 0) || H <= 2 * w + 0.2) return null;
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const body0 = bodyWithIds(geo, track), body = body0.man, up = track(body.rotate([90, 0, 0]));
+    const z0 = bb.min.y, dz = lamp ? 0.4 : Math.min(1, Math.max(0.3, w / 2)), K = Math.max(1, Math.ceil(H / dz)), j = Math.max(1, Math.round(w / dz));
+    const raw = Array.from({ length: K }, (_, k) => { const cs = track(up.slice(z0 + (k + 0.5) * dz)); return cs.isEmpty() ? null : cs; });
+    const P = raw.map(cs => cs ? track(cs.offset(-w, 'Miter')) : null);
+    const at = k => (k >= 0 && k < K ? P[k] : null), A = new Array(K).fill(null), meet = (a, b) => (a && b ? track(a.intersect(b)) : null);
+    /* the lamp's rule, from the top down: the solid in each layer must rest on the layer below within 45°, so a layer's
+       cavity reaches at most one step past the cavity above, the air beside the part above, or a ridge: the strip
+       BRIDGE mm wide along the middle of each pocket (where the roof is thickest), which a printer bridges. From
+       there the cavity widens one step per layer going down, like an attic. */
+    const BRIDGE = 3, pad = 4 * Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) + 10, cx = (bb.min.x + bb.max.x) / 2, cy = -(bb.min.z + bb.max.z) / 2;
+    const all = lamp ? track(track(M.CrossSection.square([pad, pad], true)).translate([cx, cy])) : null;
+    const ridge = (a, allow) => { // per pocket nothing above reaches yet: pulled in until BRIDGE/2 short of vanishing
+      const out = []; for (const part of a.decompose()) { track(part); const met = part.intersect(allow), none = met.isEmpty(); met.delete(); if (!none) continue;
+        const bx = part.bounds(); let lo = 0, hi = Math.max(bx.max[0] - bx.min[0], bx.max[1] - bx.min[1]) / 2;
+        for (let i = 0; i < 10; i++) { const mid = (lo + hi) / 2, t = part.offset(-mid, 'Miter'), gone = t.isEmpty(); t.delete(); if (gone) hi = mid; else lo = mid; }
+        out.push(track(part.offset(-Math.max(0, lo - BRIDGE / 2), 'Miter'))); }
+      return out.length ? out.reduce((x, y) => track(x.add(y))) : null;
+    };
+    for (let k = K - 1; k >= 0; k--) {
+      let a = meet(at(k), at(k + j)); // w of material above
+      if (!lamp) a = meet(a, at(k - j)); // and below (a shell is closed)
+      else if (a && !a.isEmpty()) {
+        let open = k < K - 1 && raw[k + 1] ? track(all.subtract(raw[k + 1])) : all; // air beside the layer above
+        if (A[k + 1]) open = track(open.add(A[k + 1]));
+        let allow = track(open.offset(dz, 'Miter')); const r = ridge(a, allow); if (r) allow = track(allow.add(r));
+        a = meet(a, allow);
+      }
+      A[k] = a && !a.isEmpty() ? track(a.simplify(0.02)) : null; // stops the outline gaining points layer after layer
+    }
+    const slabs = [];
+    // each layer overlaps the next a hair: layers that only touch would leave a sheet of nothing between them
+    A.forEach((a, k) => { if (!a) return; const lo = lamp && k === 0 ? z0 - 1 : z0 + k * dz, hi = z0 + (k + 1) * dz + 0.002; slabs.push(track(track(a.extrude(hi - lo)).translate([0, 0, lo]))); });
+    if (!slabs.length) return null;
+    const cuts = [track(M.Manifold.union(slabs))];
+    if (!lamp && drain > 0) { // up through the middle of the bottom into the cavity
+      const cx = (bb.min.x + bb.max.x) / 2, cy = -(bb.min.z + bb.max.z) / 2;
+      cuts.push(track(track(M.Manifold.cylinder(w + 2, drain / 2, drain / 2, 32)).translate([cx, cy, z0 - 1])));
+    }
+    const u = track(track(up.subtract(track(M.Manifold.union(cuts)))).rotate([-90, 0, 0]));
+    return meshWithIds(u, body0.id, slots, p.color || 0);
+  } catch (e) { console.warn('Hollowing failed; showing the part solid', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
+// a surface as an engine body whose triangles remember where they came from (faceID = the triangle's index)
+function bodyWithIds(geo, track) {
+  const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
+  const m = mergeVertices(w, 1e-5); w.dispose();
+  const nt = m.index.count / 3, id = M.Manifold.reserveIDs(1);
+  const man = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) })));
+  m.dispose(); return { man, id };
+}
+// an engine result back as a shaded surface: triangles from the original keep their slots, new ones take own (and are inner)
+function meshWithIds(u, id, slots, own) {
+  const out = u.getMesh(), n = out.triVerts.length / 3, sl = new Uint8Array(n).fill(own), inner = new Uint8Array(n).fill(1);
+  for (let k = 0; k < out.runOriginalID.length; k++) if (out.runOriginalID[k] === id) for (let t = out.runIndex[k] / 3; t < out.runIndex[k + 1] / 3; t++) { inner[t] = 0; if (slots) sl[t] = slots[out.faceID[t]] ?? own; }
+  const vp = out.vertProperties, np = out.numProp, pa = new Float32Array(vp.length / np * 3); for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+  return { geo: creasedMesh(pa, out.triVerts, Math.PI / 6), slots: slots ? sl : null, inner, pos: pa, tri: out.triVerts };
+}
+/* split a baked mesh (io.bakedMesh) along a plane square to world axis a (0 x, 1 y, 2 z) at world coordinate at, with
+   pegs: n pegs Ø d, len long (half in each side), on the low side, and holes for them (the fit added all round, 0.4
+   deeper) in the high side, as far apart as the cut face allows. Returns { low, high } meshes like bakedMesh's, or null. */
+export function splitMeshData(m, a, at, pegs, fit) {
+  if (!M) return null;
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const nt = m.i.length / 3, id = M.Manifold.reserveIDs(1), V = Float32Array.from(m.v, (v, k) => v + m.centre[k % 3]);
+    const body = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: V, triVerts: Uint32Array.from(m.i), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) })));
+    // turn it so the cut is square to the engine's z: world x -> z, world z stays, world y -> z
+    const R = [[0, -90, 0], [90, 0, 0], [0, 0, 0]][a], back = [[0, 90, 0], [-90, 0, 0], [0, 0, 0]][a], zc = a === 1 ? at : a === 0 ? at : at;
+    const up = track(body.rotate(R)), [lo, hi] = (() => { const r = up.splitByPlane([0, 0, 1], zc); r.forEach(track); return [r[1], r[0]]; })();
+    if (lo.isEmpty() || hi.isEmpty()) return null;
+    let L = lo, Hh = hi; const placed = [];
+    if (pegs && pegs.n > 0) {
+      const r = pegs.d / 2, cs = track(up.slice(zc)), room = track(cs.offset(-(r + 1.5), 'Miter')), pts = [];
+      if (!room.isEmpty()) room.toPolygons().forEach(poly => poly.forEach(q => pts.push(q)));
+      if (pts.length) {
+        let best = [pts[0], pts[0]], bd = -1; const S = pts.length > 400 ? pts.filter((_, k) => k % Math.ceil(pts.length / 400) === 0) : pts;
+        for (let x = 0; x < S.length; x++) for (let y = x + 1; y < S.length; y++) { const d = Math.hypot(S[x][0] - S[y][0], S[x][1] - S[y][1]); if (d > bd) { bd = d; best = [S[x], S[y]]; } }
+        const where = pegs.n === 1 || bd < 3 * pegs.d ? [best[0]] : best;
+        const sticks = where.map(([x, y]) => track(track(M.Manifold.cylinder(pegs.len, r, r, 32)).translate([x, y, zc - pegs.len / 2])));
+        const bores = where.map(([x, y]) => track(track(M.Manifold.cylinder(pegs.len / 2 + 0.4 + 0.01, r + fit, r + fit, 32)).translate([x, y, zc - 0.01])));
+        L = track(M.Manifold.union([lo, ...sticks])); Hh = track(hi.subtract(track(M.Manifold.union(bores)))); placed.push(...where);
+      }
+    }
+    const asData = man => {
+      const t = track(man.rotate(back)), out = t.getMesh(), n = out.triVerts.length / 3, vp = out.vertProperties, np = out.numProp, nv = vp.length / np, v = new Float32Array(nv * 3);
+      for (let k = 0; k < nv; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 1]; v[k * 3 + 2] = vp[k * np + 2]; }
+      let c = null; if (m.c) { c = new Uint8Array(n).fill(0); for (let k = 0; k < out.runOriginalID.length; k++) if (out.runOriginalID[k] === id) for (let q = out.runIndex[k] / 3; q < out.runIndex[k + 1] / 3; q++) c[q] = m.c[out.faceID[q]]; }
+      const lo3 = [0, 1, 2].map(i => { let x = Infinity; for (let k = i; k < v.length; k += 3) x = Math.min(x, v[k]); return x; }), hi3 = [0, 1, 2].map(i => { let x = -Infinity; for (let k = i; k < v.length; k += 3) x = Math.max(x, v[k]); return x; }), centre = lo3.map((x, i) => (x + hi3[i]) / 2);
+      for (let k = 0; k < v.length; k++) v[k] -= centre[k % 3];
+      return { v, i: new Uint32Array(out.triVerts), c, cols: m.c ? m.cols : null, slots: m.c ? m.slots : null, tris: n, open: 0, size: hi3.map((x, i) => x - lo3[i]), centre };
+    };
+    return { low: asData(L), high: asData(Hh), pegs: placed.length };
+  } catch (e) { console.warn('Split failed', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
 /* bottom chamfer (p.chamf mm, against elephant's foot): where the part sits on the bed, the bottom c mm is rebuilt from
    thin slices of the part, each pulled in by how far below c it is (45°), in steps of about 0.1 mm (finer than a print
    layer). Holes through the bottom open out the same way. The rest of the surface keeps its slots; the new faces take
@@ -731,15 +838,15 @@ function chamferOn(p, geo, slots, c) {
   finally { keep.forEach(o => o.delete()); }
 }
 // a texture built now (export, and when workers can't run): the inputs, applyTexture, the finished surface
-function textureOn(p, geo, slots, hs, light) {
-  const job = texJob(p, geo, slots, hs, light);
+function textureOn(p, geo, slots, hs, light, inner) {
+  const job = texJob(p, geo, slots, hs, light, inner);
   try { return finishTexture(p, applyTexture(job)); }
   catch (e) { console.warn('Texture failed; showing the part without it', e); return null; }
 }
 /* what applyTexture needs, as plain arrays (so it can go to the background worker): the welded surface in world and
    own-frame points, the slots, the layers (a picture texture with its decoded grey picture; one not decoded yet is
    left out until view.js has made it) and a flag per triangle for hole walls (worked out here, where the holes are) */
-function texJob(p, geo, slots, hs, light) {
+function texJob(p, geo, slots, hs, light, inner) {
   const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
   const m = mergeVertices(w, 1e-5); w.dispose();
   const pos = m.attributes.position.array, idx = m.index.array, n = pos.length / 3, loc = new Float32Array(pos.length), R = p.rot ? rotMat(p.rot) : null;
@@ -761,6 +868,7 @@ function texJob(p, geo, slots, hs, light) {
       }
     } finally { inHole.dispose(); }
   }
+  if (inner && inner.length === nt) for (let t = 0; t < nt; t++) if (inner[t]) hole[t] = 1; // a hollow's cavity stays smooth
   const job = { pos: Float32Array.from(pos), loc, idx: Uint32Array.from(idx), slots: slots ? Uint8Array.from(slots) : null, layers, light, Rt, hole, own: p.color || 0, crease: BLEND_CREASE };
   m.dispose(); return job;
 }
@@ -848,15 +956,17 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
     const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
     if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
   }
+  let inner = null; // the cavity's faces: textures leave them alone
+  if (M && (p.shell > 0 || p.lamp > 0)) { const t = hollowOn(p, geo, slots, p.lamp > 0, p.lamp > 0 ? p.lamp : p.shell, p.drain || 0); if (t) { geo.dispose(); ({ geo, slots, inner } = t); } }
   let texInfo = null, pending = false;
   if (tex) { // after holes and blend, before twist (a twisted part twists its texture)
     let t = null;
     if (j && j.key === key && j.done) { jobs.delete(p.id); t = finishTexture(p, j.r); if (t && t.info) t.info.ms = Math.round(j.ms); }
     else if (later && !noWorkers) {
-      startJob(p.id, key, texJob(p, geo, slots, hs, light));
+      startJob(p.id, key, texJob(p, geo, slots, hs, light, inner));
       if (c) { geo.dispose(); c.pending = true; return c; } // the old surface stays until the new one is back
       pending = true; // the first time: the plain part meanwhile
-    } else { stopJob(p.id); t = textureOn(p, geo, slots, hs, light); }
+    } else { stopJob(p.id); t = textureOn(p, geo, slots, hs, light, inner); }
     if (t) { geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; }
   }
   if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
@@ -865,7 +975,7 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
-  const many = geo.attributes.position.count > 450000 || texInfo || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
+  const many = geo.attributes.position.count > 450000 || texInfo || (inner && geo.attributes.position.count > 30000) || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
   const entry = { key: pending ? 'building' : key, relKey: pending ? null : relKey, pending, at: p.p.slice(), geo, slots, blended, texInfo, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
   cache.set(p.id, entry); return entry;
 }

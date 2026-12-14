@@ -12,7 +12,7 @@ import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles, saveProject, saveSelection, parseProject, bakedMesh } from './io.js';
+import { exportFiles, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit, on } from './events.js';
@@ -452,6 +452,9 @@ export function syncPanel() {
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
     $('alignF').hidden = ids.length < 2; $('distBtns').hidden = ids.length < 3;
     const chs = ids.map(partById).filter(q => q && q.kind === 'solid'); $('pChamF').hidden = !chs.length; if (chs.length) setLen('pChamf', chs[0].chamf || 0);
+    $('pInsideF').hidden = !chs.length || multi;
+    if (!multi && p.kind === 'solid') { const mode = p.lamp > 0 ? 'lamp' : p.shell > 0 ? 'shell' : 'none'; setVal('pIn', mode); setLen('pInW', p.lamp || p.shell || 2); setLen('pDrain', p.drain || 0); $('pDrainL').hidden = mode !== 'shell'; $('pInW').disabled = mode === 'none'; }
+    $('pSplitF').hidden = multi || p.kind !== 'solid' || !st.section.on; setVal('pPegN', String(st.pegs.n)); setLen('pPegD', st.pegs.d);
     $('pBake').hidden = multi || p.kind !== 'solid' || p.type === 'mesh' && !(kids(p.id).length);
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
@@ -941,6 +944,16 @@ export function bindPanel() {
   $('measMode').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.measMode = b.dataset.v; st.measure = []; syncPanel(); emit('ui'); };
   $('pChamf').onchange = () => { const v = lenField('pChamf', 0); if (v !== null && v >= 0 && v <= 5) ops.setChamfer(selIds(), v); syncPanel(); };
   $('pBake').onclick = () => { const id = st.sel; const m = bakedMesh(id); if (m) ops.bakePart(id, m); else toast('Only a solid part can be baked'); };
+  const insideIn = () => { const mode = $('pIn').value, w = lenField('pInW', 2), d = lenField('pDrain', 0); ops.setInside(selIds(), mode, w > 0 ? w : 2, d > 0 ? d : 0); };
+  ['pIn', 'pInW', 'pDrain'].forEach(id => $(id).onchange = insideIn);
+  $('pPegN').onchange = () => { st.pegs.n = +$('pPegN').value; };
+  $('pPegD').onchange = () => { const v = lenField('pPegD', st.pegs.d); if (v >= 1) st.pegs.d = v; syncPanel(); };
+  $('pSplit').onclick = () => {
+    const p = partById(st.sel); if (!p || !st.section.on) return; const S = st.section, a = { x: 0, y: 2, z: 1 }[S.ax], at = S.ax === 'y' ? -S.at : S.at, b = bbox(p);
+    if (!(at > b.min[a] + 0.2 && at < b.max[a] - 0.2)) return toast('Move the section cut so it goes through the part');
+    const h = splitHalves(p.id, a, at, { n: st.pegs.n, d: st.pegs.d, len: st.pegs.len }); if (!h) return toast('That part could not be split there');
+    ops.splitPart(p.id, h, a);
+  };
   $('alignBtns').onclick = e => { const b = e.target.closest('button[data-a]'); if (b) ops.alignParts(selIds(), +b.dataset.a, b.dataset.w); };
   $('distBtns').onclick = e => { const b = e.target.closest('button[data-d]'); if (b) ops.distributeParts(selIds(), +b.dataset.d); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };

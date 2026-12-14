@@ -28,7 +28,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit', 'chamf'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit', 'chamf', 'shell', 'lamp', 'drain'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(q => fn(q).map(r3)); if (k !== 1) { if (n.size) n.size = r3(n.size * k); if (n.r) n.r = r3(n.r * k); } return n; }); // texture layers (texture.js) follow the same way
@@ -293,6 +293,26 @@ export function bakePart(id, m) {
     doc.parts = doc.parts.filter(q => !gone.has(q.id));
   });
   emit('toast', `Baked into one fixed part${gone.size ? `; ${gone.size} hole${gone.size === 1 ? '' : 's'} folded in` : ''}`);
+}
+// hollow inside (any solid): mode 'shell' (closed, optional drain hole Ø) or 'lamp' (open bottom, roof ≤ 45°), wall mm; 'none' takes it out
+export function setInside(ids, mode, w, drain = 0) {
+  const ps = ids.map(partById).filter(p => p && p.kind === 'solid' && !p.locked); if (!ps.length) return;
+  commit(() => ps.forEach(p => { delete p.shell; delete p.lamp; delete p.drain; if (mode === 'none' || !(w > 0)) return; if (mode === 'lamp') p.lamp = r3(w); else { p.shell = r3(w); if (drain > 0) p.drain = r3(drain); } }));
+}
+/* split with pegs: the part becomes the low half (with the pegs) and a new part the high half (with holes for them,
+   the fit added), both fixed meshes from geom.splitMeshData; the high half moves gap mm away along the cut's axis */
+export function splitPart(id, halves, a, gap = 6) {
+  const p = partById(id); if (!p || !halves) return; if (p.locked) return emit('toast', 'That part is locked');
+  const mk = m => addMesh({ ...m, name: 'Split ' + typeName(p).toLowerCase() }), ka = mk(halves.low), kb = mk(halves.high);
+  commit(() => {
+    const base = { kind: 'solid', color: p.color, parent: null, type: 'mesh', name: 'Split part' };
+    const lo = { ...base, id: p.id, mesh: ka, ms: halves.low.size.map(v => r3(v)), p: halves.low.centre.map(v => r3(v)), ...(halves.low.slots ? { cmap: halves.low.slots.slice() } : {}) };
+    const hiP = halves.high.centre.map(v => r3(v)); hiP[a] = r3(hiP[a] + gap);
+    const hi = { ...base, id: doc.nextId++, mesh: kb, ms: halves.high.size.map(v => r3(v)), p: hiP, ...(halves.high.slots ? { cmap: halves.high.slots.slice() } : {}) };
+    doc.parts = doc.parts.filter(q => q.parent !== p.id && q.id !== p.id); doc.parts.push(lo, hi);
+    st.selSet = new Set([lo.id, hi.id]); st.sel = hi.id; st.comps = [];
+  });
+  emit('toast', `Split in two${halves.pegs ? ` with ${halves.pegs} peg${halves.pegs === 1 ? '' : 's'}` : ' (no room for pegs)'}; the top half moved ${gap} mm away`);
 }
 // bottom chamfer on solids (mm, 0 = none), against elephant's foot
 export function setChamfer(ids, c) {

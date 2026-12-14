@@ -114,6 +114,8 @@ export const ROUND = ['cyl', 'prism'];
 // face for drop and slot, sl = slot length out along its own +x), with the screw's clearance hole through, h deep,
 // entered at its own +y end. Screw holes (but self-tapping ones), nut traps and gear bores grow by the printer fit when
 // built; any other hole does too when it carries fit (true). A box may carry rr: rounded edges, radius mm.
+// Any solid may carry shell (wall mm: hollowed inside, closed, with an optional drain hole Ø drain up through the middle
+// of its bottom) or lamp (wall mm: hollowed with the bottom open and a roof that never overhangs past 45°).
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw', 'nut'];
 export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve'];

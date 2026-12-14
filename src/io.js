@@ -1,7 +1,7 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import * as THREE from 'three';
 import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, blendPartners, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson, images, imageKeys, imagesJson, loadImagesJson } from './model.js';
-import { solidGeo, unionGeometries, unionColoured } from './geom.js';
+import { solidGeo, unionGeometries, unionColoured, splitMeshData } from './geom.js';
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
 
@@ -83,6 +83,8 @@ export function bakedMesh(id) {
   if (s.slots && new Set(s.slots).size > 1) { const used = [...new Set(s.slots)]; cols = used.map(sl => doc.palette[sl]); C = Uint8Array.from(s.slots, sl => used.indexOf(sl)); }
   return { v: V, i: I, c: C, cols, slots: C ? [...new Set(s.slots)] : null, tris, open: 0, size: hi.map((m, a) => m - lo[a]), centre: c };
 }
+// split with pegs: the part's finished surface cut in two at world coordinate at along world axis a
+export function splitHalves(id, a, at, pegs) { const m = bakedMesh(id); return m ? splitMeshData(m, a, at, pegs, prefs.fit) : null; }
 // merge duplicate vertices and convert to printer coordinates (Z up)
 function weld(geo) {
   const pos = geo.attributes.position, map = new Map(), verts = [], tris = [], idx = [];
