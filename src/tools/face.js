@@ -7,7 +7,7 @@ import { setGhost, ghostComp } from '../view.js';
 import { addPaint, addTexture } from '../ops.js';
 import { emit } from '../events.js';
 import { castComp } from '../aim.js';
-import { partName, pickSlot, texLayer, texName, ACCENT } from './shared.js';
+import { partName, pickSlot, texLayer, texName, texReady, ACCENT } from './shared.js';
 
 export default {
   id: 'face', name: 'Face',
@@ -25,7 +25,7 @@ export default {
     if (st.texture.on) return [`${texName(st.texture.type)} texture on this face`, 'right click smooths the face'];
     return [`Paint this face slot ${st.active + 1}`, st.paint.over ? 'over everything' : 'this colour only'];
   },
-  primary() { if (!st.aim) return; if (st.texture.on) addTexture(st.aim.pid, texLayer('face', st.aim.at)); else addPaint(st.aim.pid, { t: 'face', at: st.aim.at, slot: st.active, over: st.paint.over }); },
+  primary() { if (!st.aim) return; if (st.texture.on) { if (texReady()) addTexture(st.aim.pid, texLayer('face', st.aim.at)); } else addPaint(st.aim.pid, { t: 'face', at: st.aim.at, slot: st.active, over: st.paint.over }); },
   secondary() {
     if (!st.texture.on) return pickSlot();
     if (st.aim && !addTexture(st.aim.pid, { t: 'face', at: st.aim.at.map(v => Math.round(v * 1000) / 1000), type: 'none' })) emit('toast', 'This part has no texture to smooth');

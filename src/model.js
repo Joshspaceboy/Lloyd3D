@@ -11,17 +11,19 @@ export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '
 export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
 // patterns: saved texture-creator patterns { type, slots, size, angle } (see paint.js)
+// texPresets: saved 3D texture presets { name, type, ...its settings, optional cols } (see texture.js TEX_PRESETS)
 /* refs: reference images, pictures pinned in the world to trace over (never printed). Each { id, img (key in the
    image library), name, face 'top' | 'front' | 'side' (which view it faces: lying on the plate, or upright facing
    the front or the right side), c (centre, world mm), w (width mm), a (height / width), turn (degrees about its own
    facing), op (opacity 0.1–1), optional hidden, over (drawn through parts), flip (mirrored) } */
-export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), patterns: [], refs: [] };
+export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), patterns: [], refs: [], texPresets: [] };
 
 // a loaded document with defaults filled in for anything older saves lack
 export function normalizeDoc(d) {
   return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length >= 8 ? [...d.palette.slice(0, SLOTS), ...DEF_PAL.slice(d.palette.length)].slice(0, SLOTS) : DEF_PAL.slice(),
     bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice(),
     patterns: Array.isArray(d.patterns) ? d.patterns : [],
+    texPresets: Array.isArray(d.texPresets) ? d.texPresets.filter(q => q && typeof q.type === 'string' && typeof q.name === 'string') : [],
     refs: Array.isArray(d.refs) ? d.refs.filter(r => r && typeof r.img === 'string' && Array.isArray(r.c) && r.w > 0 && r.a > 0) : [] };
 }
 export function replaceDoc(d) { doc = normalizeDoc(d); }
@@ -59,7 +61,10 @@ export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})
 export const images = new Map();
 const strHash = s => { let h = 0x811c9dc5; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 export function addImage(name, url, pw, ph) { const key = 'i' + strHash(url) + url.length.toString(36); if (!images.has(key)) images.set(key, { name, url, pw, ph }); return key; }
-export const imageKeys = refs => [...new Set((refs || []).map(r => r.img).filter(k => images.has(k)))];
+// the pictures in use: reference images', picture textures' (parts' tex layers with img) and saved presets'
+export const imageKeys = (refs, parts = [], presets = []) => [...new Set([...(refs || []).map(r => r.img), ...parts.flatMap(p => (p.tex || []).map(L => L.img)), ...(presets || []).map(q => q.img)].filter(k => k && images.has(k)))];
+// picture textures' pictures decoded to grey (key -> { w, h, g: 0–1 per pixel, rows from the top }), made by view.js
+export const greys = new Map();
 export function imagesJson(keys) { const o = {}; keys.forEach(k => { const m = images.get(k); if (m) o[k] = m; }); return o; }
 export function loadImagesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!images.has(k) && m && typeof m.url === 'string' && m.url.startsWith('data:image/')) images.set(k, { name: m.name, url: m.url, pw: m.pw, ph: m.ph }); }
 // a reference image's frame in the world: centre c, unit vectors right (u), up (v) and facing (n) as arrays

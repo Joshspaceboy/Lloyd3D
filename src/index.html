@@ -178,6 +178,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #ptPrev{width:100%;height:64px;border-radius:8px;border:1px solid #363c45;margin:2px 0 8px}
 .texPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .texPick button{padding:7px 4px}
+.texPics{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.texPics button{width:52px;height:52px;padding:0;border-radius:6px;border:2px solid var(--edge);background:#000 center/cover no-repeat;cursor:pointer}
+.texPics button.on{border-color:var(--accent,#5fb0ff)}
+.texPreSaved{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+.texPreSaved button{padding:5px 8px}
+.texPreSaved b{margin-left:6px;opacity:.7}
 .texWarn{color:var(--warn,#f0a040)}
 .texBar{position:relative;height:30px;border-radius:8px;margin:8px 0 4px;border:1px solid var(--edge)}
 .texBar .band{position:absolute;top:0;bottom:0;cursor:pointer}
@@ -296,8 +302,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     </div>
     <div data-for="paint face brush spray" class="seg" id="pmRow"><button id="pmColour" title="Paint filament colours">Colour</button><button id="pmTex" title="Paint 3D textures: relief pushed out of or cut into the surface">Texture</button></div>
     <div data-for="paint face brush spray" id="texF" hidden>
+      <div class="f2" id="texPreF"><label class="fl" title="Ready-made textures with their settings: pick one, then click a part">Preset<select class="inp" id="texPre"></select></label><button class="btn" id="texPreSave" title="Keep the texture and its settings (and colours by height) as a preset saved with this model">Save preset</button></div>
+      <div class="f2" id="texPreNameF" hidden><input class="inp" id="texPreName" placeholder="Preset name" maxlength="40" aria-label="Preset name"><button class="btn" id="texPreOk">Save</button></div>
+      <div class="texPreSaved" id="texPreSaved" role="group" aria-label="Saved presets"></div>
       <div class="texPick" id="texPick" role="group" aria-label="Texture"></div>
       <p class="hint" id="texNote"></p>
+      <div id="texPicF"><div class="texPics" id="texPics" role="group" aria-label="Picture"></div><button class="btn" id="texPicAdd" title="Add a picture to turn into relief (PNG, JPG, SVG…). Grey is height: white high, black low. Size is how wide one tile is">Add picture…</button><input type="file" id="texPicFile" accept="image/*" hidden></div>
       <div class="f2"><label class="fl" title="How big the texture's features are"><span>Size <span class="u">mm</span></span><input class="inp" id="texSize" type="number" step="any" min="0.3"></label><label class="fl" title="How far the texture stands out or cuts in"><span>Depth <span class="u">mm</span></span><input class="inp" id="texDepth" type="number" step="any" min="0.05"></label></div>
       <div class="seg seg3" id="texDir"><button data-v="raise" title="Stands out from the surface (the part grows by the depth)">Raise</button><button data-v="sink" title="Cuts into the surface (the part keeps its outside size)">Sink</button><button data-v="centre" title="Half out, half in">Centred</button></div>
       <div id="texFlowF"><label class="fl" title="Which way the texture lies: along one of the part's axes, or out from the point you click (a Brush stroke lies the way you drag it; the Comb bends it)">Flow<select class="inp" id="texFlow"></select></label></div>

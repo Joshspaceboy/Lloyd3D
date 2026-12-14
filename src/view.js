@@ -1,12 +1,13 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame } from './model.js';
+import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { curGrid, snapPt, lastSnap, clearSnap } from './grid.js';
+import { emit } from './events.js';
 
 const V3 = THREE.Vector3;
 
@@ -145,6 +146,7 @@ export function rebuild() {
     if (p.kind === 'solid') {
       // a smooth blend waits while something is being dragged or scaled (it takes a moment to work out): sharp seams
       // until you let go
+      if (p.tex) wantGreys(p);
       const c = solidGeo(p, cuttersOf(p, holes), st.drag || st.scaling ? [] : blendPartners(p, holes), st.texLight), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
       // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
       // painted surface on top, which can then change while you paint without the aim needing a new tree
@@ -357,6 +359,25 @@ export function wallHit(R) {
   if (s.x) test(new V3(0, 0, 1), -s.xAt, 0, w / 2);
   if (s.y) test(new V3(1, 0, 0), s.yAt, 2, d / 2);
   return best;
+}
+
+/* picture textures: each picture decoded to grey once (model.greys), at most 512 pixels across; see-through pixels
+   count as black (low). The part draws without that layer until it is ready, then everything redraws. */
+const decoding = new Set();
+function wantGreys(p) {
+  for (const L of p.tex) {
+    const k = L.img; if (!k || greys.has(k) || decoding.has(k) || !images.has(k)) continue; decoding.add(k);
+    const im = new Image();
+    im.onload = () => {
+      const s = Math.min(1, 512 / Math.max(im.naturalWidth || 1, im.naturalHeight || 1)), w = Math.max(1, Math.round((im.naturalWidth || 1) * s)), h = Math.max(1, Math.round((im.naturalHeight || 1) * s));
+      const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
+      const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) g[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255 * (d[i * 4 + 3] / 255);
+      greys.set(k, { w, h, g }); decoding.delete(k); emit('redraw');
+    };
+    im.onerror = () => decoding.delete(k);
+    im.src = images.get(k).url;
+  }
 }
 
 /* reference images (doc.refs): pictures pinned in the world to trace over, see-through, with a thin frame; the aim

@@ -274,7 +274,7 @@ export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => 
 // open a project file's document (one undo step back to what was there)
 export function openDoc(d) {
   const n = normalizeDoc(d); selectOnly(null);
-  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.patterns = n.patterns; doc.refs = n.refs; }); emit('loaded');
+  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.patterns = n.patterns; doc.refs = n.refs; doc.texPresets = n.texPresets; }); emit('loaded');
 }
 // Ctrl+V: paste copies of clipboard parts (from clipboardOf) as one step. With a hit they sit on the aimed face,
 // centred on the aim; otherwise beside the originals. Holes stay with their copied part, whole mirror groups stay
@@ -366,6 +366,9 @@ export function endStroke() { const s = st.stroke; st.stroke = null; if (s && s.
 // texture creator: keep a pattern with the model
 export function savePattern(pat) { commit(() => { doc.patterns = [...(doc.patterns || []), JSON.parse(JSON.stringify(pat))]; }); }
 export function deletePattern(i) { commit(() => { doc.patterns = doc.patterns.filter((_, j) => j !== i); }); }
+// saved 3D texture presets (doc.texPresets)
+export function saveTexPreset(q) { commit(() => { doc.texPresets = [...(doc.texPresets || []), JSON.parse(JSON.stringify(q))]; }); }
+export function deleteTexPreset(i) { commit(() => { doc.texPresets = (doc.texPresets || []).filter((_, j) => j !== i); }); }
 export function loadSample() { commit(() => { const s = sample(); doc.parts = s.parts; doc.nextId = s.nextId; }); }
 export function clearAll() { commit(() => { doc.parts = []; doc.refs = []; }); }
 

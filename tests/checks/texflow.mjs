@@ -32,7 +32,7 @@ export default async ({ page, L, wait, at, click, select, check }) => {
   // the panel: eleven textures; Flow for those that lie along one; settings with choices
   await setTex([]); await L("__lloyd.setTool('paint'); __lloyd.setView('top')"); await wait(200);
   await page.click('#pmTex'); await page.click('#texPick button[data-t="scales"]'); await wait(100);
-  check('twelve textures to pick; Scales shows Flow and a Shape choice', (await L("document.querySelectorAll('#texPick button').length")) === 12 && await L("!document.getElementById('texFlowF').hidden && document.querySelector('#texOpts select[data-o=\"shape\"]') !== null"));
+  check('thirteen textures to pick; Scales shows Flow and a Shape choice', (await L("document.querySelectorAll('#texPick button').length")) === 13 && await L("!document.getElementById('texFlowF').hidden && document.querySelector('#texOpts select[data-o=\"shape\"]') !== null"));
   await page.click('#texPick button[data-t="brick"]'); await wait(100);
   check('Brick has no Flow (courses stay level) and offers a bond', await L("document.getElementById('texFlowF').hidden && document.querySelector('#texOpts select[data-o=\"bond\"]') !== null"));
   await page.click('#texPick button[data-t="knurl"]'); await wait(100);

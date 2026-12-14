@@ -16,7 +16,7 @@
 //   leave() -> optional: the tool is being switched away from; finish or drop what it has in progress (nothing is left half-drawn)
 import { st, prefs } from '../state.js';
 import { curGrid, placeCenter, surfaceAt } from '../grid.js';
-import { doc, partById, ext, bbox, compPts } from '../model.js';
+import { doc, partById, ext, bbox, compPts, images } from '../model.js';
 import { r3, fmtLen, unitLabel, toPrinter, printerTurn } from '../units.js';
 import { TEXTURES, textureOf } from '../texture.js';
 import { setGhost, ghostBox, ghostSolid, highlightGizmo } from '../view.js';
@@ -168,3 +168,17 @@ export function texLayer(t, at, from) {
   return L;
 }
 export const texName = type => (textureOf(type) || { name: 'Smooth' }).name;
+// a picture texture needs its picture: false (and says so) when none is chosen
+export function texReady() {
+  if (st.texture.type !== 'picture' || images.has(texSettings('picture').img)) return true;
+  emit('toast', 'Pick a picture for the texture first (or Add picture in the texture panel)'); return false;
+}
+/* presets: a preset's texture and settings become the current ones (cols too when the preset has them) */
+export function usePreset(q) {
+  const { name, type, cols, ...s } = JSON.parse(JSON.stringify(q)), T = textureOf(type); if (!T) return false;
+  st.texture.type = type; st.texture.by[type] = { size: T.size, depth: T.depth, dir: T.dir, ...(T.flow ? { flow: 'down' } : {}), ...T.opts, ...s };
+  if (cols !== undefined) st.texture.cols = cols && cols.s && cols.s.length > 1 ? cols : null;
+  return true;
+}
+// the current texture and settings as a preset named `name`
+export const presetOf = name => ({ name, type: st.texture.type, ...JSON.parse(JSON.stringify(texSettings())), ...(st.texture.cols ? { cols: JSON.parse(JSON.stringify(st.texture.cols)) } : {}) });

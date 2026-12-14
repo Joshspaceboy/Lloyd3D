@@ -38,7 +38,7 @@ const DB = 'lloyd3d', STORE = 'meshes';
 const openDb = () => new Promise((ok, no) => { if (!window.indexedDB) return no(new Error('no IndexedDB')); const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const stored = new Set(); let warnedDb = false;
 async function saveMeshes() {
-  const keys = [...meshKeys(doc.parts), ...fontKeys(doc.parts).map(k => 'font:' + k), ...imageKeys(doc.refs).map(k => 'img:' + k)].filter(k => !stored.has(k) && libOf(k).lib.has(libOf(k).k)); if (!keys.length) return;
+  const keys = [...meshKeys(doc.parts), ...fontKeys(doc.parts).map(k => 'font:' + k), ...imageKeys(doc.refs, doc.parts, doc.texPresets).map(k => 'img:' + k)].filter(k => !stored.has(k) && libOf(k).lib.has(libOf(k).k)); if (!keys.length) return;
   keys.forEach(k => stored.add(k));
   try { const db = await openDb(), tx = db.transaction(STORE, 'readwrite'); keys.forEach(k => tx.objectStore(STORE).put(libOf(k).lib.get(libOf(k).k), k)); await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); }); db.close(); }
   catch (e) { keys.forEach(k => stored.delete(k)); if (!warnedDb) { warnedDb = true; emit('toast', 'Imported meshes can\'t be kept in this browser between visits: use File > Save project to keep them'); } }
@@ -47,7 +47,7 @@ async function saveMeshes() {
 const libOf = key => { const s = String(key); return s.startsWith('font:') ? { lib: fonts, k: s.slice(5) } : s.startsWith('img:') ? { lib: images, k: s.slice(4) } : { lib: meshes, k: s }; };
 // boot: bring back the meshes the saved model uses, and drop any the model no longer uses
 export async function loadSavedMeshes(d) {
-  const want = new Set([...meshKeys(d.parts), ...d.parts.filter(p => p.type === 'text' && /^f/.test(p.font || '')).map(p => 'font:' + p.font), ...(Array.isArray(d.refs) ? d.refs : []).map(r => 'img:' + r.img)]); if (!window.indexedDB) return;
+  const want = new Set([...meshKeys(d.parts), ...d.parts.filter(p => p.type === 'text' && /^f/.test(p.font || '')).map(p => 'font:' + p.font), ...(Array.isArray(d.refs) ? d.refs : []).map(r => 'img:' + r.img), ...d.parts.flatMap(p => (Array.isArray(p.tex) ? p.tex : []).map(L => L && L.img).filter(Boolean)).map(k => 'img:' + k), ...(Array.isArray(d.texPresets) ? d.texPresets : []).map(q => q && q.img).filter(Boolean).map(k => 'img:' + k)]); if (!window.indexedDB) return;
   try {
     const db = await openDb(), tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
     await new Promise(ok => { const r = st.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); if (want.has(c.key)) { const { lib, k } = libOf(c.key); if (!lib.has(k)) lib.set(k, c.value); stored.add(c.key); } else c.delete(); c.continue(); }; r.onerror = () => ok(); });
@@ -195,7 +195,7 @@ export async function exportFiles(ids) {
 
 /* project files: the whole document as JSON (.lloyd3d.json) */
 // a project file: the document plus the triangles of any imported meshes its parts use
-const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d, meshes: meshesJson(meshKeys(d.parts)), fonts: fontsJson(fontKeys(d.parts)), images: imagesJson(imageKeys(d.refs)) }, null, 1);
+const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d, meshes: meshesJson(meshKeys(d.parts)), fonts: fontsJson(fontKeys(d.parts)), images: imagesJson(imageKeys(d.refs, d.parts, d.texPresets)) }, null, 1);
 export const projectJson = () => wrapProject(JSON.parse(snapshot()));
 export function saveProject() { saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
 // a project file holding only the selected parts (with the holes attached to them), the palette, bed and patterns

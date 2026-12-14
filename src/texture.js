@@ -21,7 +21,9 @@
    Type settings: indent { reg (regular rows), sq (square) }, honeycomb { wall (mm) }, concrete { rough, pits },
    skin { wrinkle, pores }, stone { gap (mm), dome, rough }, scales { shape round/pointed/diamond, overlap },
    feathers { len (length ÷ width), barbs (mm apart) }, wood { wavy, knots }, bark { rough }, brick { bh (brick
-   height mm), mortar (mm), bond running/stack, rough }, knurl { angle (°), kind diamond/straight }; shares are 0–1.
+   height mm), mortar (mm), bond running/stack, rough }, knurl { angle (°), kind diamond/straight }, picture { img (key
+   in the image library), invert }; shares are 0–1. A picture layer's size is the tile's width; geom.js hands it the
+   decoded grey picture as pic { w, h, g (0–1 per pixel, rows from the top) } and leaves it out until that is ready.
 
    Heights are worked out in 3D from where each point sits in the part (no wrapping, so no seams on any shape):
    indent, concrete, skin and stone from 3D noise and cells; honeycomb and regular indents from flat patterns laid on
@@ -45,7 +47,25 @@ export const TEXTURES = [
      (strands bridged out to a removable wall round the part: take the wall off, soften the strands with heat, brush).
      Loops and bridges are sized from the Printer setting kept on the layer (lw line width, lh layer height). */
   { id: 'fur', name: 'Fur', dir: 'raise', size: 3, depth: 1.5, flow: true, opts: { method: 'tufts', curl: 0.3, len: 3.5, gap: 1.1, up: 30, down: 50, wall: 6 }, note: 'Fur: tufts in the surface, or real strands printed as loops or bridges' },
-  { id: 'knurl', name: 'Knurling', dir: 'sink', size: 1.6, depth: 0.5, flow: true, axis: true, opts: { angle: 30, kind: 'diamond' }, note: 'The criss-cross grip of handles and knobs, wound round the flow axis' }
+  { id: 'knurl', name: 'Knurling', dir: 'sink', size: 1.6, depth: 0.5, flow: true, axis: true, opts: { angle: 30, kind: 'diamond' }, note: 'The criss-cross grip of handles and knobs, wound round the flow axis' },
+  // your own picture: grey as height (white high, black low), tiled over the surface, laid on from the side each point faces
+  { id: 'picture', name: 'Your picture', dir: 'raise', size: 20, depth: 0.8, opts: { img: null, invert: false }, note: 'A grey picture as relief: white high, black low, tiled over the part' }
+];
+/* starter presets: a texture with its settings (any keys of a layer's settings; the rest come from the texture) */
+export const TEX_PRESETS = [
+  { name: 'Dragon scales', type: 'scales', size: 6, depth: 1.2, dir: 'raise', shape: 'pointed', overlap: 0.7 },
+  { name: 'Fish scales', type: 'scales', size: 3, depth: 0.5, dir: 'raise', shape: 'round', overlap: 0.5 },
+  { name: 'Bird feathers', type: 'feathers', size: 6, depth: 0.8, dir: 'raise', len: 2.8, barbs: 0.8 },
+  { name: 'Short fur', type: 'fur', size: 2.5, depth: 1, dir: 'raise', method: 'tufts', curl: 0.2 },
+  { name: 'Elephant skin', type: 'skin', size: 6, depth: 1, dir: 'sink', wrinkle: 1, pores: 0.2 },
+  { name: 'Golf ball', type: 'indent', size: 4, depth: 0.5, dir: 'sink', reg: true, sq: false },
+  { name: 'Honeycomb grip', type: 'honeycomb', size: 4, depth: 0.6, dir: 'sink', wall: 0.8 },
+  { name: 'Rough concrete', type: 'concrete', size: 3, depth: 0.8, dir: 'sink', rough: 1, pits: 0.8 },
+  { name: 'Oak bark', type: 'bark', size: 6, depth: 2, dir: 'raise', rough: 0.8 },
+  { name: 'Pine planks', type: 'wood', size: 2, depth: 0.4, dir: 'sink', wavy: 0.3, knots: 0.5 },
+  { name: 'Cobblestones', type: 'stone', size: 9, depth: 1.5, dir: 'sink', gap: 1.4, dome: 0.8, rough: 0.5 },
+  { name: 'Brick wall', type: 'brick', size: 16, depth: 1, dir: 'sink', bh: 6, mortar: 1.2, bond: 'running', rough: 0.4 },
+  { name: 'Diamond knurl', type: 'knurl', size: 1.6, depth: 0.5, dir: 'sink', angle: 30, kind: 'diamond' }
 ];
 /* flow: which way a texture lies, in the part's own frame. Axes are named as the user sees them (printer: Z up, Y back) */
 export const FLOWS = [['down', 'Down'], ['up', 'Up'], ['+x', 'Along +X'], ['-x', 'Along −X'], ['+y', 'Along +Y (back)'], ['-y', 'Along −Y (front)'], ['point', 'Out from where you click']];
@@ -243,6 +263,21 @@ export function heightAt(L, p, n, tr, f = tangent(AXES.down, n, FL)) {
       const s = th / (2 * Math.PI) * N, t = z0 / S, tri = u => 1 - Math.abs(2 * (u - Math.floor(u)) - 1);
       if (o.kind === 'straight') return tri(s);
       const k = Math.tan((o.angle ?? 30) * Math.PI / 180); return Math.min(tri(s + t * k), tri(s - t * k));
+    }
+    case 'picture': { // tiled; on each side the picture reads the right way round seen from outside (printer +Y up on top)
+      const G = L.pic; if (!G || !G.w) return 0;
+      const Hm = S * G.h / G.w, inv = !!o.invert;
+      const at = (u, v) => { // bilinear, repeating; v up, the picture's top row at the top of each tile
+        let fx = (u / S - Math.floor(u / S)) * G.w - 0.5, fy = (1 - (v / Hm - Math.floor(v / Hm))) * G.h - 0.5;
+        const x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0, w = G.w, h = G.h, px = i => ((i % w) + w) % w, py = i => ((i % h) + h) % h;
+        const g = (i, j) => G.g[py(j) * w + px(i)], a = g(x0, y0) + (g(x0 + 1, y0) - g(x0, y0)) * ax, b = g(x0, y0 + 1) + (g(x0 + 1, y0 + 1) - g(x0, y0 + 1)) * ax, v0 = a + (b - a) * ay;
+        return inv ? 1 - v0 : v0;
+      };
+      const w = sides(n); let h = 0;
+      if (w[0] > 0.01) h += w[0] * at(n[0] > 0 ? -p[2] : p[2], p[1]);
+      if (w[2] > 0.01) h += w[2] * at(n[2] > 0 ? p[0] : -p[0], p[1]);
+      if (w[1] > 0.01) h += w[1] * at(p[0], n[1] > 0 ? -p[2] : p[2]);
+      return h;
     }
     default: return 0;
   }

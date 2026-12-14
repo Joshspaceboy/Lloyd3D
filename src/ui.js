@@ -18,9 +18,9 @@ import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
-import { TEXTURES, textureOf, MIN_DETAIL, FLOWS } from './texture.js';
+import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
 import { cachedGeo } from './geom.js';
-import { texSettings, texName } from './tools/shared.js';
+import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
 const $ = id => document.getElementById(id);
 const DRILLS = [
@@ -211,17 +211,22 @@ function applyRefScale() {
   toast(`Picture scaled: those two points are now ${fmtLenU(real)} apart`);
 }
 // a picture file becomes a reference image (big pictures are scaled down to 2048 pixels across, which is plenty to trace)
+// a picture file as { name, data (a data URL, at most 2048 pixels across), pw, ph }
+async function readPicture(f) {
+  const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(fr.error); fr.readAsDataURL(f); });
+  const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  let pw = im.naturalWidth || 512, ph = im.naturalHeight || 512, data = url;
+  const MAX = 2048, k = Math.min(1, MAX / Math.max(pw, ph));
+  if (k < 1 || /svg/i.test(f.type)) { // an SVG becomes pixels too (textures can't draw it at any size)
+    pw = Math.round(pw * k); ph = Math.round(ph * k);
+    const c = document.createElement('canvas'); c.width = pw; c.height = ph; c.getContext('2d').drawImage(im, 0, 0, pw, ph);
+    data = /jpe?g/i.test(f.type) ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png');
+  }
+  return { name: f.name.replace(/\.[^.]+$/, ''), data, pw, ph };
+}
 export async function addPicture(f) {
   try {
-    const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(fr.error); fr.readAsDataURL(f); });
-    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-    let pw = im.naturalWidth || 512, ph = im.naturalHeight || 512, data = url;
-    const MAX = 2048, k = Math.min(1, MAX / Math.max(pw, ph));
-    if (k < 1 || /svg/i.test(f.type)) { // an SVG becomes pixels too (textures can't draw it at any size)
-      pw = Math.round(pw * k); ph = Math.round(ph * k);
-      const c = document.createElement('canvas'); c.width = pw; c.height = ph; c.getContext('2d').drawImage(im, 0, 0, pw, ph);
-      data = /jpe?g/i.test(f.type) ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png');
-    }
+    const { data, pw, ph } = await readPicture(f);
     const face = st.view === 'front' ? 'front' : st.view === 'right' ? 'side' : 'top', name = f.name.replace(/\.[^.]+$/, '');
     ops.addRef(addImage(name, data, pw, ph), name, pw, ph, face);
     toast(`${f.name} pinned as a reference image (${face === 'top' ? 'on the plate' : face === 'front' ? 'at the back, facing the front' : 'at the far side, facing the right side'}); set its size in the World panel`);
@@ -236,6 +241,7 @@ const TEX_OPTS = { indent: [['reg', 'Regular rows', 'check'], ['sq', 'Square dim
   feathers: [['len', 'Length × width', 'num'], ['barbs', 'Barbs apart', 'len']], wood: [['wavy', 'Waviness %', 'pct'], ['knots', 'Knots %', 'pct']], bark: [['rough', 'Roughness %', 'pct']],
   brick: [['bh', 'Brick height', 'len'], ['mortar', 'Mortar', 'len'], ['bond', 'Bond', 'sel', [['running', 'Running'], ['stack', 'Stack']]], ['rough', 'Roughness %', 'pct']],
   knurl: [['kind', 'Pattern', 'sel', [['diamond', 'Diamond'], ['straight', 'Straight']]], ['angle', 'Angle °', 'num']],
+  picture: [['invert', 'Invert (black high)', 'check']],
   // fur: the 5th entry lists the methods a setting is for
   fur: [['method', 'Printed as', 'sel', [['tufts', 'Tufts'], ['loops', 'Loops'], ['bridges', 'Bridges']]], ['curl', 'Curl %', 'pct', null, ['tufts']], ['len', 'Length out', 'len', null, ['loops']], ['gap', 'Spacing', 'len', null, ['loops', 'bridges']], ['wall', 'Wall distance', 'len', null, ['bridges']], ['up', 'Up to °', 'num', null, ['loops', 'bridges']], ['down', 'Down to °', 'num', null, ['loops', 'bridges']]] };
 const FUR_NOTES = { tufts: 'Tufts: clumped, grooved fur in the surface; nothing to do after printing.', loops: 'Loops: thousands of flat tabs two lines wide and just under a layer tall, sticking straight out; each prints as one loop of plastic out into the air and back, which droops into a soft hair. Sized from the Printer setting.', bridges: 'Bridges: strands run out to a thin wall built round the part. After printing, take the wall off, soften the strands with heat (a heat gun or hot water) and brush them out.' };
@@ -255,6 +261,13 @@ function syncTexture() {
   $('texSize').closest('.f2').hidden = $('texDir').hidden = $('texDetail').closest('.f2').hidden = strand;
   $('texPick').innerHTML = TEXTURES.map(t => `<button class="btn${t.id === type ? ' on' : ''}" data-t="${t.id}" title="${t.note}">${t.name}</button>`).join('');
   $('texNote').textContent = type === 'fur' ? FUR_NOTES[s.method] || T.note : T.note + '.';
+  // presets: the starters in the list, this model's saved ones as buttons
+  if (!$('texPre').options.length) $('texPre').innerHTML = '<option value="">Starter presets…</option>' + TEX_PRESETS.map((q, i) => `<option value="${i}">${esc(q.name)}</option>`).join('');
+  const pk = JSON.stringify(doc.texPresets || []);
+  if ($('texPreSaved').dataset.k !== pk) { $('texPreSaved').dataset.k = pk; $('texPreSaved').innerHTML = (doc.texPresets || []).map((q, i) => `<button class="btn" data-i="${i}" title="${esc(texName(q.type))}, saved with this model">${esc(q.name)}<b data-del="${i}" title="Delete this preset" aria-label="Delete ${esc(q.name)}">×</b></button>`).join(''); }
+  // your picture: the pictures in the library to pick from
+  $('texPicF').hidden = type !== 'picture';
+  if (type === 'picture') { const keys = [...images.keys()], ik = keys.join() + s.img; if ($('texPics').dataset.k !== ik) { $('texPics').dataset.k = ik; $('texPics').innerHTML = keys.map(k => `<button class="${k === s.img ? 'on' : ''}" data-k="${k}" title="${esc(images.get(k).name)}" aria-label="${esc(images.get(k).name)}" style="background-image:url(${images.get(k).url})"></button>`).join('') || '<p class="hint">No pictures yet: add one.</p>'; } }
   setLen('texSize', s.size); setLen('texDepth', s.depth); setLen('texDetail', st.texture.detail);
   $('texDir').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === s.dir));
   if (texOptsFor !== type + (s.method || '')) {
@@ -279,6 +292,7 @@ function syncTexture() {
   if (type === 'feathers' && s.barbs < 2 * line) w.push(`Barbs closer than two printed lines (${fmtLenU(2 * line)}) won't show.`);
   if (strand && s.gap < 2.5 * line) w.push(`Strands this close (under ${fmtLenU(2.5 * line)} apart) run into each other.`);
   if (strand && s.method === 'loops' && s.len > 8) w.push('Loops longer than about 8 mm sag a lot before they cool.');
+  if (type === 'picture' && !images.has(s.img)) w.push('Pick or add a picture first.');
   if (st.texture.detail > s.size / 5) w.push(`Detail is coarse for this size: ${fmtLenU(Math.max(MIN_DETAIL, Math.round(s.size / 5 * 100) / 100))} or finer shows it properly.`);
   $('texWarn').hidden = !w.length; $('texWarn').textContent = w.join(' ');
 }
@@ -753,6 +767,22 @@ export function bindPanel() {
   // texture painting
   $('pmColour').onclick = () => { st.texture.on = false; syncPanel(); emit('ui'); };
   $('pmTex').onclick = () => { st.texture.on = true; syncPanel(); emit('ui'); };
+  $('texPre').onchange = () => { const q = TEX_PRESETS[+$('texPre').value]; $('texPre').value = ''; if (q && usePreset(q)) { syncPanel(); emit('ui'); toast(`${q.name}: click a part to put it on`); } };
+  $('texPreSaved').onclick = e => {
+    const d = e.target.closest('[data-del]'); if (d) { ops.deleteTexPreset(+d.dataset.del); return; }
+    const b = e.target.closest('button[data-i]'), q = b && (doc.texPresets || [])[+b.dataset.i]; if (q && usePreset(q)) { syncPanel(); emit('ui'); }
+  };
+  $('texPreSave').onclick = () => { $('texPreNameF').hidden = false; $('texPreName').value = texName(st.texture.type); $('texPreName').focus(); $('texPreName').select(); };
+  const savePreset = () => { const n = $('texPreName').value.trim() || texName(st.texture.type); $('texPreNameF').hidden = true; ops.saveTexPreset(presetOf(n.slice(0, 40))); toast(`Preset "${n}" saved with this model`); };
+  $('texPreOk').onclick = savePreset;
+  $('texPreName').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') savePreset(); else if (e.key === 'Escape') $('texPreNameF').hidden = true; };
+  $('texPics').onclick = e => { const b = e.target.closest('button[data-k]'); if (b) { texSettings('picture').img = b.dataset.k; syncPanel(); emit('ui'); } };
+  $('texPicAdd').onclick = () => $('texPicFile').click();
+  $('texPicFile').onchange = async () => {
+    const f = $('texPicFile').files[0]; $('texPicFile').value = ''; if (!f) return;
+    try { const r = await readPicture(f); texSettings('picture').img = addImage(r.name, r.data, r.pw, r.ph); syncPanel(); emit('ui'); toast(`${f.name} ready: click a part to put it on as relief`); }
+    catch (e) { toast(`${f.name} couldn't be read as a picture`); }
+  };
   $('texPick').onclick = e => { const b = e.target.closest('button[data-t]'); if (b) { st.texture.type = b.dataset.t; syncPanel(); emit('ui'); } };
   $('texSize').onchange = () => { const v = numLen('texSize'); if (v > 0) texSettings().size = Math.max(0.3, v); syncPanel(); emit('ui'); };
   $('texDepth').onchange = () => { const v = numLen('texDepth'); if (v > 0) texSettings().depth = Math.min(20, Math.max(0.05, v)); syncPanel(); emit('ui'); };

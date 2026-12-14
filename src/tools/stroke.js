@@ -11,7 +11,7 @@ import { linePreview } from '../geom.js';
 import { beginStroke, strokeTo, endStroke } from '../ops.js';
 import { cast } from '../aim.js';
 import { emit } from '../events.js';
-import { pickSlot, texLayer, texName, ACCENT } from './shared.js';
+import { pickSlot, texLayer, texName, texReady, ACCENT } from './shared.js';
 
 const trail = []; // a texture stroke's points so far (world), for its see-through ghost
 export function makeStrokeTool({ id, name, hint, icon, layer }) {
@@ -27,7 +27,11 @@ export function makeStrokeTool({ id, name, hint, icon, layer }) {
     if (id === 'brush' && x.comb) return { ...base, t: 'comb' }; // the Comb: textures under it lie the way you drag
     return { ...texLayer(id === 'spray' ? 'spray' : 'stroke'), ...base, str: x.str, ...(id === 'spray' ? { density: st.paint.density, seed: Math.floor(Math.random() * 1e6) } : {}) };
   };
-  const start = e => { trail.length = 0; beginStroke(st.texture.on ? texTemplate(id === 'brush' && (st.texture.erase || (e && e.shiftKey))) : layer()); dab(); };
+  const start = e => {
+    const erase = id === 'brush' && (st.texture.erase || (e && e.shiftKey));
+    if (st.texture.on && !erase && !(id === 'brush' && st.texture.comb) && !texReady()) return;
+    trail.length = 0; beginStroke(st.texture.on ? texTemplate(erase) : layer()); dab();
+  };
   return {
     id, name, hint, icon,
     castOpts: () => ({ holes: false }),

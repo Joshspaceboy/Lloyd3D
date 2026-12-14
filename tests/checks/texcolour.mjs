@@ -36,6 +36,9 @@ export default async ({ page, L, wait, click, select, check }) => {
   await L("__lloyd.setTool('select')"); await select([1]); await wait(300);
   const said = await L("document.getElementById('pTexT').textContent");
   check('the part panel says it prints in colours', /2 colours by height/.test(said), said);
+  await L("__lloyd.ops.setColor(1, 12)"); await wait(1500);
+  check('recolouring the part recolours what the bands leave (the bottom kept smooth)', await L("(() => { const S = new Set(__lloyd.geomCache(1).slots); return S.has(12) && !S.has(0) && S.has(5) && S.has(9); })()"));
+  await L("__lloyd.ops.setColor(1, 0)"); await wait(1500);
   check('export carries both slots', await L("(() => { const t = new TextDecoder('latin1').decode(__lloyd.makeBundle([1])); return /usemtl slot6/.test(t) && /usemtl slot10/.test(t); })()"));
   // a texture without colours leaves the part one colour
   await reset(); await L("__lloyd.setTool('paint')"); await wait(100); await page.click('#texColOn'); await wait(100);

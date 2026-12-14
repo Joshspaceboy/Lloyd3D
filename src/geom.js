@@ -9,7 +9,7 @@ import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
@@ -661,7 +661,9 @@ function textureOn(p, geo, slots, hs, light) {
   }
   const Rt = R ? [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] : null, inHole = inHoleTest(hs);
   try {
-    const r = applyTexture({ pos, loc, idx, slots, layers: p.tex, light, Rt, inHole, own: p.color || 0 }); m.dispose();
+    // a picture texture gets its decoded grey picture, and waits (left out) until view.js has made it
+    const layers = p.tex.flatMap(L => L.type !== 'picture' || L.t === 'erase' || L.t === 'comb' ? [L] : greys.has(L.img) ? [{ ...L, pic: greys.get(L.img) }] : []);
+    const r = applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, own: p.color || 0 }); m.dispose();
     if (!r) return null;
     if (r.extra && (r.extra.tabs.length || r.extra.walls.length)) { const s = furOn(p, r); if (s) return s; }
     return { geo: creasedMesh(r.pos, r.idx, BLEND_CREASE), slots: r.slots, info: r.info };
@@ -684,7 +686,7 @@ function baseOf(q, qholes) {
 export function solidGeo(p, holes, partners = [], light = false) {
   const hs = holesOn(p, holes), blend = M && p.blend > 0 && partners.length ? partners : null;
   const pk = blend ? blend.map(({ part: q, holes: qh }) => [q.id, shapeKey(q), holesOn(q, qh).map(shapeKey)]) : 0;
-  const tex = p.tex && p.tex.length ? [p.tex, !!light] : 0;
+  const tex = p.tex && p.tex.length ? [p.tex, !!light, p.tex.map(L => L.img ? greys.has(L.img) : 0), p.tex.some(L => L.cols) ? p.color : 0] : 0; // a picture's grey once it is ready; the part's colour under colours by height
   const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, pk, tex]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting
