@@ -24,11 +24,14 @@ function sizeText(spec, sz) {
   const u = unitLabel(), ax = spec.axis ? `, axis ${axisName(spec.axis)}` : '';
   if (Array.isArray(spec.s)) return `${fmtLen(sz[0])} × ${fmtLen(sz[1])} × ${fmtLen(sz[2])} ${u}` + (spec.e ? `, roundness ${spec.e}` : '');
   if (spec.type === 'text') return `"${spec.txt.split('\n')[0].slice(0, 16)}${spec.txt.length > 16 || spec.txt.includes('\n') ? '…' : ''}", letters ${fmtLen(spec.fs)} ${u} tall, ${fmtLen(spec.h)} ${u} thick`;
+  if (spec.type === 'gear') return `${spec.n} teeth, module ${+(spec.d / (spec.n + 2)).toFixed(3)}, tip Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${u}${ax}`;
   if (spec.type === 'torus') return `Ø${fmtLen(spec.d)}, ring ${fmtLen(spec.t)} ${u}${ax}`;
   if (spec.type === 'cone') return `Ø${fmtLen(spec.d)} to Ø${fmtLen(spec.d2 || 0)} × ${fmtLen(spec.h)} ${u}${ax}`;
   return `${spec.type === 'prism' ? spec.sides + ' sides, ' : ''}Ø${fmtLen(spec.d)} × ${fmtLen(spec.h)} ${u}${ax}`;
 }
-export function makePlaceTool({ id, name, hint, icon, spec: makeSpec }) {
+// adjust(spec, hit, target): a last word on where it goes (the gear mesh helper), returning a line for the readout;
+// kids(spec, up): holes placed with it (up = the way it stands out of the surface), attached to it
+export function makePlaceTool({ id, name, hint, icon, spec: makeSpec, adjust, kids }) {
   return {
     id, name, hint, icon,
     castOpts: () => ({ holes: false }),
@@ -44,23 +47,26 @@ export function makePlaceTool({ id, name, hint, icon, spec: makeSpec }) {
       // the shape's own turn (a wedge turned with R) comes first, then the surface and the tilt; pivot 'centre' puts
       // the shape's centre where you aim instead of resting it on the face
       const own = spec.rot ? rotMat(spec.rot) : null, mid = st.pivot === 'centre';
+      let up = hit.floor ? [0, 1, 0] : (() => { const k = axisIdx(hit.n), u = [0, 0, 0]; u[k] = Math.sign(hit.n.getComponent(k)) || 1; return u; })();
       if (sf) { // a curved side or slanted face: the shape stands square to it (its height along the surface normal), then tilts
         spec.axis = spec.axis && 'y'; let R = T ? matMul(T, matFromTo([0, 1, 0], sf.n)) : matFromTo([0, 1, 0], sf.n);
         if (spec.type === 'text') R = matMul(uprightOn(sf.n, R), R); // its lines read level, letters upright
-        const h = ext({ ...spec, rot: undefined })[1], up = matVec(R, [0, 1, 0]); if (own) R = matMul(R, own); spec.rot = rotOf(R);
+        const h = ext({ ...spec, rot: undefined })[1]; up = matVec(R, [0, 1, 0]); if (own) R = matMul(R, own); spec.rot = rotOf(R);
         spec.p = sf.pt.map((v, i) => r3(v + (mid ? 0 : up[i] * (sink ? -h : h) / 2)));
       } else { // tilted: its bounding box rests on the face
         const R = T && own ? matMul(T, own) : T || own; if (R) spec.rot = rotOf(R); else delete spec.rot;
         spec.p = placeCenter(hit, mid ? [0, 0, 0] : ext(spec), sink);
       }
       spec.kind = st.hole ? 'hole' : 'solid'; spec.color = st.active; spec.parent = st.hole && target && target.kind === 'solid' ? target.id : null;
-      st.aim = spec;
+      const note = adjust ? adjust(spec, hit, target) : '';
+      const extra = kids && !st.hole ? kids(spec, up) : [];
+      st.aim = spec; st.aimKids = extra;
       const all = [spec, ...mirroredSpecs(spec)]; // the shape and, with symmetry on, its twins
-      setGhost(JSON.stringify(all), g => all.forEach(s => ghostSolid(g, geoOf(s), st.hole ? HOLE_RED : doc.palette[st.active])));
+      setGhost(JSON.stringify([all, extra]), g => { all.forEach(s => ghostSolid(g, geoOf(s), st.hole ? HOLE_RED : doc.palette[st.active])); extra.forEach(s => ghostSolid(g, geoOf(s), HOLE_RED, 0.6)); });
       const sz = sizePrinter(ext(spec));
-      return [sizeText(spec, sz), st.hole ? 'carves' : spec.wall ? `hollow, ${fmtLen(spec.wall)} ${unitLabel()} wall` : '', tiltTip()];
+      return [sizeText(spec, sz), note || (st.hole ? 'carves' : spec.wall ? `hollow, ${fmtLen(spec.wall)} ${unitLabel()} wall` : ''), tiltTip()];
     },
-    primary() { if (st.aim) addPart(st.aim); },
+    primary() { if (st.aim) addPart(st.aim, st.aimKids || []); },
     secondary() { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); }
   };
 }

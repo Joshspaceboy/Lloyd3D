@@ -3,7 +3,10 @@
 // To add a shape: add an entry to SHAPES (its part type goes in model.js and geom.js; its sizes in st.dims).
 // The newer shapes take their sizes from st.dims[id]; hollow (st.hollow) applies to every solid shape.
 import { makePlaceTool } from './place.js';
-import { st } from '../state.js';
+import { st, prefs } from '../state.js';
+import { doc, AX, matFromTo, rotOf } from '../model.js';
+import { gearModule, gearCentres, screwWidest } from '../mech.js';
+import { fmtLen, unitLabel } from '../units.js';
 import { invalidateGhost } from '../view.js';
 import { emit } from '../events.js';
 import { r3 } from '../units.js';
@@ -11,7 +14,7 @@ import { scaleFactor } from './shared.js';
 import { textSize } from '../text.js';
 
 export const SHAPES = [
-  { id: 'box', name: 'Box', spec: () => ({ type: 'box', s: st.box.slice() }), hint: 'Left click places a box on the face you aim at. Right click deletes the part you aim at. R turns it 90°.',
+  { id: 'box', name: 'Box', spec: () => ({ type: 'box', s: st.box.slice(), ...(st.boxR > 0 ? { rr: st.boxR } : {}) }), hint: 'Left click places a box on the face you aim at. Right click deletes the part you aim at. R turns it 90°. Rounded edges rounds every edge and corner.',
     icon: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"/>' },
   { id: 'cyl', name: 'Cylinder', spec: () => ({ type: 'cyl', d: st.cyl.d, h: st.cyl.h, axis: st.cyl.axis }), hint: 'Left click places a cylinder. On a wall it points out of the wall. Right click deletes.',
     icon: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/>' },
@@ -38,15 +41,23 @@ export const SHAPES = [
     icon: '<rect x="4" y="7" width="16" height="10" rx="4"/><path d="M4 12h16" opacity=".5"/>' },
   { id: 'text', name: 'Text', spec: () => { const d = st.dims.text, q = { type: 'text', txt: d.txt, font: d.font, fs: d.fs, h: d.h, al: d.al }; q.ms = textSize(q) || [10, d.h, 10]; if (d.turn) q.rot = [0, 90 * d.turn, 0]; return q; },
     hint: 'Left click places text: it stands on the face you aim at, letters upright. Add mode embosses it; Carve mode (H) debosses it into the part. R turns it 90°.',
-    icon: '<path d="M5 5h14M12 5v14M9 19h6"/>' }
+    icon: '<path d="M5 5h14M12 5v14M9 19h6"/>' },
+  { id: 'gear', name: 'Gear', spec: () => { const g = st.dims.gear; return { type: 'gear', n: g.n, d: r3(g.m * (g.n + 2)), h: g.h, axis: g.axis, ph: 0, ...(g.bore.k !== 'none' ? { bore: { ...g.bore } } : {}) }; },
+    hint: 'Left click places a spur gear (involute teeth). Aim beside another gear of the same module and it snaps to the right distance, its teeth lined up to mesh. The bore takes the printer fit.',
+    icon: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>' },
+  { id: 'standoff', name: 'Standoff', spec: () => { const s = st.dims.standoff; return { type: 'cyl', d: s.d, h: s.h, axis: s.axis }; },
+    hint: 'Left click places a standoff: a boss with a screw hole (heat-set insert, self-tap or clearance) in one click.',
+    icon: '<path d="M8 21V8h8v13"/><path d="M6 21h12"/><path d="M12 8v9" stroke-dasharray="2 2"/>' }
 ];
+// the mechanical shapes that are never hollowed
+const SOLID_ONLY = ['gear', 'standoff'];
 const dims = id => JSON.parse(JSON.stringify(st.dims[id]));
 const sized = id => { const q = { type: id, ...dims(id) }; delete q.turn; return q; };
 // the spec of the active shape, hollowed when the panel says so (tubes are always hollow; holes never are)
 function specOf() {
   const q = shapeById(st.shape).spec();
   if (st.hole) { delete q.wall; delete q.open; }
-  else if (st.shape !== 'tube' && st.hollow.wall > 0) { q.wall = st.hollow.wall; if (st.hollow.open !== 'none') q.open = st.hollow.open; }
+  else if (st.shape !== 'tube' && !SOLID_ONLY.includes(st.shape) && st.hollow.wall > 0) { q.wall = st.hollow.wall; if (st.hollow.open !== 'none') q.open = st.hollow.open; }
   return q;
 }
 export const shapeById = id => SHAPES.find(s => s.id === id) || SHAPES[0];
@@ -54,7 +65,36 @@ export const shapeById = id => SHAPES.find(s => s.id === id) || SHAPES[0];
 export function setShape(id) { st.shape = shapeById(id).id; invalidateGhost(); emit('ui'); }
 export function cycleShape(dir) { const i = SHAPES.findIndex(s => s.id === st.shape); setShape(SHAPES[(i + dir + SHAPES.length) % SHAPES.length].id); }
 
-const shape = makePlaceTool({ id: 'shape', name: 'Shape', hint: '', icon: '', spec: specOf });
+/* the mesh helper: a gear placed beside another gear of the same module and axis (and overlapping it along the axis)
+   moves to the right distance from it (plus the printer fit, as backlash), and its teeth turn to fall in the other's
+   gaps. PLANE: the world directions of a gear's outline x and y for each axis (as geom.js builds it). */
+const PLANE = { y: [[1, 0, 0], [0, 0, -1]], x: [[0, 1, 0], [0, 0, -1]], z: [[1, 0, 0], [0, 1, 0]] }, DEG = Math.PI / 180;
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function meshGear(spec) {
+  if (spec.type !== 'gear' || spec.rot || st.hole) return '';
+  const m = gearModule(spec.n, spec.d), A = [0, 0, 0]; A[AX.indexOf(spec.axis)] = 1; const [U, V] = PLANE[spec.axis];
+  let best = null;
+  for (const g of doc.parts) {
+    if (g.type !== 'gear' || g.kind !== 'solid' || g.rot || g.axis !== spec.axis || g.hidden || Math.abs(gearModule(g.n, g.d) - m) > 1e-3) continue;
+    const dl = spec.p.map((v, i) => v - g.p[i]), t = dot(dl, A), w = dl.map((v, i) => v - t * A[i]), dist = Math.hypot(...w), a = gearCentres(g.n, spec.n, m, prefs.fit);
+    if (dist < 1e-6 || Math.abs(t) >= (g.h + spec.h) / 2 - 0.01 || Math.abs(dist - a) > Math.max(3 * m, 0.4 * a)) continue;
+    if (!best || Math.abs(dist - a) < best.err) best = { g, w: w.map(v => v / dist), t, a, err: Math.abs(dist - a) };
+  }
+  if (!best) return '';
+  const { g, w, t, a } = best;
+  spec.p = g.p.map((v, i) => r3(v + w[i] * a + t * A[i]));
+  const th = Math.atan2(dot(w, V), dot(w, U)), f = (th - (g.ph || 0) * DEG) * g.n / (2 * Math.PI), f1 = f - Math.floor(f);
+  const ph = (th + Math.PI - (2 * Math.PI / spec.n) * (0.5 - f1)) / DEG; spec.ph = r3(((ph % 360) + 360) % 360);
+  return `meshes with the ${g.n}-tooth gear: centres ${fmtLen(a)} ${unitLabel()} apart`;
+}
+// a standoff's screw hole: the boss's full height, entered from its top (up = the way the boss stands out)
+function standoffHole(spec, up) {
+  if (st.shape !== 'standoff') return [];
+  const so = st.dims.standoff, q = { type: 'screw', kind: 'hole', m: so.m, head: so.head, h: spec.h, d: screwWidest(so.m, so.head), axis: 'y', p: spec.p.slice(), color: 0 };
+  const R = matFromTo([0, 1, 0], up); if (!(R[0] === 1 && R[4] === 1 && R[8] === 1)) q.rot = rotOf(R);
+  return [q];
+}
+const shape = makePlaceTool({ id: 'shape', name: 'Shape', hint: '', icon: '', spec: specOf, adjust: meshGear, kids: standoffHole });
 Object.defineProperties(shape, {
   sub: { get: () => shapeById(st.shape).name + (st.hole ? ' · carve' : '') },
   hint: { get: () => shapeById(st.shape).hint + ' Alt+scroll resizes it. Press or hold the Shape key to change shape. Carve (H) turns the shape into a cutter that takes a chunk out of what you aim at.' },

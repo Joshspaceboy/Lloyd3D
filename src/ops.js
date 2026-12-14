@@ -9,6 +9,7 @@ import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
+import { SCREWS, HEADS, screwWidest, nutSpan } from './mech.js';
 
 const undoS = [], redoS = [];
 const changed = () => emit('changed');
@@ -27,7 +28,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(q => fn(q).map(r3)); if (k !== 1) { if (n.size) n.size = r3(n.size * k); if (n.r) n.r = r3(n.r * k); } return n; }); // texture layers (texture.js) follow the same way
@@ -87,16 +88,21 @@ function syncAfter(beforeJson) {
   const changedIds = doc.parts.filter(p => p.sym && prev.has(p.id) && JSON.stringify(prev.get(p.id)) !== JSON.stringify(p)).map(p => p.id);
   syncFrom(changedIds.sort((a, b) => (b === st.sel) - (a === st.sel)));
 }
-export function addPart(spec) {
+// adds a part (and its mirror twins); kids are holes placed with it (a standoff's screw hole), attached to it
+export function addPart(spec, kids = []) {
   commit(() => {
-    const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; doc.parts.push(p); selectOnly(p.id);
-    const c = st.sym.c.slice(), copies = activeFlips().map(f => ({ f, q: mirrorP(p.p, f, c) })).filter(({ q }) => q.some((v, i) => v !== p.p[i]));
-    if (!copies.length) return;
-    p.sym = p.id; p.mir = [1, 1]; p.symc = c;
-    copies.forEach(({ f }) => {
-      const q = { id: doc.nextId++, parent: p.parent != null ? twinOf(p.parent, f, c) : null, sym: p.id, mir: f, symc: c };
-      copyShape(q, p, f, c); doc.parts.push(q);
-    });
+    const put = (spec, parent) => {
+      const p = JSON.parse(JSON.stringify(spec)); p.id = doc.nextId++; if (parent != null) p.parent = parent; doc.parts.push(p);
+      const c = st.sym.c.slice(), copies = activeFlips().map(f => ({ f, q: mirrorP(p.p, f, c) })).filter(({ q }) => q.some((v, i) => v !== p.p[i]));
+      if (!copies.length) return p;
+      p.sym = p.id; p.mir = [1, 1]; p.symc = c;
+      copies.forEach(({ f }) => {
+        const q = { id: doc.nextId++, parent: p.parent != null ? twinOf(p.parent, f, c) : null, sym: p.id, mir: f, symc: c };
+        copyShape(q, p, f, c); doc.parts.push(q);
+      });
+      return p;
+    };
+    const p = put(spec); selectOnly(p.id); kids.forEach(k => put(k, p.id));
   });
 }
 // where the twins of a part about to be placed would go (for the ghost preview); excludes copies on the plane
@@ -244,6 +250,54 @@ export function resizePart(id, v) {
   const p = partById(id); if (!p || p.type === 'poly') return; const bb = bbox(p);
   if (p.rot) return commit(() => { delete v.axis; setSize(p, v); });
   commit(() => { setSize(p, v); const e = ext(p); p.p = [r3(bb.min[0] + e[0] / 2), r3(bb.min[1] + e[1] / 2), r3(bb.max[2] - e[2] / 2)]; });
+}
+/* the mechanical kit's settings on parts: a gear's teeth, module (its tip Ø follows), bore and teeth turn; a screw
+   hole's or nut trap's size, head or style, nut depth, slot length and depth (its entry stays where it is); a box's
+   rounded edges; whether a plain hole takes the printer fit */
+const entryOff = q => { const w = axisRot(q.axis, [q.type === 'nut' ? -nutSpan(q).cx : 0, q.h / 2, 0]); return q.rot ? matVec(rotMat(q.rot), w) : w; };
+export function setMech(ids, v) {
+  const ps = ids.map(partById).filter(p => p && !p.locked); if (!ps.length) return emit('toast', 'That part is locked');
+  commit(() => ps.forEach(p => {
+    if (p.type === 'gear') {
+      const m = v.module > 0 ? v.module : p.d / (p.n + 2);
+      if (v.n >= 6 && v.n <= 300) p.n = Math.round(v.n);
+      if (v.module > 0 || v.n) p.d = r3(m * (p.n + 2));
+      if (v.ph !== undefined && isFinite(v.ph)) p.ph = r3(v.ph);
+      if (v.bore) { if (v.bore.k === 'none' || !(v.bore.d > 0)) delete p.bore; else p.bore = { k: v.bore.k, d: r3(v.bore.d) }; }
+    }
+    if (p.type === 'screw' || p.type === 'nut') {
+      const E = p.p.map((x, i) => x + entryOff(p)[i]);
+      if (SCREWS[v.m]) p.m = v.m;
+      if (p.type === 'screw' && HEADS[v.head]) p.head = v.head;
+      if (p.type === 'nut' && ['pocket', 'drop', 'slot'].includes(v.style)) p.style = v.style;
+      if (p.type === 'nut' && v.at >= 0) p.at = r3(v.at);
+      if (p.type === 'nut' && v.sl > 0) p.sl = r3(v.sl);
+      if (v.h > 0) p.h = r3(v.h);
+      if (p.type === 'screw') p.d = screwWidest(p.m, p.head);
+      p.p = E.map((x, i) => r3(x - entryOff(p)[i]));
+    }
+    if (p.type === 'box' && v.rr !== undefined) { if (v.rr > 0) p.rr = r3(Math.min(v.rr, ...p.s.map(x => x / 2))); else delete p.rr; }
+    if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }
+  }));
+}
+/* a test-fit card: a plate with holes for a 6 mm peg at five fits (labelled), and the peg. Print it, push the peg into
+   each hole, and set Printer fit to the snuggest one it still slides into. */
+export const TEST_FITS = [0.1, 0.15, 0.2, 0.25, 0.3];
+export function addTestFit() {
+  commit(() => {
+    const id = () => doc.nextId++, plate = { id: id(), type: 'box', kind: 'solid', s: [68, 4, 24], rr: 1, p: [0, 2, 0], color: st.active, parent: null };
+    doc.parts.push(plate);
+    TEST_FITS.forEach((f, i) => {
+      const x = -26 + 13 * i;
+      doc.parts.push({ id: id(), type: 'cyl', kind: 'hole', d: r3(6 + 2 * f), h: 6, axis: 'y', p: [x, 2, -3], color: 0, parent: plate.id });
+      const t = { type: 'text', kind: 'hole', txt: f.toFixed(2), font: 'montserrat', fs: 3, h: 1.2, al: 'c', color: 0, parent: plate.id };
+      t.ms = textSize(t) || [8, 1.2, 3]; t.p = [x, 4, 6.5]; t.id = id(); doc.parts.push(t);
+    });
+    const peg = { id: id(), type: 'cyl', kind: 'solid', d: 6, h: 12, axis: 'y', p: [44, 6, 0], color: st.active, parent: null };
+    doc.parts.push(peg);
+    st.selSet = new Set([plate.id, peg.id]); st.sel = plate.id; st.comps = [];
+  });
+  emit('toast', 'Test-fit card added: print it, push the peg into each hole, and set Printer fit to the snuggest one it still slides into');
 }
 // take a part's stretch off (model.js sc): it goes back to the round shape its sizes describe
 export function clearStretch(id) {

@@ -19,6 +19,7 @@ import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
+import { SCREWS, screwOf, gearModule, HEADS } from './mech.js';
 import { cachedGeo } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
@@ -357,8 +358,18 @@ export function syncPanel() {
   setLen('hw', st.hollow.wall); setVal('hop', st.hollow.open); $('hop').disabled = !(st.hollow.wall > 0);
   $('pivBase').classList.toggle('on', st.pivot !== 'centre'); $('pivMid').classList.toggle('on', st.pivot === 'centre');
   syncTextFields('tx', st.dims.text);
+  // the mechanical shapes and rounded box
+  setLen('bR', st.boxR);
+  const ge = st.dims.gear; setVal('geN', ge.n); setVal('geM', ge.m); setLen('geH', ge.h); setVal('geBk', ge.bore.k); setLen('geBd', ge.bore.d); setVal('geAx', ge.axis); $('geBd').disabled = ge.bore.k === 'none';
+  $('geNote').textContent = `Tip Ø ${fmtLenU(ge.m * (ge.n + 2))}, pitch Ø ${fmtLenU(ge.m * ge.n)}. Gears mesh when their modules match.`;
+  const so = st.dims.standoff; setVal('soM', String(so.m)); setVal('soHead', so.head); setLen('soD', so.d); setLen('soH', so.h); setVal('soAx', so.axis);
   $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
+  const D = st.drill; document.querySelectorAll('#dKind button').forEach(b => b.classList.toggle('on', b.dataset.v === D.kind)); document.querySelectorAll('#dStyle button').forEach(b => b.classList.toggle('on', b.dataset.v === D.style));
+  $('dPlainF').hidden = D.kind !== 'plain'; $('dScrewF').hidden = D.kind === 'plain'; $('dHeadL').hidden = D.kind !== 'screw'; $('dNutF').hidden = D.kind !== 'nut'; $('dAtF').hidden = D.kind !== 'nut' || D.style === 'pocket'; $('dSlL').hidden = D.style !== 'slot';
+  $('dFit').checked = D.fit; setVal('dM', String(D.m)); setVal('dHead', D.head); setLen('dAt', D.at); setLen('dSl', D.sl);
+  { const S = screwOf(D.m); $('dNote').textContent = D.kind === 'plain' ? (D.fit ? `Holes take the printer fit (${fmtLenU(prefs.fit)} all round, set under Printer).` : 'Exactly the Ø typed, no fit.') : D.kind === 'nut' ? `M${D.m} nut: ${fmtLen(S.af)} across the flats, ${fmtLen(S.nutH)} thick, with a ${fmtLen(S.clear)} clearance hole; the printer fit is added.` : D.head === 'tap' ? `A ${fmtLen(S.tap)} pilot: the screw cuts its own thread (no fit).` : D.head === 'insert' ? `A ${fmtLen(S.ins)} hole for the insert (${fmtLen(S.insL)} long), plus the printer fit.` : `${fmtLen(S.clear)} clearance${D.head === 'bore' ? `, head ${fmtLen(S.head)} × ${fmtLen(S.headH)} deep` : D.head === 'sink' ? `, countersunk to ${fmtLen(S.sink)}` : ''}, plus the printer fit.`; }
+  setLen('prFit', prefs.fit);
   setLen('prLine', prefs.line); setLen('prLayer', prefs.layer);
   syncTexture();
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
@@ -419,6 +430,19 @@ export function syncPanel() {
     if (Array.isArray(p.s) || ['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) { const s = sizePrinter(['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type) ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
+    // the mechanical kit: a gear's teeth, a screw hole's or nut trap's settings, a box's rounded edges, a hole's fit
+    const mech = !multi && ['gear', 'screw', 'nut'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
+    $('pMechF').hidden = !(mech || (!multi && p.type === 'box') || plainHole);
+    if (!$('pMechF').hidden) {
+      $('pGearF').hidden = $('pBoreF').hidden = p.type !== 'gear'; $('pScrewF').hidden = p.type !== 'screw' && p.type !== 'nut'; $('psHeadL').hidden = p.type !== 'screw'; $('psStyleL').hidden = p.type !== 'nut';
+      $('pNutF').hidden = p.type !== 'nut' || p.style === 'pocket'; $('psSlL').hidden = p.style !== 'slot'; $('pRoundF').hidden = p.type !== 'box' && !plainHole;
+      $('prr').parentElement.hidden = p.type !== 'box'; $('pFitL').hidden = !plainHole; if (plainHole) $('pFit').checked = !!p.fit;
+      if (p.type === 'box') setLen('prr', p.rr || 0);
+      if (p.type === 'gear') { setVal('pgN', p.n); setVal('pgM', +gearModule(p.n, p.d).toFixed(4)); setVal('pgPh', p.ph || 0); setVal('pgBk', p.bore ? p.bore.k : 'none'); setLen('pgBd', p.bore ? p.bore.d : 5); $('pgBd').disabled = !p.bore; }
+      if (p.type === 'screw' || p.type === 'nut') { setVal('psM', String(p.m)); setVal('psHead', p.head || 'clear'); setVal('psStyle', p.style || 'pocket'); setLen('psH', p.h); setLen('psAt', p.at || 0); setLen('psSl', p.sl || 10); }
+      $('pMechNote').textContent = p.type === 'gear' ? `Module ${+gearModule(p.n, p.d).toFixed(4)}: pitch Ø ${fmtLenU(gearModule(p.n, p.d) * p.n)}.${p.bore ? ` The bore takes the printer fit (${fmtLenU(prefs.fit)}).` : ''}` : p.type === 'screw' ? (p.head === 'tap' ? 'Self-tapping: no fit.' : `Takes the printer fit (${fmtLenU(prefs.fit)} all round).`) : p.type === 'nut' ? `Takes the printer fit (${fmtLenU(prefs.fit)} all round).` : '';
+    }
+    if (mech && p.type !== 'gear') $('pCylF').hidden = true; // screw holes and nut traps are set by their own fields
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
@@ -618,6 +642,43 @@ export function bindPanel() {
     syncPanel();
   };
   ['gw', 'gd', 'gh', 'ge', 'ad', 'ah', 'aax', 'ad2', 'aw'].forEach(id => $(id).onchange = dimsIn);
+  // rounded box, gear, standoff
+  $('bR').onchange = () => { const r = lenField('bR', st.boxR); if (r >= 0) st.boxR = Math.min(r, ...st.box.map(v => v / 2)); syncPanel(); };
+  const gearIn = () => {
+    const g = st.dims.gear, n = Math.round(num('geN')), m = num('geM'), h = lenField('geH', g.h), bd = lenField('geBd', g.bore.d);
+    if (n >= 6 && n <= 300) g.n = n; if (m >= 0.3) g.m = m; if (h > 0) g.h = h; g.bore = { k: $('geBk').value, d: bd > 0 ? bd : g.bore.d }; g.axis = $('geAx').value; syncPanel();
+  };
+  ['geN', 'geM', 'geH', 'geBk', 'geBd', 'geAx'].forEach(id => $(id).onchange = gearIn);
+  const screwOpts = Object.keys(SCREWS).map(Number).sort((a, b) => a - b).map(m => `<option value="${m}">M${m}</option>`).join('');
+  ['soM', 'dM', 'psM'].forEach(id => { $(id).innerHTML = screwOpts; });
+  const soIn = () => {
+    const s = st.dims.standoff, d = lenField('soD', s.d), h = lenField('soH', s.h), m = +$('soM').value, head = $('soHead').value, changed = m !== s.m || head !== s.head;
+    s.m = m; s.head = head; if (h > 0) s.h = h; s.axis = $('soAx').value;
+    if (changed) { const S = screwOf(m); s.d = Math.round(((head === 'insert' ? S.ins : head === 'tap' ? S.tap : S.clear) + 4) * 2) / 2; } // a boss 2 mm thick round its hole
+    else if (d > 0) s.d = d;
+    syncPanel();
+  };
+  ['soM', 'soHead', 'soD', 'soH', 'soAx'].forEach(id => $(id).onchange = soIn);
+  // drill: the kind of hole, and each kind's settings
+  $('dKind').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.drill.kind = b.dataset.v; syncPanel(); emit('ui'); };
+  $('dStyle').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.drill.style = b.dataset.v; syncPanel(); emit('ui'); };
+  $('dFit').onchange = () => { st.drill.fit = $('dFit').checked; syncPanel(); emit('ui'); };
+  $('dM').onchange = () => { st.drill.m = +$('dM').value; if (st.drill.head === 'insert') st.drill.depth = Math.round((screwOf(st.drill.m).insL + 1) * 10) / 10; syncPanel(); emit('ui'); };
+  $('dHead').onchange = () => { const h = $('dHead').value; if (h === 'insert' && st.drill.head !== 'insert') st.drill.depth = Math.round((screwOf(st.drill.m).insL + 1) * 10) / 10; st.drill.head = h; syncPanel(); emit('ui'); };
+  $('dAt').onchange = () => { const v = lenField('dAt', st.drill.at); if (v >= 0) st.drill.at = v; syncPanel(); };
+  $('dSl').onchange = () => { const v = lenField('dSl', st.drill.sl); if (v > 0) st.drill.sl = v; syncPanel(); };
+  // printer fit and the test-fit card
+  $('prFit').onchange = () => { const v = lenField('prFit', prefs.fit); if (v !== null && v >= 0 && v <= 2) { prefs.fit = v; emit('prefs'); } syncPanel(); };
+  $('testFit').onclick = () => ops.addTestFit();
+  // a selected part's mechanical settings
+  const mechIn = () => {
+    const p = partById(st.sel); if (!p) return;
+    if (p.type === 'gear') ops.setMech([p.id], { n: Math.round(num('pgN')), module: num('pgM'), ph: num('pgPh'), bore: { k: $('pgBk').value, d: lenField('pgBd', p.bore ? p.bore.d : 5) } });
+    else if (p.type === 'screw' || p.type === 'nut') ops.setMech([p.id], { m: +$('psM').value, head: $('psHead').value, style: $('psStyle').value, h: lenField('psH', p.h), at: lenField('psAt', p.at || 0), sl: lenField('psSl', p.sl || 10) });
+    else if (p.type === 'box') ops.setMech([p.id], { rr: lenField('prr', p.rr || 0) });
+    else ops.setMech([p.id], { fit: $('pFit').checked });
+  };
+  ['pgN', 'pgM', 'pgPh', 'pgBk', 'pgBd', 'psM', 'psHead', 'psStyle', 'psH', 'psAt', 'psSl', 'prr', 'pFit'].forEach(id => $(id).onchange = mechIn);
   $('hw').onchange = () => { const w = lenField('hw', st.hollow.wall); if (w >= 0) st.hollow.wall = w; syncPanel(); };
   $('hop').onchange = () => { st.hollow.open = $('hop').value; syncPanel(); };
   $('pivBase').onclick = () => { st.pivot = 'base'; syncPanel(); };

@@ -32,6 +32,7 @@ on('paint:live', view.paintLive);
 on('beforeview', () => { if (st.held) cancelHold(); });
 on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
 on('prefs', io.savePrefs);
+on('prefs', () => { if (geomEngine.setFit(prefs.fit)) refresh(); }); // the printer fit changes holes, nut traps and bores
 on('saveProject', io.saveProject);
 on('saveSelection', () => io.saveSelection(ui.selParts()));
 on('openProject', () => document.getElementById('openFile').click());
@@ -94,7 +95,7 @@ async function start(hot) {
   const d = validDoc(hot) ? hot : io.loadSaved() || sample();
   await io.loadSavedMeshes(d); // imported meshes come back from the browser's database before the first draw
   replaceDoc(d);
-  io.loadPrefs(TOOLS.map(t => t.id));
+  io.loadPrefs(TOOLS.map(t => t.id)); geomEngine.setFit(prefs.fit);
   if (matchMedia('(pointer:coarse)').matches) { st.cursorMode = true; document.getElementById('coarse').hidden = false; }
   ui.buildBar(); ui.buildPalette(); ui.bindPanel(); bindInput(); camera.resize(); refresh(); camera.applyFlyCam(); ui.syncPanel();
   requestAnimationFrame(loop);

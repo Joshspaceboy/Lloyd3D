@@ -217,6 +217,16 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape" class="shapes" id="shapePick" aria-label="Shape"></div>
     <div data-for="shape-box">
       <div class="f3"><label class="fl">Width X<input class="inp" id="bw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="bd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="bh" type="number" step="any" min="0.1"></label></div>
+      <div class="f2"><label class="fl" title="Round every edge and corner by this radius (0 = sharp). Covers most fillet needs"><span>Rounded edges <span class="u">mm</span></span><input class="inp" id="bR" type="number" step="any" min="0"></label></div>
+    </div>
+    <div data-for="shape-gear" id="gearShapeF">
+      <div class="f3"><label class="fl" title="How many teeth">Teeth<input class="inp" id="geN" type="number" step="1" min="6" max="300"></label><label class="fl" title="Tooth size: gears only mesh with gears of the same module. Tip Ø = module × (teeth + 2)">Module<input class="inp" id="geM" type="number" step="0.1" min="0.3"></label><label class="fl"><span>Thick <span class="u">mm</span></span><input class="inp" id="geH" type="number" step="any" min="0.5"></label></div>
+      <div class="f3"><label class="fl">Bore<select class="inp" id="geBk"><option value="none">None</option><option value="round">Round</option><option value="d">D-shaft</option><option value="hex">Hex</option></select></label><label class="fl" title="The bore's Ø (across the flats for hex); the printer fit is added"><span>Bore Ø <span class="u">mm</span></span><input class="inp" id="geBd" type="number" step="any" min="0.5"></label><label class="fl">Axis<select class="inp" id="geAx"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+      <p class="hint" id="geNote"></p>
+    </div>
+    <div data-for="shape-standoff" id="soShapeF">
+      <div class="f2"><label class="fl">Screw<select class="inp" id="soM"></select></label><label class="fl">Hole<select class="inp" id="soHead"><option value="insert">Heat-set insert</option><option value="tap">Self-tap</option><option value="clear">Clearance</option></select></label></div>
+      <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="soD" type="number" step="any" min="1"></label><label class="fl"><span>Height <span class="u">mm</span></span><input class="inp" id="soH" type="number" step="any" min="0.5"></label><label class="fl">Axis<select class="inp" id="soAx"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
     </div>
     <div data-for="shape-cyl">
       <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="cd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="ch" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="cax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
@@ -297,8 +307,18 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <p class="hint" id="scNote">Select parts to scale them.</p>
     </div>
     <div data-for="drill">
-      <label class="fl" style="margin-bottom:6px">Preset<select class="inp" id="dp"></select></label>
-      <div class="f2"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
+      <div class="seg seg3" id="dKind" role="group" aria-label="Hole"><button data-v="plain" title="A round hole of any size">Plain</button><button data-v="screw" title="A hole sized for a metric screw: clearance, counterbore, countersink, heat-set insert or self-tap">Screw</button><button data-v="nut" title="A hex pocket that holds a nut, with the screw's hole through it">Nut trap</button></div>
+      <div id="dPlainF">
+        <label class="fl" style="margin:6px 0">Preset<select class="inp" id="dp"></select></label>
+        <div class="f2"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="dd" type="number" step="any" min="0.1"></label><label class="fl" title="Adds the printer fit all round, so a part of this Ø slides in"><span>Printer fit</span><input type="checkbox" id="dFit"></label></div>
+      </div>
+      <div id="dScrewF" class="f2"><label class="fl">Screw<select class="inp" id="dM"></select></label><label class="fl" id="dHeadL">Head<select class="inp" id="dHead"><option value="clear">Clearance</option><option value="bore">Counterbore</option><option value="sink">Countersink</option><option value="insert">Heat-set insert</option><option value="tap">Self-tap</option></select></label></div>
+      <div id="dNutF">
+        <div class="seg seg3" id="dStyle" role="group" aria-label="Nut trap"><button data-v="pocket" title="The nut sinks in from the face you drill">Pocket</button><button data-v="drop" title="The nut sits below the face, with a hex shaft to drop it in">Drop-in</button><button data-v="slot" title="The nut sits below the face; it slides in from the side through a slot (R turns the slot)">Side slot</button></div>
+        <div class="f2" id="dAtF"><label class="fl" title="How far below the face the nut sits"><span>Nut depth <span class="u">mm</span></span><input class="inp" id="dAt" type="number" step="any" min="0"></label><label class="fl" id="dSlL" title="How far the slot runs out to the side (make it reach the part's edge)"><span>Slot length <span class="u">mm</span></span><input class="inp" id="dSl" type="number" step="any" min="1"></label></div>
+      </div>
+      <div class="f2"><label class="fl">Depth (0 = through)<input class="inp" id="ddep" type="number" step="any" min="0"></label></div>
+      <p class="hint" id="dNote"></p>
     </div>
     <div data-for="paint face brush spray" class="seg" id="pmRow"><button id="pmColour" title="Paint filament colours">Colour</button><button id="pmTex" title="Paint 3D textures: relief pushed out of or cut into the surface">Texture</button></div>
     <div data-for="paint face brush spray" id="texF" hidden>
@@ -352,6 +372,14 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="f3"><label class="fl">X min<input class="inp" id="px" type="number" step="any"></label><label class="fl">Y min<input class="inp" id="py" type="number" step="any"></label><label class="fl">Z min<input class="inp" id="pz" type="number" step="any"></label></div>
     <div class="f3" id="pBoxF"><label class="fl">Width X<input class="inp" id="pw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="pd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="ph" type="number" step="any" min="0.1"></label></div>
     <div class="f3" id="pCylF"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="pdia" type="number" step="any" min="0.1"></label><label class="fl"><span id="phhL">Height</span><input class="inp" id="phh" type="number" step="any" min="0.1"></label><label class="fl">Axis<select class="inp" id="pax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
+    <div id="pMechF">
+      <div class="f3" id="pGearF"><label class="fl">Teeth<input class="inp" id="pgN" type="number" step="1" min="6" max="300"></label><label class="fl">Module<input class="inp" id="pgM" type="number" step="0.05" min="0.3"></label><label class="fl" title="Turns the teeth about the axis (degrees), to line them up with another gear">Turn teeth °<input class="inp" id="pgPh" type="number" step="1"></label></div>
+      <div class="f2" id="pBoreF"><label class="fl">Bore<select class="inp" id="pgBk"><option value="none">None</option><option value="round">Round</option><option value="d">D-shaft</option><option value="hex">Hex</option></select></label><label class="fl"><span>Bore Ø <span class="u">mm</span></span><input class="inp" id="pgBd" type="number" step="any" min="0.5"></label></div>
+      <div class="f3" id="pScrewF"><label class="fl">Screw<select class="inp" id="psM"></select></label><label class="fl" id="psHeadL">Head<select class="inp" id="psHead"><option value="clear">Clearance</option><option value="bore">Counterbore</option><option value="sink">Countersink</option><option value="insert">Heat-set insert</option><option value="tap">Self-tap</option></select></label><label class="fl" id="psStyleL">Nut<select class="inp" id="psStyle"><option value="pocket">Pocket</option><option value="drop">Drop-in</option><option value="slot">Side slot</option></select></label><label class="fl"><span>Depth <span class="u">mm</span></span><input class="inp" id="psH" type="number" step="any" min="0.5"></label></div>
+      <div class="f2" id="pNutF"><label class="fl"><span>Nut depth <span class="u">mm</span></span><input class="inp" id="psAt" type="number" step="any" min="0"></label><label class="fl" id="psSlL"><span>Slot length <span class="u">mm</span></span><input class="inp" id="psSl" type="number" step="any" min="1"></label></div>
+      <div class="f2" id="pRoundF"><label class="fl" title="Round every edge and corner (0 = sharp)"><span>Rounded edges <span class="u">mm</span></span><input class="inp" id="prr" type="number" step="any" min="0"></label><label class="fl" id="pFitL" title="This hole grows by the printer fit all round"><span>Printer fit</span><input type="checkbox" id="pFit"></label></div>
+      <p class="hint" id="pMechNote"></p>
+    </div>
     <div class="f3" id="pRotF"><label class="fl">Rotate X °<input class="inp" id="prx" type="number" step="5"></label><label class="fl">Rotate Y °<input class="inp" id="pry" type="number" step="5"></label><label class="fl">Rotate Z °<input class="inp" id="prz" type="number" step="5"></label></div>
     <div id="pTextF">
       <label class="fl">Text<textarea class="inp txt" id="ptxTxt" rows="2" spellcheck="false" aria-label="Text"></textarea></label>
@@ -443,7 +471,8 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <p id="warn"></p>
     <div class="btns"><button class="btn" id="showHidden" hidden>Show hidden parts</button></div>
     <p class="hint">Saving, opening and exporting print files are in the File menu, top left.</p>
-    <h2>Printer <small>what textures are checked against</small></h2>
+    <h2>Printer <small>fit, line width and layer height</small></h2>
+    <div class="f2"><label class="fl" title="Clearance added all round to screw holes, nut traps, gear bores, pegs and fit holes, and between meshing gears, so parts that should slide do"><span>Printer fit <span class="u">mm</span></span><input class="inp" id="prFit" type="number" step="0.05" min="0" max="2"></label><button class="btn" id="testFit" title="Adds a card with holes at five fits and a peg: print it and use the snuggest hole the peg still slides into">Add a test-fit card</button></div>
     <div class="f2"><label class="fl" title="Your nozzle's line width (usually about the nozzle size)"><span>Line width <span class="u">mm</span></span><input class="inp" id="prLine" type="number" step="any" min="0.1" max="2"></label><label class="fl" title="The layer height you print at"><span>Layer height <span class="u">mm</span></span><input class="inp" id="prLayer" type="number" step="any" min="0.04" max="1"></label></div>
     <p class="hint">Textures warn when a feature is thinner than this printer can lay down, so what you model can print.</p>
     <h2>Bed size <small><span class="u">mm</span></small></h2>

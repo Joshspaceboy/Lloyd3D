@@ -1,0 +1,94 @@
+// mech: the mechanical kit's shapes as plain numbers (no three.js, no model): spur gear outlines with involute teeth,
+// gear bores, screw-hole profiles and nut-trap pieces. geom.js builds parts from them; the Shape tool's mesh helper
+// uses gearMesh. All lengths mm; fit = the printer fit (clearance) added where a part must slide over or into another.
+
+const PA = 20 * Math.PI / 180; // pressure angle
+const inv = a => Math.tan(a) - a;
+
+// a gear's module: its tip Ø is m × (n + 2)
+export const gearModule = (n, d) => d / (n + 2);
+// the distance between the centres of two meshing gears (same module), plus the fit as backlash
+export const gearCentres = (n1, n2, m, fit = 0) => m * (n1 + n2) / 2 + fit;
+
+/* the outline of a spur gear (n teeth, tip Ø d) as [x, y] points counter-clockwise, its first tooth centred on angle
+   ph (degrees). Involute flanks from the base circle (or the root, whichever is larger) to the tip; below the base
+   circle the flank runs straight in to the root circle; the root and tip are short arcs. */
+export function gearOutline(n, d, ph = 0, steps = 6) {
+  const m = gearModule(n, d), rp = m * n / 2, rb = rp * Math.cos(PA), ra = rp + m, rf = Math.max(rp - 1.25 * m, m * 0.5), r0 = Math.max(rb, rf);
+  const half = Math.PI / (2 * n) + inv(PA); // half the tooth's angle at the base circle, measured as involute offset
+  const psi = r => half - inv(Math.acos(Math.min(1, rb / r))); // half the tooth's angle at radius r
+  const tipHalf = Math.max(0.002, psi(ra)), out = [], at = (r, a) => out.push([r * Math.cos(a), r * Math.sin(a)]);
+  for (let i = 0; i < n; i++) {
+    const c = ph * Math.PI / 180 + 2 * Math.PI * i / n, gap = 2 * Math.PI / n;
+    // root arc from the middle of the gap before this tooth to the foot of its right flank
+    const foot = c - psi(r0), prevFoot = c - gap + psi(r0);
+    for (let k = 0; k <= 2; k++) at(rf, prevFoot + (foot - prevFoot) * (0.5 + k / 4));
+    if (r0 > rf + 1e-6) at(rf, foot);
+    // right flank up the involute (angle grows smaller as r grows, so the tooth narrows)
+    for (let k = 0; k <= steps; k++) { const r = r0 + (ra - r0) * k / steps; at(r, c - Math.max(psi(r), tipHalf)); }
+    for (let k = 1; k < 3; k++) at(ra, c - tipHalf + 2 * tipHalf * k / 3);
+    for (let k = steps; k >= 0; k--) { const r = r0 + (ra - r0) * k / steps; at(r, c + Math.max(psi(r), tipHalf)); }
+    if (r0 > rf + 1e-6) at(rf, c + psi(r0));
+    const nextFoot = c + gap - psi(r0), here = c + psi(r0);
+    for (let k = 0; k <= 1; k++) at(rf, here + (nextFoot - here) * (k + 1) / 4);
+  }
+  return out.filter((q, i) => { const p = out[(i + out.length - 1) % out.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-6; });
+}
+/* a bore through a gear (or a hub): k 'round' (Ø d), 'd' (a D-shaft, Ø d with one flat a tenth of d deep) or 'hex'
+   (d across the flats), grown by the fit. Points counter-clockwise; empty when there is no bore. */
+export function boreOutline(b, fit = 0, segs = 48) {
+  if (!b || !b.k || b.k === 'none' || !(b.d > 0)) return [];
+  const r = b.d / 2 + fit;
+  if (b.k === 'hex') { const R = r / Math.cos(Math.PI / 6); return Array.from({ length: 6 }, (_, i) => { const a = Math.PI / 6 + i * Math.PI / 3; return [R * Math.cos(a), R * Math.sin(a)]; }); }
+  const pts = Array.from({ length: segs }, (_, i) => { const a = 2 * Math.PI * i / segs; return [r * Math.cos(a), r * Math.sin(a)]; });
+  if (b.k !== 'd') return pts;
+  const flat = r - b.d * 0.1; // the flat is on the +x side
+  return pts.map(([x, y]) => x > flat ? [flat, Math.max(-Math.sqrt(Math.max(0, r * r - flat * flat)), Math.min(Math.sqrt(Math.max(0, r * r - flat * flat)), y))] : [x, y])
+    .filter((q, i, a) => i === 0 || Math.abs(q[0] - a[i - 1][0]) > 1e-9 || Math.abs(q[1] - a[i - 1][1]) > 1e-9);
+}
+
+/* screw holes, standard metric sizes (mm): clearance hole, self-tapping pilot, heat-set insert Ø and length, socket
+   head Ø and height (counterbore), countersunk head Ø (90°), hex nut across the flats and thickness */
+export const SCREWS = {
+  2: { clear: 2.4, tap: 1.7, ins: 3.2, insL: 4, head: 3.8, headH: 2, sink: 4.4, af: 4, nutH: 1.6 },
+  2.5: { clear: 2.9, tap: 2.1, ins: 3.6, insL: 5.7, head: 4.5, headH: 2.5, sink: 5.5, af: 5, nutH: 2 },
+  3: { clear: 3.4, tap: 2.5, ins: 4, insL: 5.7, head: 5.5, headH: 3, sink: 6.7, af: 5.5, nutH: 2.4 },
+  4: { clear: 4.5, tap: 3.3, ins: 5.6, insL: 8.1, head: 7, headH: 4, sink: 9, af: 7, nutH: 3.2 },
+  5: { clear: 5.5, tap: 4.2, ins: 6.4, insL: 9.5, head: 8.5, headH: 5, sink: 11.2, af: 8, nutH: 4 },
+  6: { clear: 6.6, tap: 5, ins: 8, insL: 12.7, head: 10, headH: 6, sink: 13.4, af: 10, nutH: 5 },
+  8: { clear: 9, tap: 6.8, ins: 10, insL: 12.7, head: 13, headH: 8, sink: 17.9, af: 13, nutH: 6.5 }
+};
+export const screwOf = m => SCREWS[m] || SCREWS[3];
+export const HEADS = { clear: 'clearance', bore: 'counterbore', sink: 'countersink', insert: 'heat-set insert', tap: 'self-tap' };
+// the screw hole's own Ø (before the fit) and how much fit it takes (a self-tapping hole bites, so none)
+export const screwHoleD = (S, head) => head === 'insert' ? S.ins : head === 'tap' ? S.tap : S.clear;
+/* a screw hole as a profile [r, y] to turn about its axis, bottom to top, h deep with its entry (the head end) at
+   y = +h/2: the hole, then a counterbore (head Ø, head height) or a 90° countersink at the top */
+export function screwProfile(m, head, h, fit = 0) {
+  const S = screwOf(m), f = head === 'tap' ? 0 : fit, rs = screwHoleD(S, head) / 2 + f, top = h / 2, bot = -h / 2, out = [[0, bot], [rs, bot]];
+  if (head === 'bore') { const rb = S.head / 2 + f, yb = Math.max(bot + 0.2, top - S.headH - f); out.push([rs, yb], [rb, yb], [rb, top]); }
+  else if (head === 'sink') { const rk = S.sink / 2 + f, yk = Math.max(bot + 0.2, top - (rk - rs)); out.push([rs, yk], [rk, top]); }
+  else out.push([rs, top]);
+  out.push([0, top]); return out;
+}
+// a screw hole's widest Ø (before the fit)
+export const screwWidest = (m, head) => { const S = screwOf(m); return head === 'bore' ? S.head : head === 'sink' ? S.sink : screwHoleD(S, head); };
+
+/* a nut trap in its own frame, entry at y = +h/2: the nut's hex (across the flats af, corners on ±z so a flat faces
+   +x) and the screw's clearance hole through, h deep. Style 'pocket': the nut sinks in from the face; 'drop': the
+   nut sits at mm below the face with a hex shaft above it to drop it in; 'slot': it sits at mm below the face with a
+   slot sl mm long out along +x to slide it in. Pieces are { k: 'hex' | 'cyl' | 'box', ... } with y0..y1 spans;
+   x0..x1 = how far it reaches along x (so geom.js can centre it). */
+export function nutPieces(q, fit = 0) {
+  const S = screwOf(q.m), af = S.af + 2 * fit, ac = af * 2 / Math.sqrt(3), t = S.nutH + fit, top = q.h / 2, bot = -q.h / 2;
+  const at = q.style === 'pocket' ? 0 : Math.max(0, q.at || 0), y1 = top - at, y0 = Math.max(bot, y1 - t);
+  const out = [{ k: 'cyl', r: S.clear / 2 + fit, y0: bot, y1: top }, { k: 'hex', ac, y0, y1: q.style === 'drop' ? top : y1 }];
+  const reach = q.style === 'slot' ? Math.max(af / 2, q.sl || 0) : af / 2;
+  if (q.style === 'slot') out.push({ k: 'box', x0: 0, x1: reach, w: af, y0, y1 });
+  return { pieces: out, x0: -af / 2, x1: reach };
+}
+// the box a nut trap fills along its own x, y, z (before the fit), and how far its hex centre sits from the middle along x
+export function nutSpan(q) {
+  const S = screwOf(q.m), ac = S.af * 2 / Math.sqrt(3), x1 = q.style === 'slot' ? Math.max(S.af / 2, q.sl || 0) : S.af / 2;
+  return { e: [x1 + S.af / 2, q.h, ac], cx: (x1 - S.af / 2) / 2 };
+}

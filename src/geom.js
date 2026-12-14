@@ -17,9 +17,15 @@ import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } 
 import { applyTexture } from './texture.js';
 import { emit } from './events.js';
 import { creased } from './crease.js';
+import { gearOutline, boreOutline, screwProfile, nutPieces, nutSpan } from './mech.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
+/* the printer fit (prefs.fit, set by main.js): screw holes, nut traps and gear bores grow by it when built, and so does
+   a hole carrying fit (a plain hole drilled with Printer fit on) */
+let FIT = 0.2;
+export const setFit = v => { const f = Math.max(0, +v || 0), changed = f !== FIT; FIT = f; return changed; }; // true when it changed
+const MECH = ['gear', 'screw', 'nut'];
 
 // geometry of one primitive part, in world space; grow enlarges it slightly (used for cutters)
 export function geoOf(p, grow = 0) {
@@ -31,6 +37,7 @@ export function geoOf(p, grow = 0) {
   else if (p.type === 'extrude') g = sweepGeo(p, grow);
   else if (p.type === 'revolve') g = revolveGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
+  else if (p.type === 'box' && p.rr > 0) g = roundedBox(p.s.map(v => v + grow), p.rr);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
   else if (!['cyl', 'prism'].includes(p.type)) {
     g = shapeGeo(p);
@@ -39,7 +46,8 @@ export function geoOf(p, grow = 0) {
     if (p.sc) g.scale(...p.sc); // stretched (model.js)
   } else {
     // prisms: an n-sided cylinder with flat faces; cylinders: smooth with enough segments for printing
-    g = new THREE.CylinderGeometry(p.d / 2 + grow / 2, p.d / 2 + grow / 2, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
+    const fd = p.kind === 'hole' && p.fit ? FIT : 0; // a hole with fit is wider by the fit all round
+    g = new THREE.CylinderGeometry(p.d / 2 + grow / 2 + fd, p.d / 2 + grow / 2 + fd, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
     if (p.type === 'prism') { g = g.toNonIndexed(); g.computeVertexNormals(); }
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
@@ -280,15 +288,75 @@ function shapeGeo(p) {
     return revolve(L > 1e-6 ? prof : prof.filter((_, i) => i !== k + 1), n);
   }
   if (p.type === 'torus') { const R = (p.d - p.t) / 2, rt = p.t / 2; return revolve(Array.from({ length: 2 * k }, (_, i) => { const a = 2 * Math.PI * i / (2 * k); return [R + rt * Math.cos(a), rt * Math.sin(a)]; }), n, true); }
+  if (p.type === 'screw') return revolve(screwProfile(p.m, p.head, p.h, FIT), segs(p.d || 6));
+  if (p.type === 'gear' || p.type === 'nut') return mechGeo(p);
   throw new Error('unknown part type ' + p.type);
+}
+/* gears and nut traps: their pieces (mech.js) joined in the engine, around the origin along y; built once per shape
+   (the newest 64 kept). Without the engine, a gear shows as a plain disc and a nut trap as its pieces overlapping. */
+const mechBase = new Map();
+function mechGeo(p) {
+  const key = JSON.stringify([p.type, p.n, p.d, p.h, p.bore, p.ph, p.m, p.style, p.at, p.sl, FIT]); let base = mechBase.get(key);
+  if (!base) {
+    base = M ? mechManifold(p) : null;
+    if (!base) { // no engine yet: something of the right size
+      if (p.type === 'gear') base = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)).toNonIndexed();
+      else { const { e } = nutSpan(p); base = new THREE.BoxGeometry(...e).toNonIndexed(); }
+    }
+    mechBase.set(key, base); if (mechBase.size > 64) { const old = mechBase.keys().next().value; mechBase.get(old).dispose(); mechBase.delete(old); }
+  }
+  return base.clone();
+}
+// a 2D outline (points [x, y], the second along the part's own -z) pulled along y from y0 to y1, as a Manifold
+function pulled(pts, y0, y1) {
+  const cs = new M.CrossSection([pts], 'Positive'), ex = cs.extrude(y1 - y0); cs.delete();
+  const r = ex.rotate([-90, 0, 0]); ex.delete(); const t = r.translate([0, y0, 0]); r.delete(); return t;
+}
+function mechManifold(p) {
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    let u;
+    if (p.type === 'gear') {
+      let cs = track(new M.CrossSection([gearOutline(p.n, p.d, p.ph || 0)], 'Positive'));
+      const b = boreOutline(p.bore, FIT); if (b.length) cs = track(cs.subtract(track(new M.CrossSection([b], 'Positive'))));
+      const ex = track(cs.extrude(p.h)); u = track(track(ex.rotate([-90, 0, 0])).translate([0, -p.h / 2, 0]));
+    } else { // nut trap: the pieces joined, then centred on its box along x
+      const { pieces, x0, x1 } = nutPieces(p, FIT), ring = (r, n, a0 = 0) => Array.from({ length: n }, (_, i) => { const a = a0 + 2 * Math.PI * i / n; return [r * Math.cos(a), r * Math.sin(a)]; });
+      const parts = pieces.map(q => track(q.k === 'cyl' ? pulled(ring(q.r, 32), q.y0, q.y1) : q.k === 'hex' ? pulled(ring(q.ac / 2, 6, Math.PI / 2), q.y0, q.y1) : pulled([[q.x0, -q.w / 2], [q.x1, -q.w / 2], [q.x1, q.w / 2], [q.x0, q.w / 2]], q.y0, q.y1)));
+      u = track(track(M.Manifold.union(parts)).translate([-(x0 + x1) / 2, 0, 0]));
+    }
+    const out = u.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3);
+    for (let k = 0; k < n; k++) { v[k * 3] = vp[k * np]; v[k * 3 + 1] = vp[k * np + 1]; v[k * 3 + 2] = vp[k * np + 2]; }
+    return creasedMesh(v, out.triVerts, Math.PI / 6);
+  } catch (e) { console.warn('Could not build the ' + p.type, e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
+/* a box with rounded edges and corners (rr mm): the hull of a ball at each corner, shaded smooth over the rounds */
+const roundBase = new Map();
+function roundedBox(s, rr) {
+  const r = Math.max(0.01, Math.min(rr, ...s.map(v => v / 2 - 0.005))), key = JSON.stringify([s, r]); let base = roundBase.get(key);
+  if (!base) {
+    const k = Math.max(3, Math.min(10, Math.round(r * 1.5))), pts = []; // segments per quarter round
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const c = [sx * (s[0] / 2 - r), sy * (s[1] / 2 - r), sz * (s[2] / 2 - r)];
+      for (let i = 0; i <= k; i++) { const a = Math.PI / 2 * i / k; for (let j = 0; j <= k; j++) { const b = Math.PI / 2 * j / k; pts.push([c[0] + sx * r * Math.cos(a) * Math.cos(b), c[1] + sy * r * Math.sin(a), c[2] + sz * r * Math.cos(a) * Math.sin(b)]); } }
+    }
+    if (M) {
+      const h = M.Manifold.hull(pts);
+      try { const out = h.getMesh(), np = out.numProp, vp = out.vertProperties, n = vp.length / np, v = new Float32Array(n * 3); for (let q = 0; q < n; q++) { v[q * 3] = vp[q * np]; v[q * 3 + 1] = vp[q * np + 1]; v[q * 3 + 2] = vp[q * np + 2]; } base = creasedMesh(v, out.triVerts, Math.PI / 5); }
+      finally { h.delete(); }
+    } else { base = new ConvexGeometry(pts.map(w => new V3(...w))); base.deleteAttribute('uv'); }
+    roundBase.set(key, base); if (roundBase.size > 64) { const old = roundBase.keys().next().value; roundBase.get(old).dispose(); roundBase.delete(old); }
+  }
+  return base.clone();
 }
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', ...MECH].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
-  if (Array.isArray(q.s)) q.s = q.s.map(v => v - 2 * w);
+  if (Array.isArray(q.s)) { q.s = q.s.map(v => v - 2 * w); if (q.rr) q.rr = Math.max(0, q.rr - w); }
   else if (p.type === 'torus') { q.t -= 2 * w; return q.t > 0.1 ? q : null; }
   else { q.d -= 2 * w; q.h -= 2 * w; if (p.type === 'cone') q.d2 = Math.max(0, (p.d2 || 0) - 2 * w); }
   if ((q.s && q.s.some(v => v <= 0.1)) || q.d <= 0.1 || q.h <= 0.1) return null;
@@ -439,7 +507,8 @@ function cutPart(p, hs, tri) {
   return { geo, slots };
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
-const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist];
+const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
+  q.rr, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

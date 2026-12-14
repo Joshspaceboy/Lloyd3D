@@ -1,5 +1,6 @@
 // model: the document. Plain JSON parts, palette and version. The single source of truth.
 // Only ops.js changes it (through commit). Other modules read it.
+import { HEADS, screwWidest, nutSpan } from './mech.js';
 export const AX = 'xyz';
 import { outlinePoint } from './sweep.js';
 export const SAVE_VERSION = 1;
@@ -104,10 +105,20 @@ export const ROUND = ['cyl', 'prism'];
 // colour number); triangles without a colour use the part's own slot.
 // Optional on a cone, torus or capsule: sc = [sx, sy, sz], a stretch along the part's own x, y, z (before rot), so an
 // oval ring or a flattened cone is exact. Sizes (d, d2, h, t) are before the stretch.
+// The mechanical kit (mech.js): a gear (type gear, a spur gear with involute teeth) has n teeth, d = its tip Ø (its
+// module is d / (n + 2), so scaling it keeps it a proper gear), h thick along its axis, optional bore { k: 'round' |
+// 'd' | 'hex' | 'none', d } (Ø, or across the flats of a hex) and ph = degrees its teeth are turned about its axis.
+// A screw hole (type screw, a hole) is for a metric screw m (mech.SCREWS): head 'clear', 'bore' (counterbore), 'sink'
+// (countersink), 'insert' (heat-set insert) or 'tap' (self-tapping), h deep, entered at its own +y end (d = its widest
+// Ø, for show). A nut trap (type nut, a hole) holds a hex nut m: style 'pocket', 'drop' or 'slot' (at = mm below the
+// face for drop and slot, sl = slot length out along its own +x), with the screw's clearance hole through, h deep,
+// entered at its own +y end. Screw holes (but self-tapping ones), nut traps and gear bores grow by the printer fit when
+// built; any other hole does too when it carries fit (true). A box may carry rr: rounded edges, radius mm.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
-export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule'];
+export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw', 'nut'];
 export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
+  gear: `${p.n}-tooth gear`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
   mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
@@ -157,6 +168,8 @@ function extBase(p) {
   if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) return sclAbs(p, p.ms);
   if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
+  if (p.type === 'screw') { const D = screwWidest(p.m, p.head); return axisRot(p.axis, [D, p.h, D]).map(Math.abs); }
+  if (p.type === 'nut') return axisRot(p.axis, nutSpan(p).e).map(Math.abs);
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
   const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
 }

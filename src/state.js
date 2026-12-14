@@ -3,7 +3,8 @@ import * as THREE from 'three';
 
 export const st = {
   tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
-  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0 },
+  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0, kind: 'plain', fit: true, m: 3, head: 'clear', style: 'pocket', at: 3, sl: 20, turn: 0 }, // kind plain/screw/nut; fit: plain holes grow by the printer fit; m, head: screw holes; style, at, sl, turn (R): nut traps
+  boxR: 0, // Shape tool: rounded edges for the next box (radius mm, 0 = sharp)
   scale: 1, view: 'fly', sel: null, overhang: false, active: 0,
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
   held: null, measure: [], cursorMode: false, aim: null,
@@ -13,7 +14,9 @@ export const st = {
   dims: { sphere: { s: [20, 20, 20] }, cone: { d: 20, d2: 0, h: 20, axis: 'y' }, torus: { d: 30, t: 8, axis: 'y' }, wedge: { s: [20, 10, 20], turn: 0 },
     pyramid: { s: [20, 15, 20] }, tube: { d: 20, h: 20, axis: 'y', wall: 2 }, capsule: { d: 10, h: 30, axis: 'y' },
     supersphere: { s: [20, 20, 20], e: 0.4 }, superellipse: { s: [20, 10, 20], e: 0.4 },
-    text: { txt: 'Lloyd3D', font: 'montserrat', fs: 10, h: 2, al: 'c', turn: 0 } },
+    text: { txt: 'Lloyd3D', font: 'montserrat', fs: 10, h: 2, al: 'c', turn: 0 },
+    gear: { n: 20, m: 1, h: 6, axis: 'y', bore: { k: 'round', d: 5 } }, // module m (tip Ø = m × (n + 2))
+    standoff: { m: 3, head: 'insert', d: 8, h: 8, axis: 'y' } },
   hollow: { wall: 0, open: 'top' }, // Shape tool: hollow what you place (wall mm, 0 = solid; open 'top', 'both' or 'none')
   pivot: 'base',     // Shape and Line tools: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there
   // Line tool: settings for the next line (part fields, model.js) and the line being drawn: { pts (world), pth, nrm }
