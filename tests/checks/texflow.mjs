@@ -2,7 +2,9 @@
 // Brick; Flow (an axis of the part, or out from the clicked point); the Comb; their settings and printer checks
 export default async ({ page, L, wait, at, click, select, check }) => {
   const near = (a, b, e = 0.05) => Math.abs(a - b) < e;
-  const setTex = async (tex, shape = "type: 'box', s: [30, 20, 30]") => { await L(`(() => { const d = __lloyd.doc(); d.parts = [{ id: 1, ${shape}, kind: 'solid', p: [0, 10, 0], color: 0, parent: null, tex: ${JSON.stringify(tex)} }]; d.nextId = 2; __lloyd.redraw(); })()`); await wait(300); };
+  // textures build in the background: wait until the part's texture is back
+  const waitBuilt = async () => { const t = Date.now(); while (Date.now() - t < 10000) { if (!(await L('__lloyd.texBusy() || (__lloyd.geomCache(1) || {}).pending'))) return; await wait(50); } };
+  const setTex = async (tex, shape = "type: 'box', s: [30, 20, 30]") => { await L(`(() => { const d = __lloyd.doc(); d.parts = [{ id: 1, ${shape}, kind: 'solid', p: [0, 10, 0], color: 0, parent: null, tex: ${JSON.stringify(tex)} }]; d.nextId = 2; __lloyd.redraw(); })()`); await waitBuilt(); };
   const info = () => L('JSON.stringify(__lloyd.solidInfo(1))').then(JSON.parse);
   const pts = () => L('JSON.stringify(Array.from(__lloyd.geomCache(1).geo.attributes.position.array).map(v => Math.round(v * 1000) / 1000))').then(JSON.parse);
   const sig = P => { let s = 0; for (let k = 0; k < P.length; k++) s += P[k] * ((k % 7) + 1); return s; }; // a fingerprint of the surface

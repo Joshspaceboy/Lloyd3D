@@ -327,7 +327,8 @@ const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth 
 
 /* the whole job. input: { pos (Float32Array, welded world points), loc (the same points in the part's own frame), idx
    (Uint32Array), slots (per triangle, or null), layers, light (Light preview), Rt (the part's turn, world -> own frame,
-   9 numbers, or null), inHole (world x, y, z -> true inside a hole, or null) }.
+   9 numbers, or null), inHole (world x, y, z -> true inside a hole, or null) or hole (a flag per triangle, 1 = part of
+   a hole's wall, worked out by the caller: how the background worker gets it) }.
    output: { pos (Float32Array), idx (Uint32Array), slots, info: { tris, detail, coarse (the detail was raised to stay
    under MAX_TRIS) } } or null when nothing is textured.
 
@@ -337,7 +338,7 @@ const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth 
    own height in by how much it covers the point (Strength × the soft edge), the eraser blending back to nothing.
    The result fades out over a feature's width at sharp edges, where regions end and next to holes and downward faces
    that are kept smooth. */
-export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, own = 0 }) {
+export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, hole, own = 0 }) {
   const Q = Array.from(pos), P = Array.from(loc), T = Array.from(idx), nt0 = T.length / 3, NL = layers.length, fn = [0, 0, 0];
   if (!layers.some(textures) && !layers.some(strands)) return null;
   const nrm = new Float32Array(nt0 * 3), area = new Float64Array(nt0);
@@ -349,6 +350,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
     let cx = 0, cy = 0, cz = 0; for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; cx += Q[v]; cy += Q[v + 1]; cz += Q[v + 2]; }
     if (inHole(cx / 3 + nrm[t * 3] * 0.05, cy / 3 + nrm[t * 3 + 1] * 0.05, cz / 3 + nrm[t * 3 + 2] * 0.05)) Hole[t] = 1;
   }
+  if (hole && layers.some(L => L.holes !== false)) for (let t = 0; t < nt0; t++) Hole[t] = hole[t] ? 1 : 0;
   const kept = (L, t) => (L.down !== false && Down[t]) || (L.holes !== false && Hole[t]); // this layer leaves triangle t smooth
   // regions: a bit per Bucket / Face layer (the first 30)
   const bit = layers.map((L, li) => REGION(L.t) && li < 30 ? 1 << li : 0), Mask = new Array(nt0).fill(0);

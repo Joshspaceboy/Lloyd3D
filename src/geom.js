@@ -15,6 +15,8 @@ import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
 import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } from './sweep.js';
 import { applyTexture } from './texture.js';
+import { emit } from './events.js';
+import { creased } from './crease.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -231,28 +233,9 @@ function placeBase(p, base, grow) {
   if (sc[0] * sc[1] * sc[2] < 0) for (const a of [g.attributes.position.array, g.attributes.normal.array]) for (let k = 0; k < a.length; k += 9) for (let j = 3; j < 6; j++) { const t = a[k + j]; a[k + j] = a[k + j + 3]; a[k + j + 3] = t; } // mirrored: turn the triangles round
   return g;
 }
-// an indexed mesh as separate triangles whose corner normals are smooth across gentle bends and sharp across
-// creases over 30° (what toCreasedNormals does, but straight from the shared corners, so a million triangles take a
-// fraction of a second): each corner averages the faces round its corner that bend less than 30° (or crease) from its own face
-function creasedMesh(v, ix, crease = Math.PI / 6) {
-  const nt = ix.length / 3, nv = v.length / 3, fn = new Float32Array(nt * 3), fu = new Float32Array(nt * 3), cos = Math.cos(crease);
-  for (let t = 0; t < nt; t++) {
-    const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3, ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
-    const x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx, L = Math.hypot(x, y, z) || 1;
-    fn[t * 3] = x; fn[t * 3 + 1] = y; fn[t * 3 + 2] = z; fu[t * 3] = x / L; fu[t * 3 + 1] = y / L; fu[t * 3 + 2] = z / L; // area-weighted and unit
-  }
-  const start = new Uint32Array(nv + 1); for (let k = 0; k < ix.length; k++) start[ix[k] + 1]++;
-  for (let k = 0; k < nv; k++) start[k + 1] += start[k];
-  const fill = start.slice(0, nv), faces = new Uint32Array(ix.length); for (let k = 0; k < ix.length; k++) faces[fill[ix[k]]++] = (k / 3) | 0;
-  const pos = new Float32Array(nt * 9), nor = new Float32Array(nt * 9);
-  for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) {
-    const vi = ix[t * 3 + j], o = t * 9 + j * 3; pos[o] = v[vi * 3]; pos[o + 1] = v[vi * 3 + 1]; pos[o + 2] = v[vi * 3 + 2];
-    let x = 0, y = 0, z = 0;
-    for (let q = start[vi]; q < start[vi + 1]; q++) { const f = faces[q]; if (fu[f * 3] * fu[t * 3] + fu[f * 3 + 1] * fu[t * 3 + 1] + fu[f * 3 + 2] * fu[t * 3 + 2] > cos) { x += fn[f * 3]; y += fn[f * 3 + 1]; z += fn[f * 3 + 2]; } }
-    const L = Math.hypot(x, y, z) || 1; nor[o] = x / L; nor[o + 1] = y / L; nor[o + 2] = z / L;
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); return g;
-}
+// an indexed mesh as separate triangles with smooth corner normals that stay sharp across creases (crease.js)
+function creasedMesh(v, ix, crease = Math.PI / 6) { const { pos, nor } = creased(v, ix, crease); return shadedGeo(pos, nor); }
+const shadedGeo = (pos, nor) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); return g; };
 
 /* the newer shapes, built around the origin (round ones along y). Smooth shapes are rings of points closed with a point
    at each end, so they are watertight with no slivers. */
@@ -650,7 +633,16 @@ function furOn(p, r) {
   } catch (e) { console.warn('Fur strands failed; showing the part without them', e); return null; }
   finally { keep.forEach(o => o.delete()); }
 }
+// a texture built now (export, and when workers can't run): the inputs, applyTexture, the finished surface
 function textureOn(p, geo, slots, hs, light) {
+  const job = texJob(p, geo, slots, hs, light);
+  try { return finishTexture(p, applyTexture(job)); }
+  catch (e) { console.warn('Texture failed; showing the part without it', e); return null; }
+}
+/* what applyTexture needs, as plain arrays (so it can go to the background worker): the welded surface in world and
+   own-frame points, the slots, the layers (a picture texture with its decoded grey picture; one not decoded yet is
+   left out until view.js has made it) and a flag per triangle for hole walls (worked out here, where the holes are) */
+function texJob(p, geo, slots, hs, light) {
   const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
   const m = mergeVertices(w, 1e-5); w.dispose();
   const pos = m.attributes.position.array, idx = m.index.array, n = pos.length / 3, loc = new Float32Array(pos.length), R = p.rot ? rotMat(p.rot) : null;
@@ -659,17 +651,71 @@ function textureOn(p, geo, slots, hs, light) {
     if (R) { loc[k * 3] = R[0] * x + R[3] * y + R[6] * z; loc[k * 3 + 1] = R[1] * x + R[4] * y + R[7] * z; loc[k * 3 + 2] = R[2] * x + R[5] * y + R[8] * z; }
     else { loc[k * 3] = x; loc[k * 3 + 1] = y; loc[k * 3 + 2] = z; }
   }
-  const Rt = R ? [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] : null, inHole = inHoleTest(hs);
-  try {
-    // a picture texture gets its decoded grey picture, and waits (left out) until view.js has made it
-    const layers = p.tex.flatMap(L => L.type !== 'picture' || L.t === 'erase' || L.t === 'comb' ? [L] : greys.has(L.img) ? [{ ...L, pic: greys.get(L.img) }] : []);
-    const r = applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, own: p.color || 0 }); m.dispose();
-    if (!r) return null;
-    if (r.extra && (r.extra.tabs.length || r.extra.walls.length)) { const s = furOn(p, r); if (s) return s; }
-    return { geo: creasedMesh(r.pos, r.idx, BLEND_CREASE), slots: r.slots, info: r.info };
-  } catch (e) { console.warn('Texture failed; showing the part without it', e); return null; }
-  finally { if (inHole) inHole.dispose(); }
+  const Rt = R ? [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] : null;
+  const layers = p.tex.flatMap(L => L.type !== 'picture' || L.t === 'erase' || L.t === 'comb' ? [L] : greys.has(L.img) ? [{ ...L, pic: greys.get(L.img) }] : []);
+  const nt = idx.length / 3, hole = new Uint8Array(nt), inHole = layers.some(L => L.holes !== false) ? inHoleTest(hs) : null;
+  if (inHole) {
+    try {
+      for (let t = 0; t < nt; t++) { // just outside the middle of each triangle
+        const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+        const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const L = Math.hypot(nx, ny, nz) || 1; nx /= L; ny /= L; nz /= L;
+        if (inHole((pos[a] + pos[b] + pos[c]) / 3 + nx * 0.05, (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3 + ny * 0.05, (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3 + nz * 0.05)) hole[t] = 1;
+      }
+    } finally { inHole.dispose(); }
+  }
+  const job = { pos: Float32Array.from(pos), loc, idx: Uint32Array.from(idx), slots: slots ? Uint8Array.from(slots) : null, layers, light, Rt, hole, own: p.color || 0, crease: BLEND_CREASE };
+  m.dispose(); return job;
 }
+// applyTexture's result as the part's surface: fur strands joined on, or the moved surface shaded smooth
+function finishTexture(p, r) {
+  if (!r) return null;
+  if (r.extra && (r.extra.tabs.length || r.extra.walls.length)) { const s = furOn(p, r); if (s) return s; }
+  if (r.shaded) return { geo: shadedGeo(r.shaded.pos, r.shaded.nor), slots: r.slots, info: r.info }; // shaded in the worker
+  return { geo: creasedMesh(r.pos, r.idx, BLEND_CREASE), slots: r.slots, info: r.info };
+}
+
+/* textures built in background workers (texworker.js, bundled as text by the build), so the page keeps drawing while
+   a texture is worked out. view.js asks solidGeo for `later`: the part keeps showing what it had (its old texture, or
+   the plain part the first time) until the result is back, then everything redraws. A newer change to the part stops
+   its old job. Without workers (none bundled, or the page forbids them) textures build straight away, as before. */
+const WORKER_SRC = typeof __TEXWORKER__ === 'string' ? __TEXWORKER__ : null;
+let workerUrl = null, noWorkers = !WORKER_SRC || typeof Worker === 'undefined', running = 0;
+const jobs = new Map(), queue = []; // part id -> { key, job, w (its worker while running), done, r (the result) }
+const MAX_JOBS = Math.max(1, Math.min(4, ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2) - 1));
+function stopJob(id) {
+  const j = jobs.get(id); if (!j) return;
+  j.stopped = true; if (j.w) { j.w.terminate(); j.w = null; running--; }
+  const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1);
+  jobs.delete(id); pump();
+}
+function workersFailed(why) { // build on the page from now on
+  console.warn('Background texture building is unavailable here; textures build on the page', why);
+  noWorkers = true; for (const id of [...jobs.keys()]) if (!jobs.get(id).done) stopJob(id); queue.length = 0; emit('redraw');
+}
+function startJob(id, key, job) {
+  stopJob(id);
+  const j = { key, job, w: null, done: false, r: null, t0: performance.now() }; jobs.set(id, j); queue.push(j); pump();
+}
+function pump() {
+  while (running < MAX_JOBS && queue.length && !noWorkers) {
+    const j = queue.shift();
+    try { workerUrl = workerUrl || URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })); j.w = new Worker(workerUrl); }
+    catch (e) { workersFailed(e); return; }
+    running++;
+    const end = () => { if (j.w) { j.w.terminate(); j.w = null; running--; } };
+    j.w.onmessage = e => {
+      if (j.stopped) return; end();
+      if (e.data.err) console.warn('Texture failed; showing the part without it', e.data.err);
+      j.r = e.data.err ? null : e.data.r; j.done = true; j.ms = performance.now() - j.t0; emit('redraw'); pump();
+    };
+    j.w.onerror = e => { if (e && e.preventDefault) e.preventDefault(); if (j.stopped) return; end(); workersFailed(e && e.message); };
+    const bufs = [j.job.pos.buffer, j.job.loc.buffer, j.job.idx.buffer, j.job.hole.buffer]; if (j.job.slots) bufs.push(j.job.slots.buffer);
+    j.w.postMessage({ job: j.job }, bufs); j.job = null;
+  }
+}
+// how many textures are being built in the background (for the HUD and tests)
+export const texBusy = () => [...jobs.values()].filter(j => !j.done).length;
 // a partner's own cut surface (before any blend of its own, so two blended parts don't wait on each other)
 const bases = new Map(); // part id -> { key, geo }
 function baseOf(q, qholes) {
@@ -683,7 +729,8 @@ function baseOf(q, qholes) {
 // a solid part with every overlapping hole cut out, and its smooth blend with its partners ([{ part, holes }], the
 // solids it touches, found by the caller: model.blendPartners); cached until any of them change
 // light = the Light preview for textured parts (export builds full detail)
-export function solidGeo(p, holes, partners = [], light = false) {
+// later = a texture may be built in the background (view.js); export and the rest build it straight away
+export function solidGeo(p, holes, partners = [], light = false, later = false) {
   const hs = holesOn(p, holes), blend = M && p.blend > 0 && partners.length ? partners : null;
   const pk = blend ? blend.map(({ part: q, holes: qh }) => [q.id, shapeKey(q), holesOn(q, qh).map(shapeKey)]) : 0;
   const tex = p.tex && p.tex.length ? [p.tex, !!light, p.tex.map(L => L.img ? greys.has(L.img) : 0), p.tex.some(L => L.cols) ? p.color : 0] : 0; // a picture's grey once it is ready; the part's colour under colours by height
@@ -697,26 +744,38 @@ export function solidGeo(p, holes, partners = [], light = false) {
     const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);
     c.geo.computeBoundingBox(); c.geo.computeBoundingSphere(); c.at = p.p.slice(); c.key = key; c.moved = true; return c;
   }
+  const j = tex ? jobs.get(p.id) : null;
+  if (later && c && j && j.key === key && !j.done && !noWorkers) return c; // still building: keep showing what it had
   let { geo, slots } = cutPart(p, hs, tri), blended = false;
   if (blend) {
     const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
     if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
   }
-  let texInfo = null;
-  if (tex) { const t = textureOn(p, geo, slots, hs, light); if (t) { geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; } } // after holes and blend, before twist (a twisted part twists its texture)
+  let texInfo = null, pending = false;
+  if (tex) { // after holes and blend, before twist (a twisted part twists its texture)
+    let t = null;
+    if (j && j.key === key && j.done) { jobs.delete(p.id); t = finishTexture(p, j.r); if (t && t.info) t.info.ms = Math.round(j.ms); }
+    else if (later && !noWorkers) {
+      startJob(p.id, key, texJob(p, geo, slots, hs, light));
+      if (c) { geo.dispose(); c.pending = true; return c; } // the old surface stays until the new one is back
+      pending = true; // the first time: the plain part meanwhile
+    } else { stopJob(p.id); t = textureOn(p, geo, slots, hs, light); }
+    if (t) { geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; }
+  }
   if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
   const many = geo.attributes.position.count > 450000 || texInfo || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
-  const entry = { key, relKey, at: p.p.slice(), geo, slots, blended, texInfo, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
+  const entry = { key: pending ? 'building' : key, relKey: pending ? null : relKey, pending, at: p.p.slice(), geo, slots, blended, texInfo, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, blended || p.type === 'line' ? BLEND_CREASE * 180 / Math.PI : 25) }; // a line's round sides and a blend's seam draw no outline
   cache.set(p.id, entry); return entry;
 }
 export const cachedGeo = id => cache.get(id);
 // drop cache entries for parts that are gone or are no longer solid
 export function pruneCache(keepIds) {
   for (const id of [...cache.keys()]) if (!keepIds.has(id)) { const c = cache.get(id); c.geo.dispose(); c.edges.dispose(); cache.delete(id); }
+  for (const id of [...jobs.keys()]) if (!keepIds.has(id)) stopJob(id);
   for (const id of [...bases.keys()]) if (!keepIds.has(id)) { bases.get(id).geo.dispose(); bases.delete(id); }
 }
 
