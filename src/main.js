@@ -56,8 +56,9 @@ function tick() {
   const tip = tool.aim(hit, target) || [];
   if (hit && lastSnap && !st.drag) tip.push('snap: ' + lastSnap);
   if (st.tool !== 'measure' && st.tool !== 'refscale') view.measLine.visible = false;
-  ui.showTip(tip);
+  lastTip = tip; ui.showTip(tip);
 }
+let lastTip = []; // the tool's readout this frame (tests)
 // screen position (page pixels) of a world point
 function screenOf(p) { const c = camera.cam(); c.updateMatrixWorld(); const v = new THREE.Vector3(...p).project(c), r = view.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
 
@@ -125,7 +126,7 @@ window.__lloyd = {
     const shells = new Set(up.map((_, i) => find(i))).size;
     return { vol: +vol.toFixed(2), tris: n / 3, open, shells, blended: !!c.blended };
   },
-  ghostShown: view.ghostShown,
+  ghostShown: view.ghostShown, sectionShown: view.sectionShown, toolReadout: () => lastTip.filter(Boolean).join(' | '),
   refsShown: () => { let n = 0; view.scene.traverse(o => { if (o.isMesh && o.userData.ref) n++; }); return n; }, // reference pictures drawn
   wallLines: () => { const out = []; view.scene.traverse(o => { if (o.isLineSegments && o.parent && o.parent.children.some(c => c.userData.wall)) { const a = o.geometry.attributes.position; let v = 0, hz = 0; for (let i = 0; i < a.count; i += 2) { if (Math.abs(a.getX(i) - a.getX(i + 1)) < 1e-6) v++; else hz++; } out.push({ vertical: v, horizontal: hz }); } }); return out; }, // build-wall grid lines
   memory: () => ({ ...view.renderer.info.memory, calls: view.renderer.info.render.calls, objects: view.scene.children.length, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null }) // for leak checks

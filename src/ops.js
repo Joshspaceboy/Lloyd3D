@@ -280,6 +280,21 @@ export function setMech(ids, v) {
     if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }
   }));
 }
+/* align and distribute: selected parts (each with its holes) lined up against the selection's box along world axis a
+   (0 x, 1 y, 2 z) at its 'min', 'mid' or 'max'; or spread so the gaps between them are equal (three or more) */
+const movable = ids => { const s = new Set(ids); return ids.map(partById).filter(p => p && !p.locked && !(p.parent != null && s.has(p.parent))); };
+const shiftWithKids = (p, a, d) => { if (!d) return; p.p[a] = r3(p.p[a] + d); kids(p.id).forEach(k => { k.p[a] = r3(k.p[a] + d); }); };
+export function alignParts(ids, a, where) {
+  const ps = movable(ids); if (ps.length < 2) return emit('toast', 'Select two or more parts to line them up');
+  const G = groupBox(ps.map(p => p.id)), at = b => where === 'min' ? b.min[a] : where === 'max' ? b.max[a] : (b.min[a] + b.max[a]) / 2, t = at(G);
+  commit(() => ps.forEach(p => shiftWithKids(p, a, r3(t - at(bbox(p))))));
+}
+export function distributeParts(ids, a) {
+  const ps = movable(ids); if (ps.length < 3) return emit('toast', 'Select three or more parts to space them evenly');
+  const G = groupBox(ps.map(p => p.id)), bs = new Map(ps.map(p => [p.id, bbox(p)])), order = ps.slice().sort((p, q) => (bs.get(p.id).min[a] + bs.get(p.id).max[a]) - (bs.get(q.id).min[a] + bs.get(q.id).max[a]));
+  const total = order.reduce((s, p) => s + bs.get(p.id).max[a] - bs.get(p.id).min[a], 0), gap = (G.max[a] - G.min[a] - total) / (order.length - 1);
+  commit(() => { let x = G.min[a]; order.forEach(p => { const b = bs.get(p.id); shiftWithKids(p, a, r3(x - b.min[a])); x += b.max[a] - b.min[a] + gap; }); });
+}
 /* a test-fit card: a plate with holes for a 6 mm peg at five fits (labelled), and the peg. Print it, push the peg into
    each hole, and set Printer fit to the snuggest one it still slides into. */
 export const TEST_FITS = [0.1, 0.15, 0.2, 0.25, 0.3];

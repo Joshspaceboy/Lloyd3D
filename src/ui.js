@@ -370,6 +370,11 @@ export function syncPanel() {
   $('dFit').checked = D.fit; setVal('dM', String(D.m)); setVal('dHead', D.head); setLen('dAt', D.at); setLen('dSl', D.sl);
   { const S = screwOf(D.m); $('dNote').textContent = D.kind === 'plain' ? (D.fit ? `Holes take the printer fit (${fmtLenU(prefs.fit)} all round, set under Printer).` : 'Exactly the Ø typed, no fit.') : D.kind === 'nut' ? `M${D.m} nut: ${fmtLen(S.af)} across the flats, ${fmtLen(S.nutH)} thick, with a ${fmtLen(S.clear)} clearance hole; the printer fit is added.` : D.head === 'tap' ? `A ${fmtLen(S.tap)} pilot: the screw cuts its own thread (no fit).` : D.head === 'insert' ? `A ${fmtLen(S.ins)} hole for the insert (${fmtLen(S.insL)} long), plus the printer fit.` : `${fmtLen(S.clear)} clearance${D.head === 'bore' ? `, head ${fmtLen(S.head)} × ${fmtLen(S.headH)} deep` : D.head === 'sink' ? `, countersunk to ${fmtLen(S.sink)}` : ''}, plus the printer fit.`; }
   setLen('prFit', prefs.fit);
+  document.querySelectorAll('#measMode button').forEach(b => b.classList.toggle('on', b.dataset.v === st.measMode));
+  // section view: the cut's axis and where it is (within the bed)
+  { const S = st.section, lim = S.ax === 'x' ? [-doc.bed[0] / 2, doc.bed[0] / 2] : S.ax === 'y' ? [-doc.bed[1] / 2, doc.bed[1] / 2] : [0, doc.bed[2]];
+    $('secOn').checked = S.on; $('secF').hidden = !S.on; $('secAt').min = lim[0]; $('secAt').max = lim[1]; $('secAt').value = S.at; setLen('secAtN', S.at); $('secFlip').checked = S.flip;
+    document.querySelectorAll('#secAx button').forEach(b => b.classList.toggle('on', b.dataset.v === S.ax)); }
   setLen('prLine', prefs.line); setLen('prLayer', prefs.layer);
   syncTexture();
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
@@ -445,6 +450,7 @@ export function syncPanel() {
     if (mech && p.type !== 'gear') $('pCylF').hidden = true; // screw holes and nut traps are set by their own fields
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
+    $('alignF').hidden = ids.length < 2; $('distBtns').hidden = ids.length < 3;
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
   }
@@ -923,6 +929,16 @@ export function bindPanel() {
   $('plateReset').onclick = () => { prefs.plateColor = DEFAULT_PLATE_COLOR; viewChanged(); };
   $('showPlate').onchange = e => { prefs.showPlate = e.target.checked; viewChanged(); };
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
+  // section view: turning it on starts the cut through the middle of the parts (or the bed)
+  const secMid = ax => { const ps = doc.parts.filter(p => p.kind === 'solid' && !p.hidden).map(p => p.id); if (!ps.length) return ax === 'z' ? doc.bed[2] / 4 : 0; const b = groupBox(ps), c = toPrinter(b.min.map((v, i) => (v + b.max[i]) / 2)); return Math.round(c['xyz'.indexOf(ax)] * 10) / 10; };
+  $('secOn').onchange = e => { st.section.on = e.target.checked; if (st.section.on) st.section.at = secMid(st.section.ax); syncPanel(); emit('redraw'); };
+  $('secAx').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.section.ax = b.dataset.v; st.section.at = secMid(b.dataset.v); syncPanel(); };
+  $('secAt').oninput = () => { st.section.at = +$('secAt').value; setLen('secAtN', st.section.at); };
+  $('secAtN').onchange = () => { const v = lenField('secAtN', st.section.at); if (v !== null) st.section.at = v; syncPanel(); };
+  $('secFlip').onchange = e => { st.section.flip = e.target.checked; };
+  $('measMode').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.measMode = b.dataset.v; st.measure = []; syncPanel(); emit('ui'); };
+  $('alignBtns').onclick = e => { const b = e.target.closest('button[data-a]'); if (b) ops.alignParts(selIds(), +b.dataset.a, b.dataset.w); };
+  $('distBtns').onclick = e => { const b = e.target.closest('button[data-d]'); if (b) ops.distributeParts(selIds(), +b.dataset.d); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };
   bindFileMenu();
   // Scale tool panel: typed sizes stretch the selection's box (or scale it all with Keep proportions)

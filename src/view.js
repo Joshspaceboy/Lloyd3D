@@ -154,6 +154,7 @@ export function rebuild() {
       const pk = new THREE.Mesh(c.geo, c.slots && !pe ? paintMat : matFor(p.color));
       if (!c.geo.boundsTree) c.geo.boundsTree = new MeshBVH(c.geo, { indirect: true }); else if (c.moved) c.geo.boundsTree.refit(); c.moved = false; pk.raycast = acceleratedRaycast; pk.userData.pid = p.id; pickables.push(pk); model.add(pk);
       if (pe) { pk.visible = false; const m = new THREE.Mesh(pe.geo, paintMat); m.raycast = () => {}; model.add(m); paintMeshes.set(p.id, m); }
+      if (st.section.on) { const cap = new THREE.Mesh(c.geo, capMat); cap.raycast = () => {}; cap.userData.cap = true; model.add(cap); } // the section view's cut face
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }
     } else {
@@ -164,6 +165,7 @@ export function rebuild() {
     }
   }
   buildBed();
+  applySection();
   invalidateGhost();
 }
 
@@ -424,6 +426,31 @@ export function refHit(R) {
 /* measure line */
 export const measLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fe3ff, depthTest: false }));
 measLine.renderOrder = 11; scene.add(measLine);
-export function setMeasLine(a, b) { measLine.geometry.dispose(); measLine.geometry = new THREE.BufferGeometry().setFromPoints([a, b]); measLine.visible = true; }
+export function setMeasLine(a, b, c) { measLine.geometry.dispose(); measLine.geometry = new THREE.BufferGeometry().setFromPoints(c ? [a, b, c] : [a, b]); measLine.visible = true; }
 
-export function render(camera) { renderer.render(scene, camera); }
+/* section view (st.section): a cut plane square to a printer axis hides everything on its far side, so holes and walls
+   show. The parts' materials take the plane; each solid gets a stand-in drawn from inside (back faces) in a flat colour,
+   which shows exactly where the cut opens it, like a cut face. A thin frame marks the plane across the bed. */
+renderer.localClippingEnabled = true;
+export const secPlane = new THREE.Plane();
+const capMat = new THREE.MeshBasicMaterial({ color: 0xff7a45, side: THREE.BackSide, clippingPlanes: [secPlane] });
+const secFrame = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff7a45, transparent: true, opacity: 0.7, depthTest: false }));
+secFrame.renderOrder = 10; scene.add(secFrame);
+const SEC_NORMAL = { x: [1, 0, 0], y: [0, 0, -1], z: [0, 1, 0] }; // printer axis -> world direction
+function placeSection() {
+  const S = st.section, n = SEC_NORMAL[S.ax] || SEC_NORMAL.x, k = S.flip ? 1 : -1; // keep the side below `at` (or above, flipped)
+  secPlane.normal.set(n[0] * k, n[1] * k, n[2] * k); secPlane.constant = -k * S.at;
+  secFrame.visible = !!S.on;
+  if (!S.on) return;
+  const w = doc.bed[0] / 2, d = doc.bed[1] / 2, h = doc.bed[2], a = S.at;
+  const corners = S.ax === 'x' ? [[a, 0, -d], [a, 0, d], [a, h, d], [a, h, -d]] : S.ax === 'y' ? [[-w, 0, -a], [w, 0, -a], [w, h, -a], [-w, h, -a]] : [[-w, a, -d], [w, a, -d], [w, a, d], [-w, a, d]];
+  secFrame.geometry.dispose(); secFrame.geometry = new THREE.BufferGeometry().setFromPoints(corners.map(c => new THREE.Vector3(...c)));
+}
+// which materials the cut applies to, after a rebuild; and the caps
+function applySection() {
+  const planes = st.section.on ? [secPlane] : null;
+  model.traverse(o => { if (!o.material || o.userData.cap) return; const m = o.material; if ((m.clippingPlanes || null) !== planes) { m.clippingPlanes = planes; m.needsUpdate = true; } });
+}
+export const sectionShown = () => ({ caps: model.children.filter(o => o.userData.cap).length, clipped: model.children.filter(o => o.material && o.material.clippingPlanes && o.material.clippingPlanes.length).length, constant: secPlane.constant, normal: secPlane.normal.toArray() });
+
+export function render(camera) { placeSection(); renderer.render(scene, camera); }

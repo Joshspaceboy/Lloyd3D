@@ -178,6 +178,8 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #ptPrev{width:100%;height:64px;border-radius:8px;border:1px solid #363c45;margin:2px 0 8px}
 .texPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .texPick button{padding:7px 4px}
+.alignGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:6px}
+.alignGrid .btn{padding:6px 4px;font-size:12px}
 .texPics{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
 .texPics button{width:52px;height:52px;padding:0;border-radius:6px;border:2px solid var(--edge);background:#000 center/cover no-repeat;cursor:pointer}
 .texPics button.on{border-color:var(--accent,#5fb0ff)}
@@ -306,6 +308,9 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <label class="ck"><input type="checkbox" id="scHoles"> Resize attached holes too</label>
       <p class="hint" id="scNote">Select parts to scale them.</p>
     </div>
+    <div data-for="measure">
+      <div class="seg seg3" id="measMode" role="group" aria-label="Measure"><button data-v="dist" title="Distance between two points">Distance</button><button data-v="angle" title="The angle at the middle of three points">Angle</button><button data-v="size" title="The bounding size of a part or the selection">Size</button></div>
+    </div>
     <div data-for="drill">
       <div class="seg seg3" id="dKind" role="group" aria-label="Hole"><button data-v="plain" title="A round hole of any size">Plain</button><button data-v="screw" title="A hole sized for a metric screw: clearance, counterbore, countersink, heat-set insert or self-tap">Screw</button><button data-v="nut" title="A hex pocket that holds a nut, with the screw's hole through it">Nut trap</button></div>
       <div id="dPlainF">
@@ -413,6 +418,15 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div id="pBlendF"><div class="f2"><label class="fl" title="Rounds the seam where this part meets the solids it touches, as if they melted together. 0 = a sharp seam"><span>Smooth blend <span class="u">mm</span></span><input class="inp" id="pbl" type="number" step="any" min="0"></label></div><p class="hint" id="pBlendT" hidden></p></div>
     <div class="f3" id="pSidesF"><label class="fl">Sides<input class="inp" id="psides" type="number" step="1" min="3" max="64"></label></div>
     <div class="swrow" id="pcol" aria-label="Part colour"></div>
+    <div id="alignF">
+      <p class="hint" style="margin:6px 0 4px">Line up the selected parts (against the selection's box)</p>
+      <div class="alignGrid" id="alignBtns" role="group" aria-label="Line up">
+        <button class="btn" data-a="0" data-w="min" title="Left edges on X">Left</button><button class="btn" data-a="0" data-w="mid" title="Centres on X">Centre X</button><button class="btn" data-a="0" data-w="max" title="Right edges on X">Right</button>
+        <button class="btn" data-a="2" data-w="max" title="Front edges on Y">Front</button><button class="btn" data-a="2" data-w="mid" title="Centres on Y">Centre Y</button><button class="btn" data-a="2" data-w="min" title="Back edges on Y">Back</button>
+        <button class="btn" data-a="1" data-w="min" title="Bottoms on Z">Bottom</button><button class="btn" data-a="1" data-w="mid" title="Centres on Z">Middle Z</button><button class="btn" data-a="1" data-w="max" title="Tops on Z">Top</button>
+      </div>
+      <div class="btns" id="distBtns"><span class="hint">Space evenly</span><button class="btn" data-d="0" title="Equal gaps along X (three or more parts)">X</button><button class="btn" data-d="2" title="Equal gaps along Y">Y</button><button class="btn" data-d="1" title="Equal gaps along Z">Z</button></div>
+    </div>
     <div class="f2" id="pocketRow"><label class="fl"><span>Clearance <span class="u">mm</span></span><input class="inp" id="pfit" type="number" step="any" min="0" max="2"></label><button class="btn" id="pPocket" title="Cut a hole shaped like this part, a little bigger, into whatever it sits in">Make pocket</button></div>
     <div class="btns"><button class="btn" id="pDup">Duplicate</button><button class="btn" id="pRot">Rotate 90°</button><button class="btn" id="pBed">Drop to bed</button><button class="btn warn" id="pDel">Delete</button><button class="btn" id="pHide" title="J hides, Shift+J shows all">Hide</button><button class="btn" id="pLock" title="L">Lock</button><button class="btn" id="pUnlink" hidden>Unlink mirror</button></div>
     <p class="hint">Ctrl+click adds parts to the selection. Drag the coloured arrows to move along one axis. Delete removes, J hides, L locks.</p>
@@ -468,6 +482,12 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <h2>Print</h2>
     <label class="ck"><input type="checkbox" id="ovh"> Show overhangs over 45°</label>
     <label class="ck"><input type="checkbox" id="shH"> Always show hole outlines</label>
+    <label class="ck" title="Cut the view along a plane to see inside holes and walls (the model is not changed)"><input type="checkbox" id="secOn"> Section view</label>
+    <div id="secF" hidden>
+      <div class="seg seg3" id="secAx" role="group" aria-label="Cut across"><button data-v="x" title="Cut square to X">X</button><button data-v="y" title="Cut square to Y">Y</button><button data-v="z" title="Cut square to Z (a slice at a height)">Z</button></div>
+      <input type="range" id="secAt" step="0.1" aria-label="Where the cut is" style="width:100%">
+      <div class="f2"><label class="fl"><span>Cut at <span class="u">mm</span></span><input class="inp" id="secAtN" type="number" step="any"></label><label class="ck" title="Show the other side of the cut"><input type="checkbox" id="secFlip"> Flip</label></div>
+    </div>
     <p id="warn"></p>
     <div class="btns"><button class="btn" id="showHidden" hidden>Show hidden parts</button></div>
     <p class="hint">Saving, opening and exporting print files are in the File menu, top left.</p>
