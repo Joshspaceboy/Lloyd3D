@@ -1,6 +1,6 @@
 // ops: the only code that changes the model. Every change is one commit (one undo step),
 // except moving a held part, which is recorded as a single step when it is dropped.
-import { doc, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, POINTED, rowOf, addMesh, meshes, nearestSlot, SLOTS, addFont } from './model.js';
+import { doc, overlap, matFromTo, lowestY, replaceDoc, normalizeDoc, snapshot, partById, kids, ext, bbox, groupBox, sample, AX, polyOf, faceNormal, axisRot, rotP, rotMat, rotOf, matMul, matVec, AXIAL, CAPPED, boxFrame, typeName, POINTED, rowOf, addMesh, meshes, nearestSlot, SLOTS, addFont } from './model.js';
 import { textSize, readFont } from './text.js';
 import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
@@ -28,7 +28,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit', 'chamf'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(q => fn(q).map(r3)); if (k !== 1) { if (n.size) n.size = r3(n.size * k); if (n.r) n.r = r3(n.r * k); } return n; }); // texture layers (texture.js) follow the same way
@@ -279,6 +279,34 @@ export function setMech(ids, v) {
     if (p.type === 'box' && v.rr !== undefined) { if (v.rr > 0) p.rr = r3(Math.min(v.rr, ...p.s.map(x => x / 2))); else delete p.rr; }
     if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }
   }));
+}
+/* bake holes into a part: the part becomes a fixed mesh of its finished surface (m from io.bakedMesh) and its own
+   holes that cut nothing else go. Its colours carry over (a slot per colour); paint and textures are in the mesh now */
+export function bakePart(id, m) {
+  const p = partById(id); if (!p || !m) return; if (p.locked) return emit('toast', 'That part is locked');
+  const key = addMesh({ ...m, name: 'Baked ' + typeName(p).toLowerCase() });
+  const others = doc.parts.filter(q => q.kind === 'solid' && q.id !== id), gone = new Set(kids(id).filter(h => !others.some(q => overlap(bbox(h), bbox(q)))).map(h => h.id));
+  commit(() => {
+    const keep = { id: p.id, kind: 'solid', color: p.color, parent: p.parent, ...(p.hidden ? { hidden: true } : {}), ...(p.sym ? { sym: p.sym, mir: p.mir, symc: p.symc } : {}) };
+    Object.keys(p).forEach(k => delete p[k]); Object.assign(p, keep, { type: 'mesh', mesh: key, ms: m.size.map(v => r3(v)), name: 'Baked part', p: m.centre.map(v => r3(v)) });
+    if (m.slots) { p.cmap = m.slots.slice(); p.color = m.slots[0]; }
+    doc.parts = doc.parts.filter(q => !gone.has(q.id));
+  });
+  emit('toast', `Baked into one fixed part${gone.size ? `; ${gone.size} hole${gone.size === 1 ? '' : 's'} folded in` : ''}`);
+}
+// bottom chamfer on solids (mm, 0 = none), against elephant's foot
+export function setChamfer(ids, c) {
+  const ps = ids.map(partById).filter(p => p && p.kind === 'solid' && !p.locked); if (!ps.length) return;
+  commit(() => ps.forEach(p => { if (c > 0) p.chamf = r3(c); else delete p.chamf; }));
+}
+/* lay flat: the part turns (about its centre, with its holes) so the face whose outward normal is n rests on the bed */
+export function layFlat(id, n) {
+  const p = partById(id); if (!p) return; if (p.locked) return emit('toast', 'That part is locked');
+  const D = matFromTo(n.map(v => v / (Math.hypot(...n) || 1)), [0, -1, 0]), c = p.p.slice();
+  commit(() => {
+    turnBy(p, D, c); kids(p.id).forEach(k => turnBy(k, D, c));
+    const d = r3(-lowestY(p)); shiftWithKids(p, 1, d);
+  });
 }
 /* align and distribute: selected parts (each with its holes) lined up against the selection's box along world axis a
    (0 x, 1 y, 2 z) at its 'min', 'mid' or 'max'; or spread so the gaps between them are equal (three or more) */

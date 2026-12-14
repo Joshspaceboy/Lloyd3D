@@ -70,6 +70,19 @@ function solidsForExport(ids) {
     return { slot: p.color, geo };
   });
 }
+/* bake holes into a part: its finished surface (holes cut, blend, texture, twist, bottom chamfer, paint) as a mesh for
+   the mesh library: corners welded and centred on its box, a colour per triangle when it has more than one slot */
+export function bakedMesh(id) {
+  const p = doc.parts.find(q => q.id === id); if (!p || p.kind !== 'solid') return null;
+  const [s] = solidsForExport([id]); if (!s) return null;
+  const pos = s.geo.attributes.position, map = new Map(), v = [], i = [];
+  for (let k = 0; k < pos.count; k++) { const x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k), key = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`; let n = map.get(key); if (n === undefined) { n = v.length / 3; map.set(key, n); v.push(x, y, z); } i.push(n); }
+  const lo = [0, 1, 2].map(a => Math.min(...v.filter((_, k) => k % 3 === a))), hi = [0, 1, 2].map(a => Math.max(...v.filter((_, k) => k % 3 === a))), c = lo.map((m, a) => (m + hi[a]) / 2);
+  const V = Float32Array.from(v.map((x, k) => x - c[k % 3])), I = Uint32Array.from(i), tris = I.length / 3;
+  let C = null, cols = null;
+  if (s.slots && new Set(s.slots).size > 1) { const used = [...new Set(s.slots)]; cols = used.map(sl => doc.palette[sl]); C = Uint8Array.from(s.slots, sl => used.indexOf(sl)); }
+  return { v: V, i: I, c: C, cols, slots: C ? [...new Set(s.slots)] : null, tris, open: 0, size: hi.map((m, a) => m - lo[a]), centre: c };
+}
 // merge duplicate vertices and convert to printer coordinates (Z up)
 function weld(geo) {
   const pos = geo.attributes.position, map = new Map(), verts = [], tris = [], idx = [];

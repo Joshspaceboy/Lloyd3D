@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage } from './model.js';
+import { doc, kids, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
@@ -12,7 +12,7 @@ import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles, saveProject, saveSelection, parseProject } from './io.js';
+import { exportFiles, saveProject, saveSelection, parseProject, bakedMesh } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
 import { emit, on } from './events.js';
@@ -451,6 +451,8 @@ export function syncPanel() {
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
     $('alignF').hidden = ids.length < 2; $('distBtns').hidden = ids.length < 3;
+    const chs = ids.map(partById).filter(q => q && q.kind === 'solid'); $('pChamF').hidden = !chs.length; if (chs.length) setLen('pChamf', chs[0].chamf || 0);
+    $('pBake').hidden = multi || p.kind !== 'solid' || p.type === 'mesh' && !(kids(p.id).length);
     $('pcol').innerHTML = doc.palette.map((c, i) => `<button class="sw${i === p.color ? ' on' : ''}" data-i="${i}" aria-label="Slot ${i + 1}" style="background:${hexOk(c) ? c : '#999'}"></button>`).join('');
     $('pcol').querySelectorAll('.sw').forEach(b => b.onclick = () => ops.setColors(selIds(), +b.dataset.i));
   }
@@ -937,6 +939,8 @@ export function bindPanel() {
   $('secAtN').onchange = () => { const v = lenField('secAtN', st.section.at); if (v !== null) st.section.at = v; syncPanel(); };
   $('secFlip').onchange = e => { st.section.flip = e.target.checked; };
   $('measMode').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.measMode = b.dataset.v; st.measure = []; syncPanel(); emit('ui'); };
+  $('pChamf').onchange = () => { const v = lenField('pChamf', 0); if (v !== null && v >= 0 && v <= 5) ops.setChamfer(selIds(), v); syncPanel(); };
+  $('pBake').onclick = () => { const id = st.sel; const m = bakedMesh(id); if (m) ops.bakePart(id, m); else toast('Only a solid part can be baked'); };
   $('alignBtns').onclick = e => { const b = e.target.closest('button[data-a]'); if (b) ops.alignParts(selIds(), +b.dataset.a, b.dataset.w); };
   $('distBtns').onclick = e => { const b = e.target.closest('button[data-d]'); if (b) ops.distributeParts(selIds(), +b.dataset.d); };
   $('shH').onchange = e => { st.showHoles = e.target.checked; emit('redraw'); };

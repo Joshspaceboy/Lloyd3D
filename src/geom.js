@@ -508,7 +508,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.rr, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
+  q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
@@ -702,6 +702,34 @@ function furOn(p, r) {
   } catch (e) { console.warn('Fur strands failed; showing the part without them', e); return null; }
   finally { keep.forEach(o => o.delete()); }
 }
+/* bottom chamfer (p.chamf mm, against elephant's foot): where the part sits on the bed, the bottom c mm is rebuilt from
+   thin slices of the part, each pulled in by how far below c it is (45°), in steps of about 0.1 mm (finer than a print
+   layer). Holes through the bottom open out the same way. The rest of the surface keeps its slots; the new faces take
+   the part's own. Null when the part isn't on the bed. */
+function chamferOn(p, geo, slots, c) {
+  geo.computeBoundingBox(); const bb = geo.boundingBox; if (bb.min.y > 0.02 || bb.max.y - bb.min.y <= c + 0.05) return null;
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    const w = geo.clone(); for (const k of Object.keys(w.attributes)) if (k !== 'position') w.deleteAttribute(k);
+    const m = mergeVertices(w, 1e-5); w.dispose();
+    const nt = m.index.count / 3, id = M.Manifold.reserveIDs(1), own = p.color || 0;
+    const body = track(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(m.attributes.position.array), triVerts: new Uint32Array(m.index.array), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) })));
+    m.dispose();
+    const up = track(body.rotate([90, 0, 0])), y0 = bb.min.y, N = Math.max(2, Math.ceil(c / 0.1)), big = 4 * Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) + 10; // world y is z here
+    const slab = track(track(M.Manifold.cube([big, big, c], true)).translate([(bb.min.x + bb.max.x) / 2, -(bb.min.z + bb.max.z) / 2, y0 + c / 2]));
+    const pieces = [track(up.subtract(slab))];
+    for (let i = 0; i < N; i++) {
+      const ya = y0 + c * i / N, yb = y0 + c * (i + 1) / N, cs = track(up.slice((ya + yb) / 2)), inset = c - (ya + yb) / 2 + y0;
+      const smaller = track(cs.offset(-inset, 'Miter')); if (smaller.isEmpty()) continue;
+      pieces.push(track(track(smaller.extrude(yb - ya)).translate([0, 0, ya])));
+    }
+    const u = track(track(M.Manifold.union(pieces)).rotate([-90, 0, 0])), out = u.getMesh(), n = out.triVerts.length / 3, sl = new Uint8Array(n).fill(own);
+    if (slots) for (let k = 0; k < out.runOriginalID.length; k++) if (out.runOriginalID[k] === id) for (let t = out.runIndex[k] / 3; t < out.runIndex[k + 1] / 3; t++) sl[t] = slots[out.faceID[t]] ?? own;
+    const vp = out.vertProperties, np = out.numProp, pa = new Float32Array(vp.length / np * 3); for (let k = 0; k < vp.length / np; k++) { pa[k * 3] = vp[k * np]; pa[k * 3 + 1] = vp[k * np + 1]; pa[k * 3 + 2] = vp[k * np + 2]; }
+    return { geo: creasedMesh(pa, out.triVerts, Math.PI / 6), slots: slots ? sl : null };
+  } catch (e) { console.warn('Bottom chamfer failed; showing the part without it', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
 // a texture built now (export, and when workers can't run): the inputs, applyTexture, the finished surface
 function textureOn(p, geo, slots, hs, light) {
   const job = texJob(p, geo, slots, hs, light);
@@ -832,6 +860,7 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
     if (t) { geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; }
   }
   if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
+  if (M && p.chamf > 0) { const t = chamferOn(p, geo, slots, p.chamf); if (t) { geo.dispose(); ({ geo, slots } = t); } } // last: the bottom edge on the bed
   geo.computeBoundingBox(); geo.computeBoundingSphere();
   if (c) { c.geo.dispose(); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported

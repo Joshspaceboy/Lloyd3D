@@ -197,6 +197,8 @@ const BOX_FACES = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2
 export const axisRot = (axis, w) => axis === 'x' ? [-w[1], w[0], w[2]] : axis === 'z' ? [w[0], -w[2], w[1]] : w.slice();
 // corners and faces of a box, prism or editable solid; null for a cylinder.
 // Prism: corners 0..n-1 at the low end, n..2n-1 at the high end; face 0 = low cap, 1 = high cap, then the sides.
+// how low a part reaches: its lowest corner when it has corners (a turned box's bounding box reaches lower than it does)
+export function lowestY(p) { const P = polyOf(p); return P ? p.p[1] + Math.min(...P.v.map(w => w[1])) : bbox(p).min[1]; }
 export function polyOf(p) {
   const P = polyOfSquare(p); return P && p.rot ? { v: P.v.map(w => rotP(p, w)), f: P.f } : P;
 }
