@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 export default async ({ page, L, wait, click, at, part, parts, select, check }) => {
   const last = () => L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
   const size = async id => { const b = await L(`__lloyd.bbox(${id})`); return b.max.map((v, i) => +(v - b.min[i]).toFixed(2)); };
-  check('Text is the 13th of 15 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 15 && (await L("document.querySelectorAll('#shapePick .shp')[12].dataset.s")) === 'text');
+  check('Text is the 13th of 16 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 16 && (await L("document.querySelectorAll('#shapePick .shp')[12].dataset.s")) === 'text');
   await L("__lloyd.setView('top'); __lloyd.setTool('shape'); __lloyd.st.shape = 'text'; __lloyd.st.hole = false; __lloyd.st.follow = true; __lloyd.redraw()"); await wait(300);
   const n0 = await parts(); await click([-15, 0, 40]); await wait(300); // open floor, clear of the info box
   const t = await last();

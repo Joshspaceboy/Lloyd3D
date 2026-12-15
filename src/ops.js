@@ -9,7 +9,7 @@ import { st, selectOnly, toggleSelect } from './state.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
-import { SCREWS, HEADS, screwWidest, nutSpan } from './mech.js';
+import { SCREWS, HEADS, screwWidest, nutSpan, bevelDims, gt2Dims, rackDims } from './mech.js';
 
 const undoS = [], redoS = [];
 const changed = () => emit('changed');
@@ -28,7 +28,7 @@ export function redo() { if (st.held) return; if (!redoS.length) return emit('to
 
 /* symmetry. Parts placed while symmetry is on get mirrored twins linked by p.sym (group id), p.mir ([sx, sz]) and
    p.symc (plane centre). After every change, twins are rewritten as exact mirrors of the edited part (syncFrom). */
-const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit', 'chamf', 'shell', 'lamp', 'drain'];
+const SHAPE_FIELDS = ['type', 's', 'd', 'd2', 'h', 't', 'e', 'axis', 'sides', 'v', 'f', 'rot', 'sc', 'mesh', 'ms', 'name', 'cmap', 'txt', 'font', 'fs', 'al', 'pts', 'curve', 'th', 'pth', 'loop', 'sag', 'prof', 'ft', 'ends', 'rows', 'surf', 'caps', 'prof', 'pc', 'path', 'pcurve', 'fn', 'fu', 'tw', 'sct', 'sec', 'deg', 'ax', 'ar', 'o', 'twist', 'wall', 'open', 'blend', 'paint', 'tex', 'kind', 'color', 'hidden', 'locked', 'rr', 'n', 'bore', 'ph', 'm', 'head', 'style', 'at', 'sl', 'fit', 'chamf', 'shell', 'lamp', 'drain', 'gk', 'n2', 'bw', 'mo', 'rb', 'pt'];
 // paint layer points (paint.js) live in the part's own frame and follow it: fn maps a point, k scales the sizes
 function mapPaint(p, fn, k = 1) {
   if (p.tex) p.tex = p.tex.map(L => { const n = { ...L }; if (n.at) n.at = fn(n.at).map(r3); if (n.pts) n.pts = n.pts.map(q => fn(q).map(r3)); if (k !== 1) { if (n.size) n.size = r3(n.size * k); if (n.r) n.r = r3(n.r * k); } return n; }); // texture layers (texture.js) follow the same way
@@ -254,14 +254,39 @@ export function resizePart(id, v) {
 /* the mechanical kit's settings on parts: a gear's teeth, module (its tip Ø follows), bore and teeth turn; a screw
    hole's or nut trap's size, head or style, nut depth, slot length and depth (its entry stays where it is); a box's
    rounded edges; whether a plain hole takes the printer fit */
+/* the gear that meshes with gear id, added in place: a bevel gear's mate (its axis along X, the two pitch cones sharing
+   their apex, teeth into gaps), or a rack under a spur gear (along X on its +Y side in printer terms, a gap under the
+   tooth nearest it). fit opens the mesh by that much. Only for a gear standing flat (axis Z, not turned). */
+const mod360 = a => ((a % 360) + 360) % 360;
+export function addMate(id, fit = 0) {
+  const a = partById(id); if (!a || a.type !== 'gear' || (a.gk && a.gk !== 'bevel')) return;
+  if (a.axis !== 'y' || a.rot) return emit('toast', 'Stand the gear flat (axis Z, not turned) first, then add its mate');
+  const m = a.d / (a.n + 2), rp = m * a.n / 2, ph = a.ph || 0;
+  let q;
+  if (a.gk === 'bevel') {
+    const nB = a.n2 || a.n, dB = r3(m * (nB + 2)), hB = r3(Math.min(a.h, bevelDims(nB, dB, a.n, a.h).hMax)), rpB = m * nB / 2;
+    q = { type: 'gear', gk: 'bevel', n: nB, n2: a.n, d: dB, h: hB, axis: 'x', ph: r3(mod360(180 + 180 / nB - ph * a.n / nB)), p: [r3(a.p[0] + rp - hB / 2 + fit), r3(a.p[1] - a.h / 2 + rpB), a.p[2]] };
+  } else {
+    const nR = Math.max(6, Math.round(a.n / 2)), R = rackDims(nR, m), T = 360 / a.n, D = mod360(ph + 90 + T / 2) % T - T / 2; // the tooth nearest the rack, degrees off
+    const xt = a.p[0] + rp * D * Math.PI / 180, pitch = Math.PI * m;
+    q = { type: 'gear', gk: 'rack', n: nR, mo: r3(m), h: a.h, axis: 'y', d: r3(R.L), p: [r3(xt + R.L / 2 - Math.round(nR / 2) * pitch), a.p[1], r3(a.p[2] + rp + R.pitch + fit)] };
+  }
+  q.kind = 'solid'; q.color = a.color; q.parent = null;
+  commit(() => { q.id = doc.nextId++; doc.parts.push(q); selectOnly(q.id); });
+  emit('toast', a.gk === 'bevel' ? `Added the ${q.n}-tooth bevel gear it meshes with` : `Added a ${q.n}-tooth rack under it`);
+}
 const entryOff = q => { const w = axisRot(q.axis, [q.type === 'nut' ? -nutSpan(q).cx : 0, q.h / 2, 0]); return q.rot ? matVec(rotMat(q.rot), w) : w; };
 export function setMech(ids, v) {
   const ps = ids.map(partById).filter(p => p && !p.locked); if (!ps.length) return emit('toast', 'That part is locked');
   commit(() => ps.forEach(p => {
-    if (p.type === 'gear') {
-      const m = v.module > 0 ? v.module : p.d / (p.n + 2);
+    if (p.type === 'gear' && p.gk === 'rack') { // a rack: teeth and module; its length follows
+      if (v.n >= 2 && v.n <= 300) p.n = Math.round(v.n); if (v.module >= 0.3) p.mo = r3(v.module); p.d = r3(rackDims(p.n, p.mo, p.rb).L);
+    } else if (p.type === 'gear') {
+      const m = v.module > 0 && p.gk !== 'gt2' ? v.module : p.d / (p.n + 2);
       if (v.n >= 6 && v.n <= 300) p.n = Math.round(v.n);
-      if (v.module > 0 || v.n) p.d = r3(m * (p.n + 2));
+      if (p.gk === 'gt2') { if (v.bw >= 3) p.bw = r3(v.bw); const G = gt2Dims(p.n, p.bw || 6); p.d = G.d; p.h = G.h; } // a pulley's size follows its teeth and belt
+      else if (v.module > 0 || v.n) p.d = r3(m * (p.n + 2));
+      if (p.gk === 'bevel') { if (v.n2 >= 6 && v.n2 <= 300) p.n2 = Math.round(v.n2); p.h = r3(Math.min(p.h, bevelDims(p.n, p.d, p.n2, p.h).hMax)); }
       if (v.ph !== undefined && isFinite(v.ph)) p.ph = r3(v.ph);
       if (v.bore) { if (v.bore.k === 'none' || !(v.bore.d > 0)) delete p.bore; else p.bore = { k: v.bore.k, d: r3(v.bore.d) }; }
     }
@@ -276,6 +301,7 @@ export function setMech(ids, v) {
       if (p.type === 'screw') p.d = screwWidest(p.m, p.head);
       p.p = E.map((x, i) => r3(x - entryOff(p)[i]));
     }
+    if (p.type === 'thread') { if (v.d >= 1) p.d = r3(v.d); if (v.pt >= 0.25) p.pt = r3(Math.min(v.pt, p.d / 2)); }
     if (p.type === 'joint') { if (v.jd >= 3) p.d = r3(v.jd); if (v.jh >= 4 && p.jt === 'hinge') p.h = r3(v.jh); if (v.jg >= 0.1 && v.jg <= 1.5) p.g = r3(v.jg); }
     if (p.type === 'box' && v.rr !== undefined) { if (v.rr > 0) p.rr = r3(Math.min(v.rr, ...p.s.map(x => x / 2))); else delete p.rr; }
     if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }

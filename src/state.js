@@ -19,7 +19,8 @@ export const st = {
     pyramid: { s: [20, 15, 20] }, tube: { d: 20, h: 20, axis: 'y', wall: 2 }, capsule: { d: 10, h: 30, axis: 'y' },
     supersphere: { s: [20, 20, 20], e: 0.4 }, superellipse: { s: [20, 10, 20], e: 0.4 },
     text: { txt: 'Lloyd3D', font: 'montserrat', fs: 10, h: 2, al: 'c', turn: 0 },
-    gear: { n: 20, m: 1, h: 6, axis: 'y', bore: { k: 'round', d: 5 } }, // module m (tip Ø = m × (n + 2))
+    gear: { n: 20, m: 1, h: 6, axis: 'y', bore: { k: 'round', d: 5 }, gk: 'spur', n2: 20, bw: 6 }, // module m (tip Ø = m × (n + 2)); gk spur/bevel/gt2/rack, n2 a bevel's mate's teeth, bw a GT2 belt's width
+    thread: { d: 6, pt: 1, h: 20, axis: 'y' }, // a threaded rod or hole: major Ø, pitch
     standoff: { m: 3, head: 'insert', d: 8, h: 8, axis: 'y' } },
   hollow: { wall: 0, open: 'top' }, // Shape tool: hollow what you place (wall mm, 0 = solid; open 'top', 'both' or 'none')
   pivot: 'base',     // Shape and Line tools: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there

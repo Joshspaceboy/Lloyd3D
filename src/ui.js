@@ -19,7 +19,7 @@ import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
-import { SCREWS, screwOf, gearModule, HEADS, jointDims } from './mech.js';
+import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims } from './mech.js';
 import { cachedGeo } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
@@ -361,7 +361,14 @@ export function syncPanel() {
   // the mechanical shapes and rounded box
   setLen('bR', st.boxR);
   const ge = st.dims.gear; setVal('geN', ge.n); setVal('geM', ge.m); setLen('geH', ge.h); setVal('geBk', ge.bore.k); setLen('geBd', ge.bore.d); setVal('geAx', ge.axis); $('geBd').disabled = ge.bore.k === 'none';
-  $('geNote').textContent = `Tip Ø ${fmtLenU(ge.m * (ge.n + 2))}, pitch Ø ${fmtLenU(ge.m * ge.n)}. Gears mesh when their modules match.`;
+  setVal('geK', ge.gk || 'spur'); setVal('geN2', ge.n2); setLen('geBw', ge.bw); $('geN2L').hidden = ge.gk !== 'bevel'; $('geBwL').hidden = ge.gk !== 'gt2';
+  $('geM').parentElement.hidden = ge.gk === 'gt2'; $('geH').parentElement.hidden = ge.gk === 'gt2'; $('geBk').parentElement.hidden = $('geBd').parentElement.hidden = ge.gk === 'rack';
+  $('geNote').textContent = ge.gk === 'gt2' ? (G => `For a ${fmtLenU(ge.bw)} GT2 belt: pitch Ø ${fmtLenU(ge.n * 2 / Math.PI)}, flanges Ø ${fmtLenU(G.d)}, ${fmtLenU(G.h)} tall.`)(gt2Dims(ge.n, ge.bw))
+    : ge.gk === 'rack' ? `${fmtLenU(rackDims(ge.n, ge.m).L)} long; it meshes with spur gears of module ${ge.m}. Thick is its face width.`
+    : ge.gk === 'bevel' ? `Meets a ${ge.n2}-tooth bevel gear at 90° (Add its mate in the part panel). Pitch Ø ${fmtLenU(ge.m * ge.n)} at the big end; thick is at most ${fmtLenU(bevelDims(ge.n, ge.m * (ge.n + 2), ge.n2, ge.h).hMax)}.`
+    : `Tip Ø ${fmtLenU(ge.m * (ge.n + 2))}, pitch Ø ${fmtLenU(ge.m * ge.n)}. Gears mesh when their modules match.`;
+  const th = st.dims.thread, thStd = METRIC[th.d] === th.pt ? String(th.d) : 'custom'; setVal('thM', thStd); setLen('thD', th.d); setLen('thP', th.pt); setLen('thH', th.h); setVal('thAx', th.axis);
+  $('thNote').textContent = `${st.hole ? 'Threaded hole' : 'Threaded rod'}: ISO metric profile, right-handed.${st.hole ? ` Grown by the printer fit (${fmtLenU(prefs.fit)}).` : ''}${th.d < 6 ? ' Under M6, printed threads are weak: a screw hole or heat-set insert is better.' : ''}`;
   const so = st.dims.standoff; setVal('soM', String(so.m)); setVal('soHead', so.head); setLen('soD', so.d); setLen('soH', so.h); setVal('soAx', so.axis);
   $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
@@ -438,7 +445,7 @@ export function syncPanel() {
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     // the mechanical kit: a gear's teeth, a screw hole's or nut trap's settings, a box's rounded edges, a hole's fit
-    const mech = !multi && ['gear', 'screw', 'nut', 'joint'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
+    const mech = !multi && ['gear', 'screw', 'nut', 'joint', 'thread'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
     $('pMechF').hidden = !(mech || (!multi && p.type === 'box') || plainHole);
     if (!$('pMechF').hidden) {
       $('pGearF').hidden = $('pBoreF').hidden = p.type !== 'gear'; $('pJointF').hidden = p.type !== 'joint'; $('pjHL').hidden = p.jt !== 'hinge';
@@ -446,11 +453,19 @@ export function syncPanel() {
       $('pNutF').hidden = p.type !== 'nut' || p.style === 'pocket'; $('psSlL').hidden = p.style !== 'slot'; $('pRoundF').hidden = p.type !== 'box' && !plainHole;
       $('prr').parentElement.hidden = p.type !== 'box'; $('pFitL').hidden = !plainHole; if (plainHole) $('pFit').checked = !!p.fit;
       if (p.type === 'box') setLen('prr', p.rr || 0);
-      if (p.type === 'gear') { setVal('pgN', p.n); setVal('pgM', +gearModule(p.n, p.d).toFixed(4)); setVal('pgPh', p.ph || 0); setVal('pgBk', p.bore ? p.bore.k : 'none'); setLen('pgBd', p.bore ? p.bore.d : 5); $('pgBd').disabled = !p.bore; }
+      $('pGear2F').hidden = p.type !== 'gear'; $('pThF').hidden = p.type !== 'thread';
+      if (p.type === 'gear') { $('pgN2L').hidden = p.gk !== 'bevel'; $('pgBwL').hidden = p.gk !== 'gt2'; $('pgMate').parentElement.hidden = !!p.gk && p.gk !== 'bevel'; $('pgMate').textContent = p.gk === 'bevel' ? 'Add its mate' : 'Add a rack'; $('pGear2F').hidden = p.gk === 'rack';
+        $('pgM').parentElement.hidden = p.gk === 'gt2'; $('pBoreF').hidden = p.gk === 'rack'; $('pgPh').parentElement.hidden = p.gk === 'rack'; setVal('pgN2', p.n2 || p.n); setLen('pgBw', p.bw || 6); }
+      if (p.type === 'thread') { setVal('ptM', METRIC[p.d] === p.pt ? String(p.d) : 'custom'); setLen('ptP', p.pt); }
+      if (p.type === 'gear' && p.gk === 'rack') { setVal('pgN', p.n); setVal('pgM', p.mo); }
+      else if (p.type === 'gear') { setVal('pgN', p.n); setVal('pgM', +gearModule(p.n, p.d).toFixed(4)); setVal('pgPh', p.ph || 0); setVal('pgBk', p.bore ? p.bore.k : 'none'); setLen('pgBd', p.bore ? p.bore.d : 5); $('pgBd').disabled = !p.bore; }
       if (p.type === 'screw' || p.type === 'nut') { setVal('psM', String(p.m)); setVal('psHead', p.head || 'clear'); setVal('psStyle', p.style || 'pocket'); setLen('psH', p.h); setLen('psAt', p.at || 0); setLen('psSl', p.sl || 10); }
-      $('pMechNote').textContent = p.type === 'gear' ? `Module ${+gearModule(p.n, p.d).toFixed(4)}: pitch Ø ${fmtLenU(gearModule(p.n, p.d) * p.n)}.${p.bore ? ` The bore takes the printer fit (${fmtLenU(prefs.fit)}).` : ''}` : p.type === 'screw' ? (p.head === 'tap' ? 'Self-tapping: no fit.' : `Takes the printer fit (${fmtLenU(prefs.fit)} all round).`) : p.type === 'nut' ? `Takes the printer fit (${fmtLenU(prefs.fit)} all round).` : '';
+      $('pMechNote').textContent = p.type === 'gear' && p.gk === 'rack' ? `${fmtLenU(p.d)} long, module ${p.mo}: meshes with spur gears of that module.` : p.type === 'gear' && p.gk === 'gt2' ? `GT2 pulley for a ${fmtLenU(p.bw || 6)} belt: pitch Ø ${fmtLenU(p.n * 2 / Math.PI)}.${p.bore ? ` The bore takes the printer fit (${fmtLenU(prefs.fit)}).` : ''}`
+        : p.type === 'thread' ? `${p.kind === 'hole' ? `Threaded hole, grown by the printer fit (${fmtLenU(prefs.fit)}).` : 'Threaded rod.'} ISO metric, right-handed.` : p.type === 'gear' ? `${p.gk === 'bevel' ? `Bevel gear meeting a ${p.n2 || p.n}-tooth mate at 90°. ` : ''}Module ${+gearModule(p.n, p.d).toFixed(4)}: pitch Ø ${fmtLenU(gearModule(p.n, p.d) * p.n)}.${p.bore ? ` The bore takes the printer fit (${fmtLenU(prefs.fit)}).` : ''}` : p.type === 'screw' ? (p.head === 'tap' ? 'Self-tapping: no fit.' : `Takes the printer fit (${fmtLenU(prefs.fit)} all round).`) : p.type === 'nut' ? `Takes the printer fit (${fmtLenU(prefs.fit)} all round).` : '';
     }
-    if (mech && p.type !== 'gear') $('pCylF').hidden = true;
+    if (mech && p.type !== 'gear' && p.type !== 'thread') $('pCylF').hidden = true;
+    if (!multi && p.type === 'gear' && (p.gk === 'gt2' || p.gk === 'rack')) $('pdia').parentElement.hidden = true; // follows from the teeth
+    else if (!multi && AXIAL.includes(p.type)) $('pdia').parentElement.hidden = false;
     if (!multi && p.type === 'joint') $('pMechNote').textContent = jointProblems().includes(p.id) ? 'Something bridges this joint\'s gap: it would print fused.' : 'Prints in place: its sides move apart once printed.'; // screw holes and nut traps are set by their own fields
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
@@ -684,6 +699,17 @@ export function bindPanel() {
     if (n >= 6 && n <= 300) g.n = n; if (m >= 0.3) g.m = m; if (h > 0) g.h = h; g.bore = { k: $('geBk').value, d: bd > 0 ? bd : g.bore.d }; g.axis = $('geAx').value; syncPanel();
   };
   ['geN', 'geM', 'geH', 'geBk', 'geBd', 'geAx'].forEach(id => $(id).onchange = gearIn);
+  $('geK').onchange = () => { st.dims.gear.gk = $('geK').value; syncPanel(); };
+  $('geN2').onchange = () => { const n = Math.round(num('geN2')); if (n >= 6 && n <= 300) st.dims.gear.n2 = n; syncPanel(); };
+  $('geBw').onchange = () => { const v = lenField('geBw', st.dims.gear.bw); if (v >= 3) st.dims.gear.bw = v; syncPanel(); };
+  const metricOpts = Object.keys(METRIC).map(Number).sort((a, b) => a - b).map(d => `<option value="${d}">M${d} × ${METRIC[d]}</option>`).join('') + '<option value="custom">Custom</option>';
+  $('thM').innerHTML = metricOpts; $('ptM').innerHTML = metricOpts;
+  $('thM').onchange = () => { const d = +$('thM').value; if (METRIC[d]) { st.dims.thread.d = d; st.dims.thread.pt = METRIC[d]; } syncPanel(); };
+  const thIn = () => { const t = st.dims.thread, d = lenField('thD', t.d), pt = lenField('thP', t.pt), h = lenField('thH', t.h); if (d >= 2) t.d = d; if (pt >= 0.3) t.pt = Math.min(pt, t.d / 2); if (h > 0) t.h = h; t.axis = $('thAx').value; syncPanel(); };
+  ['thD', 'thP', 'thH', 'thAx'].forEach(id => $(id).onchange = thIn);
+  $('ptM').onchange = () => { const p = partById(st.sel), d = +$('ptM').value; if (p && METRIC[d]) ops.setMech([p.id], { d, pt: METRIC[d] }); };
+  $('ptP').onchange = () => { const p = partById(st.sel); if (p) ops.setMech([p.id], { pt: lenField('ptP', p.pt) }); };
+  $('pgMate').onclick = () => { const p = partById(st.sel); if (p) ops.addMate(p.id, prefs.fit); };
   const screwOpts = Object.keys(SCREWS).map(Number).sort((a, b) => a - b).map(m => `<option value="${m}">M${m}</option>`).join('');
   ['soM', 'dM', 'psM'].forEach(id => { $(id).innerHTML = screwOpts; });
   const soIn = () => {
@@ -708,12 +734,12 @@ export function bindPanel() {
   // a selected part's mechanical settings
   const mechIn = () => {
     const p = partById(st.sel); if (!p) return;
-    if (p.type === 'gear') ops.setMech([p.id], { n: Math.round(num('pgN')), module: num('pgM'), ph: num('pgPh'), bore: { k: $('pgBk').value, d: lenField('pgBd', p.bore ? p.bore.d : 5) } });
+    if (p.type === 'gear') ops.setMech([p.id], { n: Math.round(num('pgN')), module: num('pgM'), ph: num('pgPh'), bore: { k: $('pgBk').value, d: lenField('pgBd', p.bore ? p.bore.d : 5) }, n2: Math.round(num('pgN2')), bw: lenField('pgBw', p.bw || 6) });
     else if (p.type === 'screw' || p.type === 'nut') ops.setMech([p.id], { m: +$('psM').value, head: $('psHead').value, style: $('psStyle').value, h: lenField('psH', p.h), at: lenField('psAt', p.at || 0), sl: lenField('psSl', p.sl || 10) });
     else if (p.type === 'box') ops.setMech([p.id], { rr: lenField('prr', p.rr || 0) });
     else ops.setMech([p.id], { fit: $('pFit').checked });
   };
-  ['pgN', 'pgM', 'pgPh', 'pgBk', 'pgBd', 'psM', 'psHead', 'psStyle', 'psH', 'psAt', 'psSl', 'prr', 'pFit'].forEach(id => $(id).onchange = mechIn);
+  ['pgN', 'pgM', 'pgPh', 'pgBk', 'pgBd', 'pgN2', 'pgBw', 'psM', 'psHead', 'psStyle', 'psH', 'psAt', 'psSl', 'prr', 'pFit'].forEach(id => $(id).onchange = mechIn);
   $('hw').onchange = () => { const w = lenField('hw', st.hollow.wall); if (w >= 0) st.hollow.wall = w; syncPanel(); };
   $('hop').onchange = () => { st.hollow.open = $('hop').value; syncPanel(); };
   $('pivBase').onclick = () => { st.pivot = 'base'; syncPanel(); };

@@ -34,6 +34,52 @@ export function gearOutline(n, d, ph = 0, steps = 6) {
   }
   return out.filter((q, i) => { const p = out[(i + out.length - 1) % out.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-6; });
 }
+/* gear kinds (a gear's gk; none = spur). bevel: a spur outline narrowing toward the apex its mate shares (n2 = the
+   mate's teeth; the two axes meet at 90°); gt2: a GT2 belt pulley (2 mm pitch) with flanges, bw = belt width; rack: a
+   straight toothed bar, mo = module, n teeth, rb = the bar under the teeth. */
+export const GEAR_KINDS = { spur: 'spur gear', bevel: 'bevel gear', gt2: 'GT2 pulley', rack: 'gear rack' };
+// a bevel gear: its pitch radius at the big end, how far up its axis the apex is, and how much it narrows over h
+export function bevelDims(n, d, n2, h) {
+  const m = gearModule(n, d), rp = m * n / 2, apex = m * (n2 || n) / 2;
+  return { m, rp, apex, hMax: +(apex * 0.5).toFixed(3), top: 1 - Math.min(h, apex * 0.5) / apex };
+}
+// a GT2 pulley: outside Ø of the toothed core (pitch Ø less twice the belt's pitch line), flange Ø, height (the belt,
+// 0.5 mm either side, and 1 mm flanges), groove circles (radius gr, centred gc in from the surface)
+export function gt2Dims(n, bw = 6) {
+  const od = n * 2 / Math.PI - 0.508; return { od, d: +(od + 3).toFixed(3), h: +(bw + 3).toFixed(3), gr: 0.7025, gc: 0.0575 };
+}
+// a rack: length (n pitches), depth (the teeth and the bar under them) and where its pitch line sits from its middle
+export function rackDims(n, mo, rb) {
+  const b = rb > 0 ? rb : Math.max(3, 2 * mo), depth = 2.25 * mo + b;
+  return { L: n * Math.PI * mo, depth, b, pitch: (0.25 * mo + b) / 2 }; // pitch: from the middle toward the teeth
+}
+// a rack's outline: [x, y] points counter-clockwise, x along it (centred), y toward the teeth (centred on its depth)
+export function rackOutline(n, mo, rb) {
+  const { L, b } = rackDims(n, mo, rb), p = Math.PI * mo, t = Math.tan(PA), lo = -1.25 * mo, y0 = (mo + lo - b) / 2, out = [];
+  out.push([-L / 2, lo - b - y0], [L / 2, lo - b - y0]);
+  for (let i = n - 1; i >= 0; i--) { // along the top, right to left
+    const c = -L / 2 + p / 2 + i * p, hw = y => p / 4 - y * t;
+    out.push([c + hw(lo), lo - y0], [c + hw(mo), mo - y0], [c - hw(mo), mo - y0], [c - hw(lo), lo - y0]);
+  }
+  out.push([-L / 2, lo - y0]); out.splice(2, 0, [L / 2, lo - y0]);
+  return out.filter((q, i) => { const r = out[(i + out.length - 1) % out.length]; return Math.hypot(q[0] - r[0], q[1] - r[1]) > 1e-6; });
+}
+/* threads (type thread: a threaded rod, or as a hole a threaded hole): d = major Ø, pt = pitch, ISO metric profile
+   (60°, crest flat P/8, root flat P/4, 5H/8 deep), right-handed. METRIC: the coarse pitch of each size. */
+export const METRIC = { 3: 0.5, 4: 0.7, 5: 0.8, 6: 1, 8: 1.25, 10: 1.5, 12: 1.75, 16: 2, 20: 2.5 };
+// the thread's radius at axial position z within one pitch (crest at z = 0), grown by grow
+export function threadRadius(d, pt, z, grow = 0) {
+  const R = d / 2 + grow, depth = 0.5413 * pt, u = ((z % pt) + pt) % pt / pt;
+  if (u <= 1 / 16 || u >= 15 / 16) return R; // crest P/8 (centred on 0)
+  if (u >= 3 / 8 && u <= 5 / 8) return R - depth; // root P/4
+  return u < 0.5 ? R - depth * (u - 1 / 16) / (5 / 16) : R - depth * (15 / 16 - u) / (5 / 16);
+}
+// the slice through a thread across its axis: r at angle φ is threadRadius at −φ/2π of a pitch (pulled with a twist
+// of 360° per pitch it becomes the helix). Points counter-clockwise.
+export function threadSlice(d, pt, grow = 0, segs = 0) {
+  const k = segs || Math.max(64, Math.min(256, Math.round(Math.PI * d / 0.25)));
+  return Array.from({ length: k }, (_, i) => { const a = 2 * Math.PI * i / k, r = threadRadius(d, pt, -pt * i / k, grow); return [r * Math.cos(a), r * Math.sin(a)]; });
+}
 /* a bore through a gear (or a hub): k 'round' (Ø d), 'd' (a D-shaft, Ø d with one flat a tenth of d deep) or 'hex'
    (d across the flats), grown by the fit. Points counter-clockwise; empty when there is no bore. */
 export function boreOutline(b, fit = 0, segs = 48) {

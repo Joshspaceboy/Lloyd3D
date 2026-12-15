@@ -5,7 +5,7 @@
 import { makePlaceTool } from './place.js';
 import { st, prefs } from '../state.js';
 import { doc, AX, matFromTo, rotOf } from '../model.js';
-import { gearModule, gearCentres, screwWidest } from '../mech.js';
+import { gearModule, gearCentres, screwWidest, bevelDims, gt2Dims, rackDims } from '../mech.js';
 import { fmtLen, unitLabel } from '../units.js';
 import { invalidateGhost } from '../view.js';
 import { emit } from '../events.js';
@@ -42,15 +42,26 @@ export const SHAPES = [
   { id: 'text', name: 'Text', spec: () => { const d = st.dims.text, q = { type: 'text', txt: d.txt, font: d.font, fs: d.fs, h: d.h, al: d.al }; q.ms = textSize(q) || [10, d.h, 10]; if (d.turn) q.rot = [0, 90 * d.turn, 0]; return q; },
     hint: 'Left click places text: it stands on the face you aim at, letters upright. Add mode embosses it; Carve mode (H) debosses it into the part. R turns it 90°.',
     icon: '<path d="M5 5h14M12 5v14M9 19h6"/>' },
-  { id: 'gear', name: 'Gear', spec: () => { const g = st.dims.gear; return { type: 'gear', n: g.n, d: r3(g.m * (g.n + 2)), h: g.h, axis: g.axis, ph: 0, ...(g.bore.k !== 'none' ? { bore: { ...g.bore } } : {}) }; },
-    hint: 'Left click places a spur gear (involute teeth). Aim beside another gear of the same module and it snaps to the right distance, its teeth lined up to mesh. The bore takes the printer fit.',
+  { id: 'gear', name: 'Gear', spec: gearSpec,
+    hint: 'Left click places a gear: a spur gear (involute teeth), a bevel gear, a GT2 belt pulley or a gear rack (Kind in the panel). Aim a spur gear beside another of the same module and it snaps to the right distance, its teeth lined up to mesh; a bevel gear or a spur gear\'s panel can add its mate or a rack. The bore takes the printer fit.',
     icon: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>' },
+  { id: 'thread', name: 'Thread', spec: () => { const t = st.dims.thread; return { type: 'thread', d: t.d, pt: t.pt, h: t.h, axis: t.axis }; },
+    hint: 'Left click places a threaded rod (metric, right-handed); in Carve mode (H) a threaded hole for a bolt, grown by the printer fit. M6 and up print best; smaller sizes are better as screw holes.',
+    icon: '<path d="M9 3h6v18H9z"/><path d="M7 6l10 2M7 10l10 2M7 14l10 2M7 18l10 2"/>' },
   { id: 'standoff', name: 'Standoff', spec: () => { const s = st.dims.standoff; return { type: 'cyl', d: s.d, h: s.h, axis: s.axis }; },
     hint: 'Left click places a standoff: a boss with a screw hole (heat-set insert, self-tap or clearance) in one click.',
     icon: '<path d="M8 21V8h8v13"/><path d="M6 21h12"/><path d="M12 8v9" stroke-dasharray="2 2"/>' }
 ];
+// a gear of the kind the panel says (st.dims.gear.gk)
+function gearSpec() {
+  const g = st.dims.gear, bore = g.bore.k !== 'none' ? { bore: { ...g.bore } } : {}, d = r3(g.m * (g.n + 2));
+  if (g.gk === 'rack') return { type: 'gear', gk: 'rack', n: g.n, mo: g.m, h: g.h, axis: g.axis, d: r3(rackDims(g.n, g.m).L) };
+  if (g.gk === 'gt2') { const G = gt2Dims(g.n, g.bw); return { type: 'gear', gk: 'gt2', n: g.n, bw: g.bw, d: G.d, h: G.h, axis: g.axis, ph: 0, ...bore }; }
+  if (g.gk === 'bevel') return { type: 'gear', gk: 'bevel', n: g.n, n2: g.n2, d, h: Math.min(g.h, bevelDims(g.n, d, g.n2, g.h).hMax), axis: g.axis, ph: 0, ...bore };
+  return { type: 'gear', n: g.n, d, h: g.h, axis: g.axis, ph: 0, ...bore };
+}
 // the mechanical shapes that are never hollowed
-const SOLID_ONLY = ['gear', 'standoff'];
+const SOLID_ONLY = ['gear', 'standoff', 'thread'];
 const dims = id => JSON.parse(JSON.stringify(st.dims[id]));
 const sized = id => { const q = { type: id, ...dims(id) }; delete q.turn; return q; };
 // the spec of the active shape, hollowed when the panel says so (tubes are always hollow; holes never are)
@@ -71,11 +82,11 @@ export function cycleShape(dir) { const i = SHAPES.findIndex(s => s.id === st.sh
 const PLANE = { y: [[1, 0, 0], [0, 0, -1]], x: [[0, 1, 0], [0, 0, -1]], z: [[1, 0, 0], [0, 1, 0]] }, DEG = Math.PI / 180;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 function meshGear(spec) {
-  if (spec.type !== 'gear' || spec.rot || st.hole) return '';
+  if (spec.type !== 'gear' || spec.gk || spec.rot || st.hole) return ''; // spur gears only
   const m = gearModule(spec.n, spec.d), A = [0, 0, 0]; A[AX.indexOf(spec.axis)] = 1; const [U, V] = PLANE[spec.axis];
   let best = null;
   for (const g of doc.parts) {
-    if (g.type !== 'gear' || g.kind !== 'solid' || g.rot || g.axis !== spec.axis || g.hidden || Math.abs(gearModule(g.n, g.d) - m) > 1e-3) continue;
+    if (g.type !== 'gear' || g.gk || g.kind !== 'solid' || g.rot || g.axis !== spec.axis || g.hidden || Math.abs(gearModule(g.n, g.d) - m) > 1e-3) continue;
     const dl = spec.p.map((v, i) => v - g.p[i]), t = dot(dl, A), w = dl.map((v, i) => v - t * A[i]), dist = Math.hypot(...w), a = gearCentres(g.n, spec.n, m, prefs.fit);
     if (dist < 1e-6 || Math.abs(t) >= (g.h + spec.h) / 2 - 0.01 || Math.abs(dist - a) > Math.max(3 * m, 0.4 * a)) continue;
     if (!best || Math.abs(dist - a) < best.err) best = { g, w: w.map(v => v / dist), t, a, err: Math.abs(dist - a) };

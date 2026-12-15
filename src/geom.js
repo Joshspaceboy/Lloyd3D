@@ -17,7 +17,7 @@ import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } 
 import { applyTexture } from './texture.js';
 import { emit } from './events.js';
 import { creased } from './crease.js';
-import { gearOutline, boreOutline, screwProfile, nutPieces, nutSpan, jointDims, jointSpan, chainRings } from './mech.js';
+import { gearOutline, boreOutline, screwProfile, nutPieces, nutSpan, jointDims, jointSpan, chainRings, bevelDims, gt2Dims, rackDims, rackOutline, threadSlice } from './mech.js';
 
 const V3 = THREE.Vector3;
 const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
@@ -25,7 +25,7 @@ const segs = d => Math.max(24, Math.min(96, Math.round(d * 0.75) * 4));
    a hole carrying fit (a plain hole drilled with Printer fit on) */
 let FIT = 0.2;
 export const setFit = v => { const f = Math.max(0, +v || 0), changed = f !== FIT; FIT = f; return changed; }; // true when it changed
-const MECH = ['gear', 'screw', 'nut'];
+const MECH = ['gear', 'screw', 'nut', 'thread'];
 
 // geometry of one primitive part, in world space; grow enlarges it slightly (used for cutters)
 export function geoOf(p, grow = 0) {
@@ -289,18 +289,19 @@ function shapeGeo(p) {
   }
   if (p.type === 'torus') { const R = (p.d - p.t) / 2, rt = p.t / 2; return revolve(Array.from({ length: 2 * k }, (_, i) => { const a = 2 * Math.PI * i / (2 * k); return [R + rt * Math.cos(a), rt * Math.sin(a)]; }), n, true); }
   if (p.type === 'screw') return revolve(screwProfile(p.m, p.head, p.h, FIT), segs(p.d || 6));
-  if (p.type === 'gear' || p.type === 'nut' || p.type === 'joint' || p.type === 'jointcut') return mechGeo(p);
+  if (p.type === 'gear' || p.type === 'nut' || p.type === 'thread' || p.type === 'joint' || p.type === 'jointcut') return mechGeo(p);
   throw new Error('unknown part type ' + p.type);
 }
 /* gears and nut traps: their pieces (mech.js) joined in the engine, around the origin along y; built once per shape
    (the newest 64 kept). Without the engine, a gear shows as a plain disc and a nut trap as its pieces overlapping. */
 const mechBase = new Map();
 function mechGeo(p) {
-  const key = JSON.stringify([p.type, p.n, p.d, p.h, p.bore, p.ph, p.m, p.style, p.at, p.sl, p.jt, p.g, p.side, p.pts, FIT]); let base = mechBase.get(key);
+  const key = JSON.stringify([p.type, p.n, p.d, p.h, p.bore, p.ph, p.m, p.style, p.at, p.sl, p.jt, p.g, p.side, p.pts, p.gk, p.n2, p.bw, p.mo, p.rb, p.pt, p.type === 'thread' && p.kind, FIT]); let base = mechBase.get(key);
   if (!base) {
     base = M ? mechManifold(p) : null;
     if (!base) { // no engine yet: something of the right size
-      if (p.type === 'gear') base = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)).toNonIndexed();
+      if (p.type === 'gear' && p.gk === 'rack') { const r = rackDims(p.n, p.mo, p.rb); base = new THREE.BoxGeometry(r.L, p.h, r.depth).toNonIndexed(); }
+      else if (p.type === 'gear' || p.type === 'thread') base = new THREE.CylinderGeometry(p.d / 2, p.d / 2, p.h, segs(p.d)).toNonIndexed();
       else if (p.type === 'joint' || p.type === 'jointcut') base = new THREE.BoxGeometry(...(p.type === 'joint' ? jointSpan(p) : [1, 1, 1])).toNonIndexed();
       else { const { e } = nutSpan(p); base = new THREE.BoxGeometry(...e).toNonIndexed(); }
     }
@@ -308,9 +309,30 @@ function mechGeo(p) {
   }
   return base.clone();
 }
-// a 2D outline (points [x, y], the second along the part's own -z) pulled along y from y0 to y1, as a Manifold
+/* bevel gears and GT2 pulleys, along y around the origin. Bevel: the spur outline pulled up while it narrows toward the
+   apex (big end at the bottom). GT2: a disc with a round groove for each belt tooth, between two flanges. The bore
+   (grown by the fit) goes straight through. */
+function wheelManifold(p, track) {
+  const b = boreOutline(p.bore, FIT), bore = b.length ? track(new M.CrossSection([b], 'Positive')) : null, h = p.h;
+  let u;
+  if (p.gk === 'bevel') {
+    const B = bevelDims(p.n, p.d, p.n2, h), cs = track(new M.CrossSection([gearOutline(p.n, p.d, p.ph || 0)], 'Positive'));
+    u = track(track(track(cs.extrude(h, 1, 0, [B.top, B.top])).rotate([-90, 0, 0])).translate([0, -h / 2, 0]));
+  } else {
+    const G = gt2Dims(p.n, p.bw || 6), R = G.od / 2, ring = (r, k) => Array.from({ length: k }, (_, i) => { const a = 2 * Math.PI * i / k; return [r * Math.cos(a), r * Math.sin(a)]; });
+    const grooves = Array.from({ length: p.n }, (_, i) => { const a = 2 * Math.PI * i / p.n + (p.ph || 0) * Math.PI / 180, c = R - G.gc + 0; return ring(G.gr + FIT / 2, 20).map(([x, y]) => [x + c * Math.cos(a), y + c * Math.sin(a)]); });
+    const core = track(track(new M.CrossSection([ring(R, Math.max(96, p.n * 8))], 'Positive')).subtract(track(new M.CrossSection(grooves, 'Positive'))));
+    const fl = Math.min(1, h / 5), flange = track(new M.CrossSection([ring(p.d / 2, 96)], 'Positive'));
+    const pieces = [track(pulled(core.toPolygons(), -h / 2 + fl - 0.01, h / 2 - fl + 0.01)), track(pulled(flange.toPolygons(), -h / 2, -h / 2 + fl)), track(pulled(flange.toPolygons(), h / 2 - fl, h / 2))];
+    u = track(M.Manifold.union(pieces));
+  }
+  if (bore) u = track(u.subtract(track(pulled(bore.toPolygons(), -h, h))));
+  return u;
+}
+// a 2D outline (points [x, y], the second along the part's own -z; or a list of outlines) pulled along y from y0 to
+// y1, as a Manifold
 function pulled(pts, y0, y1) {
-  const cs = new M.CrossSection([pts], 'Positive'), ex = cs.extrude(y1 - y0); cs.delete();
+  const cs = new M.CrossSection(Array.isArray(pts[0][0]) ? pts : [pts], 'Positive'), ex = cs.extrude(y1 - y0); cs.delete();
   const r = ex.rotate([-90, 0, 0]); ex.delete(); const t = r.translate([0, y0, 0]); r.delete(); return t;
 }
 function mechManifold(p) {
@@ -318,6 +340,12 @@ function mechManifold(p) {
   try {
     let u;
     if (p.type === 'joint' || p.type === 'jointcut') u = jointManifold(p, track);
+    else if (p.type === 'gear' && p.gk === 'rack') u = track(pulled(rackOutline(p.n, p.mo, p.rb), -p.h / 2, p.h / 2));
+    else if (p.type === 'gear' && (p.gk === 'bevel' || p.gk === 'gt2')) u = wheelManifold(p, track);
+    else if (p.type === 'thread') { // the slice turned 360° per pitch as it is pulled: a right-handed helix
+      const cs = track(new M.CrossSection([threadSlice(p.d, p.pt, p.kind === 'hole' ? FIT : 0)], 'Positive'));
+      const ex = track(cs.extrude(p.h, Math.max(1, Math.ceil(p.h / p.pt * 24)), 360 * p.h / p.pt)); u = track(track(ex.rotate([-90, 0, 0])).translate([0, -p.h / 2, 0]));
+    }
     else if (p.type === 'gear') {
       let cs = track(new M.CrossSection([gearOutline(p.n, p.d, p.ph || 0)], 'Positive'));
       const b = boreOutline(p.bore, FIT); if (b.length) cs = track(cs.subtract(track(new M.CrossSection([b], 'Positive'))));
@@ -552,7 +580,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

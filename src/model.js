@@ -1,6 +1,6 @@
 // model: the document. Plain JSON parts, palette and version. The single source of truth.
 // Only ops.js changes it (through commit). Other modules read it.
-import { HEADS, screwWidest, nutSpan, jointSpan, jointDims, JOINTS, chainRings } from './mech.js';
+import { HEADS, screwWidest, nutSpan, jointSpan, jointDims, JOINTS, chainRings, rackDims } from './mech.js';
 export const AX = 'xyz';
 import { outlinePoint } from './sweep.js';
 export const SAVE_VERSION = 1;
@@ -120,14 +120,18 @@ export const ROUND = ['cyl', 'prism'];
 // built; any other hole does too when it carries fit (true). A box may carry rr: rounded edges, radius mm.
 // Any solid may carry shell (wall mm: hollowed inside, closed, with an optional drain hole Ø drain up through the middle
 // of its bottom) or lamp (wall mm: hollowed with the bottom open and a roof that never overhangs past 45°).
+// A gear may carry gk (mech.GEAR_KINDS; none = spur): 'bevel' (n2 = its mate's teeth; big end at its own -y), 'gt2' (a
+// GT2 pulley: bw = belt width; d and h follow from n and bw) or 'rack' (mo = module, rb = bar under the teeth; length
+// along its own x, teeth toward its own -z, h = face width along its axis; d = its length). A thread (type thread)
+// is a threaded rod, or as a hole a threaded hole (grown by the printer fit): d = major Ø, pt = pitch, h long.
 export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
-export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw', 'nut'];
+export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw', 'nut', 'thread'];
 // A joint (type joint, mech.js) is a print-in-place joint: jt 'hinge' (d barrel Ø, h long), 'ball' (d ball Ø), 'link'
 // (two rings Ø d) or 'chain' (rings Ø d along pts, relative to p); g = its print gap. Its own frame (turned by rot):
 // side A toward -x, side B toward +x. Solids touching a two-sided joint are cut clear of the other side (cuttersOf).
 export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'joint'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
-  joint: JOINTS[p.jt] ? JOINTS[p.jt][0].toUpperCase() + JOINTS[p.jt].slice(1) : 'Joint', gear: `${p.n}-tooth gear`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
+  joint: JOINTS[p.jt] ? JOINTS[p.jt][0].toUpperCase() + JOINTS[p.jt].slice(1) : 'Joint', gear: p.gk === 'rack' ? `${p.n}-tooth rack` : p.gk === 'gt2' ? `${p.n}-tooth GT2 pulley` : p.gk === 'bevel' ? `${p.n}-tooth bevel gear` : `${p.n}-tooth gear`, thread: `${p.kind === 'hole' ? 'Threaded hole' : 'Threaded rod'} Ø${+(+p.d).toFixed(2)}×${p.pt}`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
   mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
@@ -181,6 +185,7 @@ function extBase(p) {
   if (p.type === 'jointcut') return [600, 2 * p.d, 600];
   if (p.type === 'screw') { const D = screwWidest(p.m, p.head); return axisRot(p.axis, [D, p.h, D]).map(Math.abs); }
   if (p.type === 'nut') return axisRot(p.axis, nutSpan(p).e).map(Math.abs);
+  if (p.type === 'gear' && p.gk === 'rack') { const r = rackDims(p.n, p.mo, p.rb); return axisRot(p.axis, [r.L, p.h, r.depth]).map(Math.abs); }
   if (p.type === 'prism') { const [wx, wz] = polyWidths(p.sides, p.d); return p.axis === 'x' ? [p.h, wx, wz] : p.axis === 'z' ? [wx, wz, p.h] : [wx, p.h, wz]; }
   const e = [p.d, p.d, p.d]; e[AX.indexOf(p.axis)] = p.h; return e;
 }
