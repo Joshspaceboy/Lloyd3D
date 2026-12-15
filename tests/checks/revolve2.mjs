@@ -6,7 +6,7 @@ export default async ({ page, L, wait, click, addPart, select, check }) => {
   const reset = () => L("(() => { const d = __lloyd.doc(); d.parts = []; d.nextId = 1; __lloyd.redraw(); })()");
   const box = (p, s, color = 2) => addPart({ type: 'box', kind: 'solid', p, s, color });
   await reset(); await L("__lloyd.setView('top'); __lloyd.st.snap = true; __lloyd.st.snapParts = false; __lloyd.setTool('revolve'); __lloyd.st.revolve = { deg: 360, keep: false, at: 'click', ax: 'y' }; __lloyd.redraw()"); await wait(200);
-  check('the panel has Axis at (Where I click / Centre), its direction only for Centre', await L("document.getElementById('rvAt').options.length === 2 && document.getElementById('rvAxL').hidden"));
+  check('the panel has Axis at (Where I click / Centre / Plate centre), its direction only for those two', await L("document.getElementById('rvAt').options.length === 3 && document.getElementById('rvAxL').hidden"));
   // two profiles side by side, picked with a click and a Shift+click, revolved about one clicked axis
   const a = await box([23, 5, 0], [6, 10, 2], 2), b = await box([23, 15, 6], [4, 10, 2], 4); await wait(300);
   await select([]); await click([23, 10, 0]); await page.keyboard.down('Shift'); await click([23, 20, 6]); await page.keyboard.up('Shift'); await wait(150);
@@ -35,5 +35,13 @@ export default async ({ page, L, wait, click, addPart, select, check }) => {
   await page.keyboard.press('Enter'); await wait(600);
   ps = await all();
   check('Axis X turns a bar along X into a rod', ps.length === 1 && JSON.stringify(await ext([ps[0].id])) === '[20,10,10]' && (await L(`__lloyd.solidInfo(${ps[0].id}).open`)) === 0, JSON.stringify(await ext([ps[0].id])));
+  // Plate centre: a profile off to the side turns about the middle of the build plate (a ring round it)
+  await reset(); const pr = await box([30, 5, 20], [6, 10, 2], 6); await wait(300); await select([pr]);
+  await page.selectOption('#rvAt', 'plate'); await page.selectOption('#rvAx', 'y'); await wait(150);
+  await page.mouse.move(400, 300); await wait(150);
+  check('Plate centre says so', /about the plate's centre/.test(await L('__lloyd.toolReadout()')), await L('__lloyd.toolReadout()'));
+  await page.keyboard.press('Enter'); await wait(600);
+  ps = await all(); const pb = await L(`JSON.stringify(__lloyd.groupBox([${ps[0].id}]))`).then(JSON.parse);
+  check('…and makes a ring centred on the plate', ps.length === 1 && ps[0].type === 'revolve' && Math.abs(pb.min[0] + pb.max[0]) < 0.5 && Math.abs(pb.min[2] + pb.max[2]) < 0.5 && pb.max[0] > 36, JSON.stringify(pb));
   await L("__lloyd.st.revolve = { deg: 360, keep: false, at: 'click', ax: 'y' }; __lloyd.setTool('select')"); await reset();
 };

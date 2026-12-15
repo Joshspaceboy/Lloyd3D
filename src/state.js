@@ -37,7 +37,7 @@ export const st = {
   sketchDraft: null,
   // Modify slot settings: revolve angle (and keep the profile), copies (line or circle, count, angle round, rise
   // per copy, turn them), twist (degrees, world axis 0 x / 1 y / 2 z), mirror (world axis, copy or flip)
-  revolve: { deg: 360, keep: false, at: 'click', ax: 'y' }, // at: the axis where you click, or through the selection's centre along ax
+  revolve: { deg: 360, keep: false, at: 'click', ax: 'y' }, // at: the axis where you click, or through the selection's centre ('centre') or the plate's ('plate') along ax
   copies: { mode: 'circle', n: 6, deg: 360, rise: 0, turn: true },
   twist: { a: 90, ax: 1 },
   mirror: { ax: 0, copy: true },

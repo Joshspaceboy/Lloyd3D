@@ -334,7 +334,7 @@ export function syncPanel() {
   setLen('smSize', st.smooth.r * 2); setVal('smStr', st.smooth.str);
   setLen('penSize', st.pen.size); setLen('penDepth', st.pen.depth); document.querySelectorAll('#penType button').forEach(b => b.classList.toggle('on', b.dataset.v === st.pen.type));
   // Modify slot settings
-  setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep; setVal('rvAt', st.revolve.at || 'click'); setVal('rvAx', st.revolve.ax || 'y'); $('rvAxL').hidden = st.revolve.at !== 'centre';
+  setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep; setVal('rvAt', st.revolve.at || 'click'); setVal('rvAx', st.revolve.ax || 'y'); $('rvAxL').hidden = (st.revolve.at || 'click') === 'click';
   setVal('cpN', st.copies.n); setVal('cpDeg', st.copies.deg); setLen('cpRise', st.copies.rise); $('cpTurn').checked = st.copies.turn;
   ['cpDegL', 'cpRiseL', 'cpTurnL'].forEach(id => { $(id).hidden = st.copies.mode !== 'circle'; });
   setVal('twA', st.twist.a);
