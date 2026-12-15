@@ -577,6 +577,21 @@ function openMenu(open) {
   $('saveSel').disabled = none; $('expSel').disabled = none; // nothing selected: nothing to save or export on its own
   m.querySelector('.mi').focus();
 }
+/* the About panel. ABOUT_LINKS: Joshua's other work, shown under "More from Joshua" (add a { name, url, note } line for
+   each); CREDITS: the libraries and fonts inside the app, with their licences */
+export const APP_VERSION = '0.5';
+export const ABOUT_LINKS = [
+  { name: 'Lloyd3D on GitHub', url: 'https://github.com/Joshspaceboy/Lloyd3D', note: 'the source, the Windows app and where to report bugs' }
+];
+const CREDITS = [['three.js', 'MIT', 'https://threejs.org'], ['Manifold', 'Apache 2.0', 'https://github.com/elalish/manifold'], ['three-mesh-bvh', 'MIT', 'https://github.com/gkjohnson/three-mesh-bvh'],
+  ['three-bvh-csg', 'MIT', 'https://github.com/gkjohnson/three-bvh-csg'], ['opentype.js', 'MIT', 'https://opentype.js.org'], ['Google Fonts', 'SIL Open Font License 1.1', 'https://fonts.google.com']];
+const linkTo = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+function showAbout() {
+  $('aboutVer').textContent = 'v' + APP_VERSION + (window.lloydDesktop ? ' for Windows' : '');
+  $('aboutLinks').innerHTML = ABOUT_LINKS.map(l => `<li>${linkTo(l.url, l.name)}${l.note ? ` <span class="hint">${esc(l.note)}</span>` : ''}</li>`).join('');
+  $('aboutCredits').innerHTML = CREDITS.map(([n, lic, url]) => `<li>${linkTo(url, n)} <span class="hint">${esc(lic)}</span></li>`).join('');
+  $('about').showModal();
+}
 function bindFileMenu() {
   $('fileBtn').onclick = e => { e.stopPropagation(); openMenu($('fileMenu').hidden); };
   const item = (id, fn) => { $(id).onclick = () => { openMenu(false); fn(); }; };
@@ -766,6 +781,10 @@ export function bindPanel() {
     $('fontLic').showModal();
   };
   $('fontLicClose').onclick = () => $('fontLic').close();
+  // About: Joshua's links (ABOUT_LINKS) and what Lloyd3D is built with
+  $('aboutBtn').onclick = () => { openMenu(false); showAbout(); };
+  $('aboutClose').onclick = () => $('about').close();
+  $('aboutFonts').onclick = () => { $('about').close(); $('fontLicBtn').onclick(); };
   $('addMode').onclick = () => { st.hole = false; syncPanel(); };
   $('carveMode').onclick = () => { st.hole = true; syncPanel(); };
   $('pfit').onchange = () => { const v = lenField('pfit', prefs.fit); if (v !== null && v >= 0 && v <= 2) { prefs.fit = v; emit('prefs'); } syncPanel(); };
