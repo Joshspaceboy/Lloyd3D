@@ -77,6 +77,8 @@ Source is in `src/`, one module per job. See `CLAUDE.md` for the structure and t
 
 Releases are made by pushing a version tag such as `v0.5.0`: the **Desktop app** workflow builds `Lloyd3D-Setup-<version>.exe` and publishes it as a GitHub release. Once installed, the app keeps itself up to date: it checks for a new release when it starts and every few hours, downloads it in the background, and installs it when you close the app (or right away with Restart now). Running the workflow by hand only builds an installer to try. It is not code-signed, so Windows SmartScreen asks once: More info → Run anyway.
 
+File > Weight and cost… shows the grams, metres of filament and cost of the model or the selection, per colour, with your material, spool price, infill and wall lines (close to what slicers say).
+
 File > Options… sets how it draws and works: which graphics card (high-performance or power-saving), resolution, edge smoothing, how many texture threads build at once, Light preview at start, and in the app how much memory it may use for big models.
 
 To run it from the source:

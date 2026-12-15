@@ -34,6 +34,13 @@ export function loadPrefs(knownTools) {
   if (typeof p.res === 'number' && p.res >= 0.5 && p.res <= 1) prefs.res = p.res;
   if (Number.isInteger(p.threads) && p.threads >= 0 && p.threads <= 16) prefs.threads = p.threads;
   if (typeof p.light === 'boolean') prefs.light = p.light;
+  const f = p.fil, num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi;
+  if (f && typeof f === 'object') {
+    if (typeof f.mat === 'string' && f.mat.length < 40) prefs.fil.mat = f.mat;
+    if (num(f.dens, 0.5, 3)) prefs.fil.dens = f.dens; if (num(f.dia, 1, 3.5)) prefs.fil.dia = f.dia;
+    if (num(f.kg, 0, 10000)) prefs.fil.kg = f.kg; if (num(f.infill, 0, 100)) prefs.fil.infill = f.infill;
+    if (Number.isInteger(f.walls) && f.walls >= 1 && f.walls <= 10) prefs.fil.walls = f.walls;
+  }
 }
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} saveMeshes(); }
@@ -226,6 +233,35 @@ function exportItems(ids) {
   const paintedModel = all.some(i => i.slots), items = paintedModel ? (u => u ? [u] : all.map(i => i.slots ? i : { ...i, slots: new Uint8Array(i.geo.attributes.position.count / 3).fill(i.slot) }))(unionColoured(all)) : mergeBySlot(all);
   return { items, paintedModel };
 }
+/* weight and cost: each slot's solids joined (so overlaps count once, holes cut), then a slicer-like guess at what
+   prints: a skin of the wall lines all over the surface (walls, top and bottom alike) plus the infill share of what is
+   inside it; solid = every bit filled. Grams from the filament's density, metres from its diameter. */
+function volArea(geo) {
+  const a = geo.attributes.position, ix = geo.index, n = ix ? ix.count : a.count; let vol = 0, area = 0;
+  const P = k => [a.getX(k), a.getY(k), a.getZ(k)];
+  for (let t = 0; t < n; t += 3) {
+    const [p, q, r] = [0, 1, 2].map(j => P(ix ? ix.getX(t + j) : t + j));
+    vol += (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6;
+    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+  }
+  return { vol: Math.abs(vol), area };
+}
+// each slot's joined volume and surface (the slow part: joins and cuts); null with nothing to print
+export function printVolumes(ids) {
+  const all = solidsForExport(ids); if (!all.length) return null;
+  const slots = mergeBySlot(all.map(i => ({ slot: i.slot, geo: i.geo }))).reduce((m, it) => { const r = volArea(it.geo), o = m.get(it.slot) || { vol: 0, area: 0 }; m.set(it.slot, { vol: o.vol + r.vol, area: o.area + r.area }); return m; }, new Map());
+  return [...slots].sort((a, b) => a[0] - b[0]).map(([slot, r]) => ({ slot, ...r }));
+}
+// grams, metres and cost from those volumes and the filament (quick: redone as the settings change)
+export function printCost(vols, fil = prefs.fil) {
+  const skin = fil.walls * prefs.line, rate = fil.dens / 1000, perM = Math.PI * (fil.dia / 2) ** 2 * 1000; // g per mm³; mm³ per metre
+  const rows = vols.map(({ slot, vol, area }) => { const shell = Math.min(vol, area * skin), printed = shell + (vol - shell) * fil.infill / 100, g = printed * rate;
+    return { slot, vol, area, solid: vol * rate, grams: g, metres: printed / perM, cost: g / 1000 * fil.kg }; });
+  const sum = k => rows.reduce((s, r) => s + r[k], 0);
+  return { rows, total: { vol: sum('vol'), area: sum('area'), solid: sum('solid'), grams: sum('grams'), metres: sum('metres'), cost: sum('cost') } };
+}
+export const printEstimate = (ids, fil = prefs.fil) => { const v = printVolumes(ids); return v ? printCost(v, fil) : null; };
 export function makeBundle(ids, pack = 0) {
   const e = exportItems(ids); if (!e) return null; const { items, paintedModel } = e;
   const { obj, mtl } = buildObj(items);

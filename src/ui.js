@@ -2,7 +2,7 @@
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
-import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
+import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker, FILAMENTS } from './state.js';
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
@@ -12,7 +12,7 @@ import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles, export3mf, exportObj, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
+import { exportFiles, export3mf, exportObj, saveProject, saveSelection, parseProject, bakedMesh, splitHalves, printVolumes, printCost } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf, imageGrid, picColours } from './paint.js';
 import { emit, on } from './events.js';
@@ -592,6 +592,46 @@ const linkTo = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopen
 /* Options: graphics card and smoothing (the renderer reads them at the next start), resolution, texture threads and
    Light preview (at once), and, in the Windows app, the memory big models may use (desktop/main.js, at the next start) */
 const desk = () => window.lloydDesktop || null;
+/* Weight and cost (File menu): the joins and cuts are worked out once each time it opens or Whole model / Selection
+   changes (waiting for textures still building); the filament settings only redo the sums */
+let wtOf = 'all', wtVols = null;
+const money = v => (v < 10 ? v.toFixed(2) : v.toFixed(1));
+function wtShow() {
+  const out = $('wtOut');
+  if (wtVols === 'busy') { out.textContent = 'Working it out…'; return; }
+  if (!wtVols) { out.textContent = wtOf === 'sel' ? 'Select the parts to weigh.' : 'Nothing to print yet.'; return; }
+  const r = printCost(wtVols), g = v => v < 100 ? v.toFixed(1) + ' g' : Math.round(v) + ' g', m = v => v < 10 ? v.toFixed(2) + ' m' : v.toFixed(1) + ' m';
+  const sw = s => `<span class="sw" style="background:${hexOk(doc.palette[s]) ? doc.palette[s] : '#999'}"></span>`, many = r.rows.length > 1;
+  out.innerHTML = `<table><tr><th>${many ? 'Colour' : ''}</th><th>Weight</th><th>Filament</th><th>Cost</th><th title="Every bit filled">Solid</th></tr>`
+    + (many ? r.rows.map(x => `<tr><td>${sw(x.slot)}Slot ${x.slot + 1}</td><td>${g(x.grams)}</td><td>${m(x.metres)}</td><td>${money(x.cost)}</td><td>${g(x.solid)}</td></tr>`).join('') : '')
+    + `<tr class="tot"><td>${many ? 'Total' : sw(r.rows[0].slot) + 'Total'}</td><td id="wtG">${g(r.total.grams)}</td><td id="wtM">${m(r.total.metres)}</td><td id="wtC">${money(r.total.cost)}</td><td id="wtS">${g(r.total.solid)}</td></tr></table>`
+    + `<p class="hint" style="margin:6px 0 0">Volume ${(r.total.vol / 1000).toFixed(1)} cm³ · surface ${(r.total.area / 100).toFixed(0)} cm²</p>`;
+}
+async function wtWork() {
+  const ids = wtOf === 'sel' ? selIds() : null;
+  if (ids && !ids.length) { wtVols = null; wtShow(); return; }
+  wtVols = 'busy'; wtShow(); await frame(); await frame();
+  const t0 = Date.now(); while (texBusy() && Date.now() - t0 < 600000) await new Promise(r => setTimeout(r, 250));
+  try { wtVols = printVolumes(ids); } catch (e) { console.error(e); wtVols = null; }
+  wtShow();
+}
+function showWeight() {
+  const f = prefs.fil, mats = Object.keys(FILAMENTS);
+  $('wtMat').innerHTML = mats.map(k => `<option>${k}</option>`).join('') + (mats.includes(f.mat) ? '' : `<option>${f.mat}</option>`);
+  $('wtMat').value = f.mat; $('wtDens').value = f.dens; $('wtDia').value = String(f.dia); $('wtKg').value = f.kg; $('wtInfill').value = f.infill; $('wtWalls').value = f.walls;
+  wtOf = selIds().length ? 'sel' : 'all'; document.querySelectorAll('#wtOf button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === wtOf)));
+  if (!$('weight').open) $('weight').showModal(); wtWork();
+}
+function bindWeight() {
+  const f = () => prefs.fil, num = (id, lo, hi, set) => { $(id).onchange = $(id).oninput = () => { const v = +$(id).value; if ($(id).value !== '' && v >= lo && v <= hi) { set(v); emit('prefs'); wtShow(); } }; };
+  $('wtMat').onchange = () => { f().mat = $('wtMat').value; if (FILAMENTS[f().mat]) { f().dens = FILAMENTS[f().mat]; $('wtDens').value = f().dens; } emit('prefs'); wtShow(); };
+  num('wtDens', 0.5, 3, v => { f().dens = v; }); num('wtKg', 0, 10000, v => { f().kg = v; }); num('wtInfill', 0, 100, v => { f().infill = v; });
+  num('wtWalls', 1, 10, v => { f().walls = Math.round(v); });
+  $('wtDia').onchange = () => { f().dia = +$('wtDia').value; emit('prefs'); wtShow(); };
+  document.querySelectorAll('#wtOf button').forEach(b => b.onclick = () => { wtOf = b.dataset.v; document.querySelectorAll('#wtOf button').forEach(c => c.setAttribute('aria-pressed', String(c === b))); wtWork(); });
+  $('wtBtn').onclick = () => { openMenu(false); showWeight(); };
+  $('wtClose').onclick = () => $('weight').close();
+}
 let deskInfo = null, needRestart = false;
 async function showOptions() {
   const T = threadInfo(); deskInfo = desk() && desk().info ? await desk().info().catch(() => null) : null;
@@ -878,7 +918,7 @@ export function bindPanel() {
   $('aboutBtn').onclick = () => { openMenu(false); showAbout(); };
   $('optsBtn').onclick = () => { openMenu(false); showOptions(); };
   $('opClose').onclick = () => $('options').close();
-  bindOptions(); bindUpdates();
+  bindOptions(); bindUpdates(); bindWeight();
   $('aboutClose').onclick = () => $('about').close();
   $('aboutFonts').onclick = () => { $('about').close(); $('fontLicBtn').onclick(); };
   $('addMode').onclick = () => { st.hole = false; syncPanel(); };

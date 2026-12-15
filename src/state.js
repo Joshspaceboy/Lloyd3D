@@ -98,7 +98,10 @@ export const DEFAULT_PLATE_COLOR = '#7a5c30';
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
 // Options: gpu auto/high/low and aa (smoothing) apply when the renderer is made (the next start); res (resolution
 // scale 0.5–1), threads (texture workers, 0 = as many as suit the computer) and light (Light preview at start) at once
-export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [], gpu: 'auto', aa: true, res: 1, threads: 0, light: false };
+export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [], gpu: 'auto', aa: true, res: 1, threads: 0, light: false,
+  fil: { mat: 'PLA', dens: 1.24, dia: 1.75, kg: 20, infill: 15, walls: 2 } }; // fil: the filament for Weight and cost (g/cm³, mm, price per kg, infill %, wall lines)
+// filament densities, g/cm³ (typical; brands vary a few percent)
+export const FILAMENTS = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21, Nylon: 1.14, 'PLA-CF': 1.3, PC: 1.2 };
 export const PREFS_KEY = 'lloyd3d.prefs'; // line, layer: the printer's line width and layer height (mm), what textures are checked against
 
 // fly camera (perspective) and ortho camera (top/front/right) positions

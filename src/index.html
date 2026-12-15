@@ -79,6 +79,7 @@ button,input,select{font:inherit;color:inherit}
   <button class="mi" role="menuitem" id="exp" title="A zip with a 3MF (colours per slot), a colour OBJ and a plain STL">Export print files (.zip)</button>
   <button class="mi" role="menuitem" id="expSel" title="Print files for the selected parts only">Export selection (.zip)</button>
   <hr>
+  <button class="mi" role="menuitem" id="wtBtn" title="Grams, metres of filament and cost of the model or the selection">Weight and cost…</button>
   <button class="mi" role="menuitem" id="optsBtn">Options…</button>
   <button class="mi" role="menuitem" id="aboutBtn">About Lloyd3D</button>
   <input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.mtl,.3mf,.json,.png,.jpg,.jpeg,application/json" multiple hidden>
@@ -99,6 +100,21 @@ button,input,select{font:inherit;color:inherit}
   <label class="ck" title="Textured parts are drawn coarser while you work (exports always use full detail)"><input type="checkbox" id="opLight"> Start with Light preview on</label>
   <p class="hint" id="opMemNote"></p>
   <div class="btns"><button class="btn" id="opRestart" hidden>Restart now</button><button class="btn pri" id="opClose">Close</button></div>
+</dialog>
+<dialog id="weight" aria-labelledby="wtT">
+  <h2 id="wtT">Weight and cost</h2>
+  <div class="seg" id="wtOf" role="group" aria-label="Of"><button data-v="all" aria-pressed="true">Whole model</button><button data-v="sel" aria-pressed="false">Selection</button></div>
+  <h3>Filament</h3>
+  <div class="f2"><label class="fl">Material<select class="inp" id="wtMat"></select></label>
+    <label class="fl" title="Grams per cubic centimetre; the material sets it, or type your brand's">Density g/cm³<input class="inp" id="wtDens" type="number" min="0.5" max="3" step="0.01"></label>
+    <label class="fl">Diameter<select class="inp" id="wtDia"><option value="1.75">1.75 mm</option><option value="2.85">2.85 mm</option></select></label>
+    <label class="fl" title="What a 1 kg spool costs you">Price per kg<input class="inp" id="wtKg" type="number" min="0" step="0.5"></label></div>
+  <h3>Like your slicer</h3>
+  <div class="f2"><label class="fl" title="The slicer's sparse infill">Infill %<input class="inp" id="wtInfill" type="number" min="0" max="100" step="5"></label>
+    <label class="fl" title="Wall lines (perimeters); top and bottom are taken as about as thick. Line width comes from the texture settings' printer line width">Wall lines<input class="inp" id="wtWalls" type="number" min="1" max="10" step="1"></label></div>
+  <div id="wtOut" class="wtOut" aria-live="polite"></div>
+  <p class="hint" style="margin:6px 0 0">A guess close to what slicers say; supports, brim and purge aren't counted. Solid is every bit filled. Painted areas count with their part's colour.</p>
+  <div class="btns"><button class="btn pri" id="wtClose">Close</button></div>
 </dialog>
 <dialog id="about" aria-labelledby="aboutT">
   <h2 id="aboutT">Lloyd3D <span class="hint" id="aboutVer"></span></h2>
@@ -186,7 +202,8 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #about{max-width:520px;width:calc(100vw - 48px);max-height:calc(100vh - 80px);padding:18px 20px;border-radius:12px;border:1px solid var(--edge);background:#16181c;color:inherit}
 #about::backdrop{background:rgba(0,0,0,.5)}
 #options{max-width:520px;width:calc(100vw - 48px);max-height:calc(100vh - 80px);padding:18px 20px;border-radius:12px;border:1px solid var(--edge);background:#16181c;color:inherit}
-#options::backdrop{background:rgba(0,0,0,.5)} #options h2{margin:0 0 4px;font-size:20px} #options h3{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;opacity:.7}
+#options::backdrop,#weight::backdrop{background:rgba(0,0,0,.5)} #weight{max-width:520px;width:calc(100vw - 48px);max-height:calc(100vh - 80px);padding:18px 20px;border-radius:12px;border:1px solid var(--edge);background:#16181c;color:inherit} #weight h2{margin:0 0 8px;font-size:20px} #weight h3{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;opacity:.7}
+.wtOut{margin-top:12px;font-size:13px} .wtOut table{width:100%;border-collapse:collapse} .wtOut td,.wtOut th{padding:3px 6px;text-align:right;font-weight:400} .wtOut th{opacity:.7} .wtOut td:first-child,.wtOut th:first-child{text-align:left} .wtOut tr.tot td{border-top:1px solid var(--edge);font-weight:600} .wtOut .sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px} #options h2{margin:0 0 4px;font-size:20px} #options h3{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;opacity:.7}
 #updBar{position:absolute;right:12px;bottom:84px;z-index:45;display:flex;gap:10px;align-items:center;padding:8px 10px 8px 14px;border-radius:10px;font-size:13px}
 #updBar[hidden]{display:none} #about h2{margin:0;font-size:20px} #about h3{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;opacity:.7}
 #about ul{padding-left:18px;margin:4px 0} #about li{margin:4px 0;font-size:13px} #about a{color:var(--accent,#ff7a1a)}
