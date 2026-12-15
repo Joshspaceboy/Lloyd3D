@@ -94,12 +94,14 @@ function loop(t) {
 const ro = new ResizeObserver(camera.resize); ro.observe(view.canvas);
 async function start(hot) {
   await geomEngine.initEngine(); // load Manifold before the first rebuild
-  const d = validDoc(hot) ? hot : io.loadSaved() || sample();
+  const empty = () => { const s = sample(); s.parts = []; s.nextId = 1; return s; }; // the first time: an empty plate behind the start menu (the sample is one click away)
+  const d = validDoc(hot) ? hot : io.loadSaved() || empty();
   await io.loadSavedMeshes(d); // imported meshes come back from the browser's database before the first draw
   replaceDoc(d);
   io.loadPrefs(TOOLS.map(t => t.id)); geomEngine.setFit(prefs.fit);
   if (matchMedia('(pointer:coarse)').matches) { st.cursorMode = true; document.getElementById('coarse').hidden = false; }
   ui.buildBar(); ui.buildPalette(); ui.bindPanel(); bindInput(); camera.resize(); refresh(); camera.applyFlyCam(); ui.syncPanel();
+  if (validDoc(hot)) document.getElementById('start').hidden = true; else ui.showStart(); // the start menu first (not on a live code update)
   requestAnimationFrame(loop);
 }
 try { window.claude && window.claude.hot && window.claude.hot.snapshot && window.claude.hot.snapshot(() => JSON.parse(snapshot())); } catch (e) {}
@@ -111,6 +113,7 @@ window.__lloyd = {
   st, prefs, walker, fly, heldKeys: () => [...keys], compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
+  useSample: () => { replaceDoc(sample()); refresh(); }, // checks start from the sample, as before the start menu
   bbox: id => bbox(partById(id)), ops, geomCache: id => geomEngine.cachedGeo(id), texBusy: geomEngine.texBusy, selIds, groupBox,
   // a drawn solid's volume (mm³), triangle count and open edges (0 = watertight), from its cut surface
   solidInfo: id => {

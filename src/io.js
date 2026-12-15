@@ -226,7 +226,7 @@ export async function exportFiles(ids) {
 // a project file: the document plus the triangles of any imported meshes its parts use
 const wrapProject = d => JSON.stringify({ app: 'Lloyd3D', version: SAVE_VERSION, doc: d, meshes: meshesJson(meshKeys(d.parts)), fonts: fontsJson(fontKeys(d.parts)), images: imagesJson(imageKeys(d.refs, d.parts, d.texPresets, d.patterns)) }, null, 1);
 export const projectJson = () => wrapProject(JSON.parse(snapshot()));
-export function saveProject() { saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
+export function saveProject() { return saveFile('model.lloyd3d.json', new Blob([projectJson()], { type: 'application/json' })); }
 // a project file holding only the selected parts (with the holes attached to them), the palette, bed and patterns
 export function selectionJson(ids) {
   const parts = clipboardOf(ids); if (!parts.length) return null;
@@ -242,20 +242,18 @@ export function parseProject(text) {
 }
 
 // Saves through the desktop app's Save dialog (desktop/preload.js) or the Claude artifact downloads capability when
-// present, otherwise a normal browser download.
+// present, otherwise a normal browser download. Resolves true when it was saved (a browser download always counts).
 export async function saveFile(name, blob) {
   const desk = window.lloydDesktop;
   if (desk && desk.save) {
-    try { const at = await desk.save(name, new Uint8Array(await blob.arrayBuffer())); emit('toast', at ? 'Saved ' + at : 'Save cancelled'); }
-    catch (e) { emit('toast', 'Couldn’t save ' + name); }
-    return;
+    try { const at = await desk.save(name, new Uint8Array(await blob.arrayBuffer())); emit('toast', at ? 'Saved ' + at : 'Save cancelled'); return !!at; }
+    catch (e) { emit('toast', 'Couldn’t save ' + name); return false; }
   }
   let dl = null; try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
   if (dl) {
-    try { await dl.save({ filename: name, data: blob }); emit('toast', 'Saved ' + name); }
-    catch (e) { const c = e && e.code; emit('toast', c === 'declined' ? 'Download cancelled' : c === 'host_unavailable' ? 'This app can’t save files. Try a browser on a computer.' : 'Couldn’t save the file'); }
-    return;
+    try { await dl.save({ filename: name, data: blob }); emit('toast', 'Saved ' + name); return true; }
+    catch (e) { const c = e && e.code; emit('toast', c === 'declined' ? 'Download cancelled' : c === 'host_unavailable' ? 'This app can’t save files. Try a browser on a computer.' : 'Couldn’t save the file'); return false; }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000); emit('toast', 'Downloaded ' + name);
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000); emit('toast', 'Downloaded ' + name); return true;
 }

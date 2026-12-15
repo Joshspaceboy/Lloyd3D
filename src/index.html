@@ -134,7 +134,7 @@ button,input,select{font:inherit;color:inherit}
 #wheel.big .wi{padding:6px 8px;font-size:12px}
 #wheel.big .wi svg{width:26px;height:26px}
 #tip{position:absolute;pointer-events:none;padding:5px 9px;border-radius:8px;background:rgba(10,11,13,.86);border:1px solid var(--edge);font-size:13px;white-space:nowrap;display:none;transform:translate(16px,14px)}
-#toast{position:absolute;left:50%;top:70px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#f4f1ea;color:#15171a;font-weight:500;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px);text-align:center}
+#toast{position:absolute;z-index:40;left:50%;top:70px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#f4f1ea;color:#15171a;font-weight:500;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px);text-align:center}
 #toast.show{opacity:1}
 </style>
 <div id="cross"></div>
@@ -568,7 +568,15 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </div>
 
 <style>
-#intro{position:absolute;inset:0;display:grid;place-items:center;background:rgba(8,9,11,.55);padding:16px}
+#intro{position:absolute;inset:0;display:grid;place-items:center;background:rgba(8,9,11,.55);padding:16px;z-index:31}
+#start{position:absolute;inset:0;display:grid;place-items:center;background:rgba(8,9,11,.62);padding:16px;z-index:30}
+#startCard{max-width:440px;width:100%;padding:24px 22px 18px}
+#startCard h1{font-size:clamp(30px,5vw,42px);line-height:1;letter-spacing:-.02em;margin:0 0 6px;font-weight:700}
+#startCard p{margin:0 0 16px;color:#cfd4da}
+.startBtns{display:grid;gap:8px;margin-bottom:12px}
+.startBtns .btn{height:auto;min-height:44px;display:flex;justify-content:center;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 14px;text-align:left;font-size:15px}
+.startBtns .btn small{font-size:12px;opacity:.7;font-weight:400}
+#startAsk[hidden],#startMain[hidden]{display:none}
 #intro[hidden]{display:none}
 #introCard{max-width:620px;width:100%;padding:22px 22px 18px;max-height:calc(100% - 16px);overflow:auto}
 #introCard h1{font-size:clamp(26px,4vw,36px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:700}
@@ -579,10 +587,32 @@ kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;b
 #coarse{color:#ffcf9e}
 @media (max-width:600px){.keys{grid-template-columns:1fr}}
 </style>
-<div id="intro">
+<div id="start">
+  <div id="startCard" class="glass" role="dialog" aria-labelledby="startT">
+    <h1 id="startT">Lloyd3D</h1>
+    <p>The hobbyist&#39;s dream 3D model maker.</p>
+    <div id="startMain">
+      <div class="startBtns">
+        <button class="btn pri" id="stResume">Resume project<small id="stResumeInfo"></small></button>
+        <button class="btn" id="stNew">New project<small>An empty plate, your colours and bed kept</small></button>
+        <button class="btn" id="stOpen">Open project…<small>A .lloyd3d.json project file</small></button>
+      </div>
+      <div class="btns" style="margin:0"><button class="btn" id="stSample">Try the sample</button><button class="btn" id="stKeys">Keys and controls</button></div>
+    </div>
+    <div id="startAsk" hidden>
+      <p id="stAskT">Save your current project first?</p>
+      <div class="startBtns">
+        <button class="btn pri" id="stSaveNew">Save it, then start new<small>Saves it as a project file; nothing is opened</small></button>
+        <button class="btn" id="stJustNew">Start new without saving<small>Undo still brings it back this session</small></button>
+      </div>
+      <div class="btns" style="margin:0"><button class="btn" id="stBack">Back</button></div>
+    </div>
+  </div>
+</div>
+<div id="intro" hidden>
   <div id="introCard" class="glass" role="dialog" aria-labelledby="introT">
     <h1 id="introT">Lloyd3D</h1>
-    <p>The hobbyist&#39;s dream 3D model maker. Fly around your part like a Minecraft build. The sample bracket is already on the plate: change it, drill it, paint it, export it.</p>
+    <p>Fly around your part like a Minecraft build: change it, drill it, paint it, export it. These keys are always here behind the ? button.</p>
     <p id="coarse" hidden>This needs a keyboard and mouse to really work. On a phone you can look with the Top, Front and Right views.</p>
     <div class="keys">
       <div><kbd>W A S D</kbd> fly</div><div><kbd>Space</kbd> / <kbd>Shift</kbd> up / down</div>
@@ -599,7 +629,7 @@ kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;b
       <div><kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> copy, cut, paste at the aim</div><div><kbd>Z</kbd> / <kbd>Y</kbd> also undo / redo</div>
       <div><kbd>M</kbd> / <kbd>Shift</kbd>+<kbd>M</kbd> mirror X / Y</div><div><kbd>Delete</kbd> <kbd>J</kbd> <kbd>L</kbd> delete, hide, lock</div>
     </div>
-    <div class="btns" style="margin:0"><button class="btn pri" id="go">Start building</button></div>
+    <div class="btns" style="margin:0"><button class="btn pri" id="go">Got it</button></div>
   </div>
 </div>
 </div>

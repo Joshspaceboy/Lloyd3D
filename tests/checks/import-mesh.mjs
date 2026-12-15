@@ -79,7 +79,7 @@ export default async ({ page, L, wait, part, parts, addPart, select, check }) =>
   // saving: the project file carries the triangles; autosave brings them back after a reload
   const pj = JSON.parse(await L('__lloyd.projectJson()'));
   check('a saved project carries the mesh triangles', pj.meshes && pj.meshes[cube.mesh] && pj.meshes[cube.mesh].tris === 12);
-  await wait(400); await page.reload(); await wait(2000); await L("document.getElementById('intro').hidden = true; __lloyd.st.cursorMode = true");
+  await wait(400); await page.reload(); await wait(2000); await L("document.getElementById('intro').hidden = true; document.getElementById('start').hidden = true; __lloyd.st.cursorMode = true");
   await L("__lloyd.setTool('move')"); await select([cube.id]); await wait(200);
   check('after a reload the imported mesh is back with its triangles', (await part(cube.id)).type === 'mesh' && /12 triangles/.test(await L("document.getElementById('pMeshT').textContent")), await L("document.getElementById('pMeshT').textContent"));
 };

@@ -24,7 +24,7 @@ export async function openApp() {
   const select = ids => L(`__lloyd.st.comps = []; __lloyd.st.selSet = new Set(${JSON.stringify(ids)}); __lloyd.st.sel = ${JSON.stringify(ids.at(-1) ?? null)}; __lloyd.redraw()`);
   await page.goto(new URL('../docs/index.html', import.meta.url).href);
   await wait(1500);
-  await L("document.getElementById('intro').hidden = true; __lloyd.st.cursorMode = true");
+  await L("document.getElementById('intro').hidden = true; document.getElementById('start').hidden = true; __lloyd.st.cursorMode = true; if (!__lloyd.doc().parts.length) __lloyd.useSample()");
   async function done() { check('no page errors', errors.length === 0, errors.join(' | ')); await browser.close(); return failed; }
   return { page, L, wait, at, click, parts, part, addPart, select, check, done };
 }

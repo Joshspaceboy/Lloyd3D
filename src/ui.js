@@ -594,10 +594,34 @@ function showAbout() {
   $('aboutCredits').innerHTML = CREDITS.map(([n, lic, url]) => `<li>${linkTo(url, n)} <span class="hint">${esc(lic)}</span></li>`).join('');
   $('about').showModal();
 }
+/* the start menu (#start), shown first at boot: Resume project (when the last one has parts), New project (asking
+   first whether to save the current one: Save writes it to a project file without opening anything), Open project,
+   the sample and the keys. File > New project shows its question. */
+const hasWork = () => doc.parts.length > 0;
+export function showStart(ask = false) {
+  const n = doc.parts.length;
+  $('stResume').hidden = !hasWork(); $('stResumeInfo').textContent = n ? `${n} part${n === 1 ? '' : 's'}, as you left it` : '';
+  $('startMain').hidden = ask; $('startAsk').hidden = !ask; $('start').hidden = false;
+  if (ask && !hasWork()) return startNew(); // nothing to lose
+  (ask ? $('stSaveNew') : hasWork() ? $('stResume') : $('stNew')).focus();
+}
+function leaveStart() { $('start').hidden = true; if (st.view === 'fly' && !st.cursorMode) emit('requestLock'); canvas.focus(); }
+function startNew() { ops.clearAll(); leaveStart(); toast('New project'); }
+function bindStart() {
+  $('stResume').onclick = leaveStart;
+  $('stNew').onclick = () => { if (!hasWork()) return startNew(); $('startMain').hidden = true; $('startAsk').hidden = false; $('stSaveNew').focus(); };
+  $('stBack').onclick = () => { $('startAsk').hidden = true; $('startMain').hidden = false; $('stNew').focus(); };
+  $('stSaveNew').onclick = async () => { if (await saveProject()) startNew(); }; // a cancelled save keeps the question up
+  $('stJustNew').onclick = startNew;
+  $('stOpen').onclick = () => $('openFile').click();
+  $('stSample').onclick = () => { ops.loadSample(); leaveStart(); };
+  $('stKeys').onclick = () => { $('intro').hidden = false; $('go').focus(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('start').hidden && !$('startAsk').hidden) { e.stopPropagation(); $('stBack').click(); } }, true);
+}
 function bindFileMenu() {
   $('fileBtn').onclick = e => { e.stopPropagation(); openMenu($('fileMenu').hidden); };
   const item = (id, fn) => { $(id).onclick = () => { openMenu(false); fn(); }; };
-  item('clear', () => { ops.clearAll(); toast('New project. Undo brings the old model back'); });
+  item('clear', () => showStart(true)); // asks whether to save the current project first
   item('openProj', () => $('openFile').click());
   item('importProj', () => $('importFile').click());
   item('sample', () => ops.loadSample());
@@ -679,7 +703,7 @@ export async function openFile(f) {
   if (MESH_EXT.test(f.name)) return importMeshFile(f);
   const d = parseProject(await f.text());
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
-  ops.openDoc(d); toast('Opened ' + f.name);
+  ops.openDoc(d); toast('Opened ' + f.name); if (!$('start').hidden) leaveStart();
 }
 
 function num(id) { const v = parseFloat($(id).value); return isFinite(v) ? v : null; }
@@ -1069,6 +1093,7 @@ export function bindPanel() {
   $('undo').onclick = ops.undo; $('redo').onclick = ops.redo;
   $('helpBtn').onclick = () => { $('intro').hidden = false; $('go').focus(); };
   $('go').onclick = () => { $('intro').hidden = true; if (st.view === 'fly' && !st.cursorMode) emit('requestLock'); canvas.focus(); };
+  bindStart();
   $('panelBtn').onclick = () => $('panel').classList.toggle('open');
   $('sDown').onclick = () => { if (st.view === 'fly') setScale(st.scale / 1.4, null); else stepOrtho(1 / 1.4); syncHud(); };
   $('sUp').onclick = () => { if (st.view === 'fly') setScale(st.scale * 1.4, null); else stepOrtho(1.4); syncHud(); };

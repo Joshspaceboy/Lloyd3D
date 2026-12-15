@@ -25,7 +25,7 @@ const part = id => L(`JSON.stringify(__lloyd.doc().parts.find(p => p.id === ${id
 
 await page.goto(page_url);
 await wait(1500);
-await L("document.getElementById('intro').hidden = true; __lloyd.st.cursorMode = true");
+await L("document.getElementById('intro').hidden = true; document.getElementById('start').hidden = true; __lloyd.st.cursorMode = true; if (!__lloyd.doc().parts.length) __lloyd.useSample()");
 
 check('boots with the sample bracket', (await parts()) === 6);
 check('Manifold engine loaded', (await L('__lloyd.engine()')) === 'Manifold');
