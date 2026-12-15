@@ -98,13 +98,14 @@ function fbm(x, y, z, s, oct = 4) { let a = 0, amp = 0.5, f = 1, tot = 0; for (l
 // flat to the surface is far away along it, so it doesn't spread a wide gap over the surface
 const W = { f1: 0, f2: 0, edge: 0 };
 function worley(x, y, z, s, jit = 0.9, n = null) {
-  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); let f1 = 9, f2 = 9, ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); let f1 = 81, f2 = 81, ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
     const cx = xi + i, cy = yi + j, cz = zi + k;
     const px = cx + 0.5 + (hash3(cx, cy, cz, s) - 0.5) * jit, py = cy + 0.5 + (hash3(cx, cy, cz, s + 7) - 0.5) * jit, pz = cz + 0.5 + (hash3(cx, cy, cz, s + 13) - 0.5) * jit;
-    const d = Math.hypot(px - x, py - y, pz - z);
+    const dx = px - x, dy = py - y, dz = pz - z, d = dx * dx + dy * dy + dz * dz; // squared until the end (sqrt is the slow part)
     if (d < f1) { f2 = f1; bx = ax; by = ay; bz = az; f1 = d; ax = px; ay = py; az = pz; } else if (d < f2) { f2 = d; bx = px; by = py; bz = pz; }
   }
+  f1 = Math.sqrt(f1); f2 = Math.sqrt(f2);
   const ux = bx - ax, uy = by - ay, uz = bz - az, un = n ? ux * n[0] + uy * n[1] + uz * n[2] : 0, ut = Math.sqrt(Math.max(1e-6, ux * ux + uy * uy + uz * uz - un * un));
   W.f1 = f1; W.f2 = f2; W.edge = (f2 * f2 - f1 * f1) / (2 * ut); return W;
 }
@@ -452,9 +453,37 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
      its own longest edge (when the neighbour's longest edge is another, longer one, the neighbour is cut first: Rivara's
      longest-edge bisection), so triangles keep good shapes and the splitting always ends. Ties between equal edges
      are broken the same way everywhere, by their key. */
-  const Sl = slots ? Array.from(slots) : null, E = new Map(), Want = [];
-  const addE = (a, b, t) => { const key = ek(a, b), l = E.get(key); if (l) l.push(t); else E.set(key, [t]); };
-  const delE = (a, b, t) => { const key = ek(a, b), l = E.get(key); if (!l) return; const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); if (!l.length) E.delete(key); };
+  /* the triangles on each edge, in a hash table of typed arrays (no objects, so splitting doesn't stop for the garbage
+     collector): an edge (its two points, lower first) holds up to two triangles (EL, EH; -1 = none), as a closed
+     surface has; an edge with more (where shells touch) keeps a list in X instead. Edges stay in the table once made. */
+  const Sl = slots ? Array.from(slots) : null, X = new Map(), Want = [];
+  let cap = 1 << Math.max(16, Math.ceil(Math.log2(nt0 * 4 + 16))), EA = new Int32Array(cap).fill(-1), EB = new Int32Array(cap), EL = new Int32Array(cap), EH = new Int32Array(cap), nE = 0;
+  const slotOf = (a, b, make) => { // the table slot of edge a–b (a < b), made if asked, or -1
+    let i = (Math.imul(a, 0x9E3779B1) ^ Math.imul(b, 0x85EBCA77)) & (cap - 1);
+    while (EA[i] !== -1) { if (EA[i] === a && EB[i] === b) return i; i = (i + 1) & (cap - 1); }
+    if (!make) return -1;
+    EA[i] = a; EB[i] = b; EL[i] = -1; EH[i] = -1; nE++; return i;
+  };
+  const grow = () => { // twice as big when half full
+    const oA = EA, oB = EB, oL = EL, oH = EH; cap *= 2; EA = new Int32Array(cap).fill(-1); EB = new Int32Array(cap); EL = new Int32Array(cap); EH = new Int32Array(cap);
+    for (let j = 0; j < oA.length; j++) if (oA[j] !== -1) { const i = slotOf(oA[j], oB[j], true); EL[i] = oL[j]; EH[i] = oH[j]; }
+  };
+  const addE = (a0, b0, t) => {
+    const a = a0 < b0 ? a0 : b0, b = a0 < b0 ? b0 : a0, x = X.size ? X.get(ek(a, b)) : null; if (x) { x.push(t); return; }
+    if (nE * 2 > cap) grow();
+    const i = slotOf(a, b, true);
+    if (EL[i] < 0) EL[i] = t; else if (EH[i] < 0) EH[i] = t; else { X.set(ek(a, b), [EL[i], EH[i], t]); EL[i] = EH[i] = -1; }
+  };
+  const delE = (a0, b0, t) => {
+    const a = a0 < b0 ? a0 : b0, b = a0 < b0 ? b0 : a0, k = ek(a, b), x = X.size ? X.get(k) : null;
+    if (x) { const j = x.indexOf(t); if (j >= 0) x.splice(j, 1); if (x.length <= 2) { X.delete(k); const i = slotOf(a, b, true); EL[i] = x.length ? x[0] : -1; EH[i] = x.length > 1 ? x[1] : -1; } return; }
+    const i = slotOf(a, b, false); if (i < 0) return;
+    if (EL[i] === t) { EL[i] = EH[i]; EH[i] = -1; } else if (EH[i] === t) EH[i] = -1;
+  };
+  const onEdge = (a0, b0) => {
+    const a = a0 < b0 ? a0 : b0, b = a0 < b0 ? b0 : a0, x = X.size ? X.get(ek(a, b)) : null; if (x) return x.slice();
+    const i = slotOf(a, b, false); return i < 0 || EL[i] < 0 ? [] : EH[i] < 0 ? [EL[i]] : [EL[i], EH[i]];
+  };
   for (let t = 0; t < nt0; t++) { for (let j = 0; j < 3; j++) addE(T[t * 3 + j], T[t * 3 + (j + 1) % 3], t); Want[t] = wantOf(Mask[t], Down[t], Hole[t], t, edgeOf); }
   const len2 = (a, b) => (Q[a * 3] - Q[b * 3]) ** 2 + (Q[a * 3 + 1] - Q[b * 3 + 1]) ** 2 + (Q[a * 3 + 2] - Q[b * 3 + 2]) ** 2;
   const LE = { a: 0, b: 0, d: 0, k: 0 };
@@ -473,7 +502,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
   };
   const bisect = (e0, e1) => { // cut edge e0–e1 at its middle, in every triangle that has it
     const m = Q.length / 3; for (let i = 0; i < 3; i++) { Q.push((Q[e0 * 3 + i] + Q[e1 * 3 + i]) / 2); P.push((P[e0 * 3 + i] + P[e1 * 3 + i]) / 2); }
-    for (const s of (E.get(ek(e0, e1)) || []).slice()) {
+    for (const s of onEdge(e0, e1)) {
       const A = T[s * 3], B = T[s * 3 + 1], C = T[s * 3 + 2];
       delE(A, B, s); delE(B, C, s); delE(C, A, s);
       // turn the triangle so the cut edge is its first: (x, y) cut, z opposite; the halves keep its winding
@@ -485,7 +514,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
   const refine = t => { // cut t across its longest edge, cutting neighbours first where they need it
     const stack = [t];
     while (stack.length && T.length / 3 < MAX_TRIS * 1.5) {
-      const u = stack[stack.length - 1], { a, b, k: key } = longest(u), l = E.get(key) || [], s = l.length > 1 ? (l[0] === u ? l[1] : l[0]) : -1;
+      const u = stack[stack.length - 1], { a, b, k: key } = longest(u), l = onEdge(a, b), s = l.length > 1 ? (l[0] === u ? l[1] : l[0]) : -1;
       if (s < 0 || longest(s).k === key) { bisect(a, b); stack.pop(); } else stack.push(s);
     }
   };
@@ -504,11 +533,11 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
   // fade lines: sharp edges (unless every layer lets them be), where regions end, and next to kept-smooth triangles
   const sharpKeep = layers.some(L => textures(L) && L.edges !== false), segs = [], tn = new Float32Array(nt * 3);
   for (let t = 0; t < nt; t++) { faceNormal(Q, T, t, fn); const L = Math.hypot(fn[0], fn[1], fn[2]) || 1; tn[t * 3] = fn[0] / L; tn[t * 3 + 1] = fn[1] / L; tn[t * 3 + 2] = fn[2] / L; }
-  for (const [key, l] of E) {
-    if (l.length < 2) continue; const [s, u] = l;
+  for (let i = 0; i < cap; i++) {
+    if (EA[i] === -1 || EH[i] < 0) continue; const s = EL[i], u = EH[i]; // (edges with more than two triangles have no single fold to fade)
     if (!isFinite(Want[s]) && !isFinite(Want[u])) continue;
     const sharp = sharpKeep && tn[s * 3] * tn[u * 3] + tn[s * 3 + 1] * tn[u * 3 + 1] + tn[s * 3 + 2] * tn[u * 3 + 2] < CREASE;
-    if (sharp || Mask[s] !== Mask[u] || Down[s] !== Down[u] || Hole[s] !== Hole[u]) segs.push(Math.floor(key / 4194304), key % 4194304);
+    if (sharp || Mask[s] !== Mask[u] || Down[s] !== Down[u] || Hole[s] !== Hole[u]) segs.push(EA[i], EB[i]);
   }
   const F = layers.some(textures) ? Math.max(...layers.filter(textures).map(fadeOf)) : 1, fcell = F, fgrid = new Map();
   for (let s = 0; s < segs.length; s += 2) {

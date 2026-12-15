@@ -964,6 +964,10 @@ function finishTexture(p, r) {
 const WORKER_SRC = typeof __TEXWORKER__ === 'string' ? __TEXWORKER__ : null;
 let workerUrl = null, noWorkers = !WORKER_SRC || typeof Worker === 'undefined', running = 0;
 const jobs = new Map(), queue = []; // part id -> { key, job, w (its worker while running), done, r (the result) }
+// warm workers waiting for a job: starting one costs about a quarter of a second, so finished ones are kept for the next
+const idle = [];
+const newWorker = () => { workerUrl = workerUrl || URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })); return new Worker(workerUrl); };
+export function warmWorkers() { try { if (!noWorkers && !idle.length && !running) idle.push(newWorker()); } catch (e) { /* the first job finds out */ } }
 const MAX_JOBS = Math.max(1, Math.min(4, ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2) - 1));
 function stopJob(id) {
   const j = jobs.get(id); if (!j) return;
@@ -982,12 +986,13 @@ function startJob(id, key, job) {
 function pump() {
   while (running < MAX_JOBS && queue.length && !noWorkers) {
     const j = queue.shift();
-    try { workerUrl = workerUrl || URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })); j.w = new Worker(workerUrl); }
+    try { j.w = idle.pop() || newWorker(); }
     catch (e) { workersFailed(e); return; }
     running++;
     const end = () => { if (j.w) { j.w.terminate(); j.w = null; running--; } };
+    const rest = () => { const w = j.w; j.w = null; running--; w.onmessage = w.onerror = null; if (idle.length < MAX_JOBS) idle.push(w); else w.terminate(); }; // back to the warm ones
     j.w.onmessage = e => {
-      if (j.stopped) return; end();
+      if (j.stopped) return; rest();
       if (e.data.err) console.warn('Texture failed; showing the part without it', e.data.err);
       j.r = e.data.err ? null : e.data.r; j.done = true; j.ms = performance.now() - j.t0; emit('redraw'); pump();
     };
@@ -1029,23 +1034,28 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
   }
   const j = tex ? jobs.get(p.id) : null;
   if (later && c && j && j.key === key && !j.done && !noWorkers) return c; // still building: keep showing what it had
-  let { geo, slots } = cutPart(p, hs, tri), blended = false;
-  if (blend) {
-    const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
-    if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
-  }
-  let inner = null; // the cavity's faces: textures leave them alone
-  if (M && (p.shell > 0 || p.lamp > 0)) { const t = hollowOn(p, geo, slots, p.lamp > 0, p.lamp > 0 ? p.lamp : p.shell, p.drain || 0); if (t) { geo.dispose(); ({ geo, slots, inner } = t); } }
+  // the surface textures start from: holes cut, blended, hollowed (not needed when a finished texture is waiting)
+  let geo = null, slots = null, blended = false, inner = null; // inner: the cavity's faces, which textures leave alone
+  const base = () => {
+    ({ geo, slots } = cutPart(p, hs, tri));
+    if (blend) {
+      const b = blendOn(p, geo, slots, blend.map(({ part: q, holes: qh }) => baseOf(q, qh)), hs);
+      if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
+    }
+    if (M && (p.shell > 0 || p.lamp > 0)) { const t = hollowOn(p, geo, slots, p.lamp > 0, p.lamp > 0 ? p.lamp : p.shell, p.drain || 0); if (t) { geo.dispose(); ({ geo, slots, inner } = t); } }
+  };
+  const ready = tex && j && j.key === key && j.done;
+  if (!ready) base();
   let texInfo = null, pending = false;
   if (tex) { // after holes and blend, before twist (a twisted part twists its texture)
     let t = null;
-    if (j && j.key === key && j.done) { jobs.delete(p.id); t = finishTexture(p, j.r); if (t && t.info) t.info.ms = Math.round(j.ms); }
+    if (ready) { jobs.delete(p.id); t = finishTexture(p, j.r); if (t && t.info) t.info.ms = Math.round(j.ms); if (!t) base(); }
     else if (later && !noWorkers) {
       startJob(p.id, key, texJob(p, geo, slots, hs, light, inner));
       if (c) { geo.dispose(); c.pending = true; return c; } // the old surface stays until the new one is back
       pending = true; // the first time: the plain part meanwhile
     } else { stopJob(p.id); t = textureOn(p, geo, slots, hs, light, inner); }
-    if (t) { geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; }
+    if (t) { if (geo) geo.dispose(); ({ geo, slots } = t); texInfo = t.info; blended = true; }
   }
   if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
   if (M && p.chamf > 0) { const t = chamferOn(p, geo, slots, p.chamf); if (t) { geo.dispose(); ({ geo, slots } = t); } } // last: the bottom edge on the bed

@@ -1,4 +1,5 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
+import { zipSync } from 'fflate';
 import * as THREE from 'three';
 import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, blendPartners, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson, images, imageKeys, imagesJson, loadImagesJson, pics } from './model.js';
 import { solidGeo, unionGeometries, unionColoured, splitMeshData } from './geom.js';
@@ -105,7 +106,7 @@ const paintCode = s => { const e = s + 1; return e < 3 ? (e << 2).toString(16).t
    Cura and others match these to the loaded filaments), painted triangles also the paint marks Bambu/Orca (paint_color)
    and PrusaSlicer (slic3rpe:mmu_segmentation) read; the slots' triangles are grouped into volumes, one per slot (or one
    per painted shell), each set to its extruder in Metadata/Slic3r_PE_model.config, which PrusaSlicer and Orca read. */
-function build3mf(items) {
+function build3mf(items, pack = 0) {
   const slots = [...new Set(items.flatMap(i => i.slots ? [...new Set(i.slots)] : [i.slot]))].sort((a, b) => a - b);
   const mats = slots.map(s => `<base name="Slot ${s + 1}" displaycolor="${(hexOk(doc.palette[s]) ? doc.palette[s] : '#999999').toUpperCase()}FF"/>`).join('');
   const vs = [], ts = [], vols = [], counts = new Map(); let off = 0;
@@ -135,7 +136,7 @@ function build3mf(items) {
   const types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>';
   const rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
   const te = new TextEncoder();
-  return zip([{ name: '[Content_Types].xml', data: te.encode(types) }, { name: '_rels/.rels', data: te.encode(rels) }, { name: '3D/3dmodel.model', data: te.encode(model) }, { name: 'Metadata/Slic3r_PE_model.config', data: te.encode(config) }]);
+  return zip([{ name: '[Content_Types].xml', data: te.encode(types) }, { name: '_rels/.rels', data: te.encode(rels) }, { name: '3D/3dmodel.model', data: te.encode(model) }, { name: 'Metadata/Slic3r_PE_model.config', data: te.encode(config) }], pack);
 }
 function buildStl(items) {
   let n = 0; for (const it of items) n += Math.floor(it.geo.attributes.position.count / 3);
@@ -156,7 +157,10 @@ function buildStl(items) {
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
 // uncompressed (stored) zip
-function zip(files) {
+/* a zip: stored as is (pack = 0, what the checks read), or deflated (pack = the level, what export saves: a textured
+   model's 3MF shrinks about five times) */
+function zip(files, pack = 0) {
+  if (pack) return zipSync(Object.fromEntries(files.map(f => [f.name, [f.data, { level: pack }]])));
   const te = new TextEncoder(), parts = [], central = []; let off = 0;
   for (const f of files) {
     const name = te.encode(f.name), crc = crc32(f.data), h = new DataView(new ArrayBuffer(30));
@@ -190,6 +194,22 @@ function buildObj(items) {
   const mtl = [...used].sort((a, b) => a - b).map(s => { const h = hexOk(doc.palette[s]) ? doc.palette[s] : '#999999'; return `newmtl slot${s + 1}\nKd ${lin(h.slice(1, 3))} ${lin(h.slice(3, 5))} ${lin(h.slice(5, 7))}\n`; }).join('\n');
   const te = new TextEncoder(); return { obj: te.encode(lines.join('\n') + '\n'), mtl: te.encode(mtl) };
 }
+/* the OBJ on its own (one file, nothing beside it): the same watertight model with a group per slot, and each corner's
+   colour written after it (v x y z r g b), which Blender, MeshLab and Bambu Studio read; a corner where colours meet
+   takes the colour most of its triangles have */
+function buildObjSolo(items) {
+  const lines = ['# Lloyd3D export, mm, Z up; corner colours are the filament slots'], rgb = s => { const h = hexOk(doc.palette[s]) ? doc.palette[s] : '#999999'; return [1, 3, 5].map(i => +(parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(' '); };
+  let off = 1;
+  for (const it of items) {
+    const { verts, tris, kept } = weld(it.geo), n = verts.length / 3, slotOf = i => it.slots ? it.slots[kept[i / 3]] : it.slot, votes = new Array(n);
+    for (let i = 0; i < tris.length; i += 3) { const s = slotOf(i); for (let j = 0; j < 3; j++) { const v = tris[i + j], m = votes[v] || (votes[v] = new Map()); m.set(s, (m.get(s) || 0) + 1); } }
+    for (let k = 0; k < n; k++) { const m = votes[k], s = m ? [...m].sort((a, b) => b[1] - a[1])[0][0] : it.slot; lines.push(`v ${ff(verts[k * 3])} ${ff(verts[k * 3 + 1])} ${ff(verts[k * 3 + 2])} ${rgb(s)}`); }
+    let cur = -1;
+    for (let i = 0; i < tris.length; i += 3) { const s = slotOf(i); if (s !== cur) { cur = s; lines.push(`g slot${s + 1}`, `usemtl slot${s + 1}`); } lines.push(`f ${tris[i] + off} ${tris[i + 1] + off} ${tris[i + 2] + off}`); }
+    off += n;
+  }
+  return new TextEncoder().encode(lines.join('\n') + '\n');
+}
 // one watertight shell per filament slot (Manifold union); separate shells if the union isn't possible
 function mergeBySlot(items) {
   const slots = [...new Set(items.map(i => i.slot))];
@@ -201,25 +221,31 @@ function exportItems(ids) {
   const paintedModel = all.some(i => i.slots), items = paintedModel ? (u => u ? [u] : all.map(i => i.slots ? i : { ...i, slots: new Uint8Array(i.geo.attributes.position.count / 3).fill(i.slot) }))(unionColoured(all)) : mergeBySlot(all);
   return { items, paintedModel };
 }
-export function makeBundle(ids) {
+export function makeBundle(ids, pack = 0) {
   const e = exportItems(ids); if (!e) return null; const { items, paintedModel } = e;
   const { obj, mtl } = buildObj(items);
   const readme = (paintedModel ? 'part.3mf is one painted object: every triangle carries its filament slot (standard 3MF colour, plus the paint marks Orca and PrusaSlicer read). '
     : 'part.3mf is one object with a part per filament slot, each in its colour and set to its extruder. ')
     + 'It opens in the middle of the bed. ' 
     + 'part.obj + part.mtl are the same model with a colour per slot, for slicers that import colour OBJ (Bambu Studio, Orca, Creality Print) and match the colours to your filaments. part.stl is all solids in one file, no colour. Units: mm, Z up. Made with Lloyd3D.\n';
-  return zip([{ name: 'part.3mf', data: build3mf(items) }, { name: 'part.obj', data: obj }, { name: 'part.mtl', data: mtl }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode(readme) }]);
+  return zip([{ name: 'part.3mf', data: build3mf(items, pack) }, { name: 'part.obj', data: obj }, { name: 'part.mtl', data: mtl }, { name: 'part.stl', data: buildStl(items) }, { name: 'README.txt', data: new TextEncoder().encode(readme) }], pack);
 }
 // the 3MF on its own (opens straight in the slicer)
-export const make3mf = ids => { const e = exportItems(ids); return e ? build3mf(e.items) : null; };
+export const make3mf = (ids, pack = 0) => { const e = exportItems(ids); return e ? build3mf(e.items, pack) : null; };
 export async function export3mf(ids) {
-  const bytes = make3mf(ids); if (!bytes) return emit('toast', 'Nothing to export yet');
-  saveFile('part.3mf', new Blob([bytes], { type: 'model/3mf' }));
+  const bytes = make3mf(ids, 6); if (!bytes) return emit('toast', 'Nothing to export yet');
+  return saveFile('part.3mf', new Blob([bytes], { type: 'model/3mf' }));
+}
+// the OBJ on its own
+export const makeObj = ids => { const e = exportItems(ids); return e ? buildObjSolo(e.items) : null; };
+export async function exportObj(ids) {
+  const bytes = makeObj(ids); if (!bytes) return emit('toast', 'Nothing to export yet');
+  return saveFile(ids ? 'selection.obj' : 'part.obj', new Blob([bytes], { type: 'model/obj' }));
 }
 // ids: export only these parts (the selection); otherwise the whole model
 export async function exportFiles(ids) {
-  const bytes = makeBundle(ids); if (!bytes) return emit('toast', ids ? 'Select solid parts first, then export the selection' : 'Nothing to export yet');
-  saveFile(ids ? 'selection-print-files.zip' : 'part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
+  const bytes = makeBundle(ids, 6); if (!bytes) return emit('toast', ids ? 'Select solid parts first, then export the selection' : 'Nothing to export yet');
+  return saveFile(ids ? 'selection-print-files.zip' : 'part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
 }
 
 /* project files: the whole document as JSON (.lloyd3d.json) */

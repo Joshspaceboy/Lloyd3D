@@ -12,7 +12,7 @@ import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles, export3mf, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
+import { exportFiles, export3mf, exportObj, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf, imageGrid, picColours } from './paint.js';
 import { emit, on } from './events.js';
@@ -20,7 +20,7 @@ import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
 import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims } from './mech.js';
-import { cachedGeo } from './geom.js';
+import { cachedGeo, texBusy } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
 const $ = id => document.getElementById(id);
@@ -618,6 +618,26 @@ function bindStart() {
   $('stKeys').onclick = () => { $('intro').hidden = false; $('go').focus(); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('start').hidden && !$('startAsk').hidden) { e.stopPropagation(); $('stBack').click(); } }, true);
 }
+/* before an export reads the parts: textures finish building in the background first, at full detail (Light preview
+   is set aside until the file is written), so nothing builds again on the page and the window doesn't freeze */
+const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+let exporting = false;
+async function whenReady(ids, write) {
+  if (exporting) return toast('Already exporting…'); exporting = true;
+  const textured = (ids ? ids.map(partById) : doc.parts).some(p => p && p.kind === 'solid' && p.tex && p.tex.length), light = st.texLight && textured;
+  try {
+    if (light) { st.texLight = false; emit('redraw'); }
+    await frame(); await frame();
+    if (texBusy()) {
+      const t0 = Date.now();
+      while (texBusy() && Date.now() - t0 < 600000) { toast(`Finishing ${texBusy() === 1 ? 'a texture' : texBusy() + ' textures'} for the export…`); await new Promise(r => setTimeout(r, 250)); }
+      await frame(); await frame();
+    }
+    toast('Exporting…'); await frame(); await frame(); // let the message show before the work
+    await write();
+  } catch (e) { console.error(e); toast('The export failed: ' + (e && e.message || e)); }
+  finally { exporting = false; if (light) { st.texLight = true; emit('redraw'); } }
+}
 function bindFileMenu() {
   $('fileBtn').onclick = e => { e.stopPropagation(); openMenu($('fileMenu').hidden); };
   const item = (id, fn) => { $(id).onclick = () => { openMenu(false); fn(); }; };
@@ -627,9 +647,10 @@ function bindFileMenu() {
   item('sample', () => ops.loadSample());
   item('saveProj', () => saveProject());
   item('saveSel', () => saveSelection(selParts()));
-  item('exp', () => exportFiles());
-  item('exp3mf', () => export3mf());
-  item('expSel', () => exportFiles(selParts()));
+  item('exp', () => whenReady(null, () => exportFiles()));
+  item('exp3mf', () => whenReady(null, () => export3mf()));
+  item('expObj', () => whenReady(null, () => exportObj()));
+  item('expSel', () => { const ids = selParts(); whenReady(ids, () => exportFiles(ids)); });
   $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
   $('importFile').onchange = e => { const fs = [...e.target.files]; if (fs.length) importFiles(fs); e.target.value = ''; };
   document.addEventListener('pointerdown', e => { if (!$('fileMenu').hidden && !$('fileMenu').contains(e.target) && e.target !== $('fileBtn')) openMenu(false); }, true);
