@@ -783,15 +783,21 @@ export function setTwist(ids, a, ax, merge) {
 }
 // revolve: a new revolved part from a cross-section (Revolve tool; sec from geom.sectionOf) about the axis through
 // world point o (ax up it, ar out toward the part); the source part and its holes go unless keep
-export function revolvePart(id, v, keep) {
-  const src = partById(id); if (!src) return; if (src.locked) return emit('toast', 'That part is locked');
-  if (!v.sec.length) return emit('toast', 'The axis doesn\'t pass beside the part: click beside it (the part is turned about that line)');
-  const spec = lineSpec({ sec: v.sec, deg: v.deg, ax: v.ax, ar: v.ar, o: v.o, kind: src.kind, color: src.color, parent: src.kind === 'hole' ? src.parent : null });
+export function revolvePart(id, v, keep) { revolveParts([{ id, ...v }], v.deg, keep); }
+/* several parts revolved at once, one undo step: list = [{ id, o, ax, ar, sec }] (each part's own section about the
+   shared axis); each becomes a revolve part of its own kind and colour (the sources and their holes go unless keep);
+   parts the axis plane misses stay as they are. The new parts become the selection. */
+export function revolveParts(list, deg, keep) {
+  const ok = list.filter(v => { const p = partById(v.id); return p && !p.locked && v.sec.length; });
+  if (!ok.length) return emit('toast', list.length > 1 ? 'The axis doesn\'t pass beside those parts: click beside them (they are turned about that line)' : 'The axis doesn\'t pass beside the part: click beside it (the part is turned about that line)');
+  const specs = ok.map(v => { const src = partById(v.id); return lineSpec({ sec: v.sec, deg, ax: v.ax, ar: v.ar, o: v.o, kind: src.kind, color: src.color, parent: src.kind === 'hole' && !ok.some(w => w.id === src.parent) ? src.parent : null }); });
   commit(() => {
-    if (!keep) { const gone = new Set([id, ...kids(id).map(k => k.id)]); doc.parts = doc.parts.filter(q => !gone.has(q.id)); }
-    spec.id = doc.nextId++; doc.parts.push(spec); selectOnly(spec.id);
+    if (!keep) { const gone = new Set(ok.flatMap(v => [v.id, ...kids(v.id).map(k => k.id)])); doc.parts = doc.parts.filter(q => !gone.has(q.id)); }
+    for (const s of specs) { s.id = doc.nextId++; doc.parts.push(s); if (s.parent && !partById(s.parent)) s.parent = null; }
+    st.selSet = new Set(specs.map(s => s.id)); st.sel = specs.at(-1).id; st.comps = [];
   });
-  emit('toast', `Revolved ${Math.round(v.deg)}°`);
+  const miss = list.length - ok.length;
+  emit('toast', `Revolved ${ok.length > 1 ? ok.length + ' parts ' : ''}${Math.round(deg)}°${miss ? ` (${miss} the axis missed left as ${miss === 1 ? 'it was' : 'they were'})` : ''}`);
 }
 export function setRevolve(ids, deg) {
   const ps = ids.map(partById).filter(p => p && p.type === 'revolve' && !p.locked); if (!ps.length || !(deg > 0)) return;

@@ -334,7 +334,7 @@ export function syncPanel() {
   setLen('smSize', st.smooth.r * 2); setVal('smStr', st.smooth.str);
   setLen('penSize', st.pen.size); setLen('penDepth', st.pen.depth); document.querySelectorAll('#penType button').forEach(b => b.classList.toggle('on', b.dataset.v === st.pen.type));
   // Modify slot settings
-  setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep;
+  setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep; setVal('rvAt', st.revolve.at || 'click'); setVal('rvAx', st.revolve.ax || 'y'); $('rvAxL').hidden = st.revolve.at !== 'centre';
   setVal('cpN', st.copies.n); setVal('cpDeg', st.copies.deg); setLen('cpRise', st.copies.rise); $('cpTurn').checked = st.copies.turn;
   ['cpDegL', 'cpRiseL', 'cpTurnL'].forEach(id => { $(id).hidden = st.copies.mode !== 'circle'; });
   setVal('twA', st.twist.a);
@@ -983,6 +983,8 @@ export function bindPanel() {
   // Modify slot: the tools' settings, and a part's twist and revolve angle
   $('rvDeg').onchange = () => { const v = num('rvDeg'); if (v > 0) st.revolve.deg = Math.min(360, v); emit('ui'); };
   $('rvKeep').onchange = () => { st.revolve.keep = $('rvKeep').checked; emit('ui'); };
+  $('rvAt').onchange = () => { st.revolve.at = $('rvAt').value; emit('ui'); };
+  $('rvAx').onchange = () => { st.revolve.ax = $('rvAx').value; emit('ui'); };
   $('cpN').onchange = () => { const v = Math.round(num('cpN')); if (v >= 2) st.copies.n = Math.min(200, v); emit('ui'); };
   $('cpDeg').onchange = () => { const v = num('cpDeg'); if (v > 0) st.copies.deg = v; emit('ui'); };
   $('cpRise').onchange = () => { const v = numLen('cpRise'); if (v !== null && isFinite(v)) st.copies.rise = v; emit('ui'); };

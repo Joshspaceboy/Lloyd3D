@@ -289,6 +289,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <p class="hint">Each stroke smooths every part it crosses, and rounds the seam where it crosses from one part onto another. It is built when you let go; undo takes it back.</p>
     </div>
     <div data-for="revolve" id="revolveToolF">
+      <div class="f2"><label class="fl" title="Where the axis goes: where you click beside the parts, or straight through the middle of the selection">Axis at<select class="inp" id="rvAt"><option value="click">Where I click</option><option value="centre">Centre</option></select></label><label class="fl" id="rvAxL" title="Which way the axis through the centre runs">Axis<select class="inp" id="rvAx"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
       <div class="f2"><label class="fl" title="How far round the part is turned: 360 = all the way">Angle °<input class="inp" id="rvDeg" type="number" step="15" min="1" max="360"></label></div>
       <label class="ck"><input type="checkbox" id="rvKeep"> Keep the original</label>
     </div>
