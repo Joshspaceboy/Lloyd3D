@@ -71,6 +71,19 @@ npm test        # build + smoke tests
 
 Source is in `src/`, one module per job. See `CLAUDE.md` for the structure and the rules every change follows.
 
+## Desktop app (Windows)
+
+`desktop/` wraps the same page in an Electron window: no browser around it, and every save (print files, the slicer 3MF, projects) goes straight to disk through a Save dialog that remembers your folder. F11 is full screen.
+
+To get the installer, run the **Desktop app** workflow on GitHub (Actions → Desktop app → Run workflow) or push a version tag such as `v0.5.0`; the run's artifact (and the tag's release) holds `Lloyd3D-Setup-<version>.exe`. It is not code-signed, so Windows SmartScreen asks once: More info → Run anyway.
+
+To run it from the source:
+
+```
+npm install && npm run build
+cd desktop && npm install && npm start
+```
+
 ## License
 
 AGPL-3.0. Free to use and modify; if you share or host a modified version, share its source too.

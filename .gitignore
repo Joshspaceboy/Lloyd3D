@@ -158,3 +158,6 @@ vite.config.ts.timestamp-*
 
 # Lloyd3D
 tests/last-run.png
+
+# desktop build: the app page is copied in at build time; installers land in desktop/dist
+desktop/app/

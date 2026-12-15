@@ -1,0 +1,28 @@
+{
+  "name": "lloyd3d-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lloyd3D for Windows: the hobbyist's dream 3D model maker, as a desktop app.",
+  "license": "AGPL-3.0-only",
+  "author": "Joshspaceboy",
+  "homepage": "https://github.com/Joshspaceboy/Lloyd3D",
+  "repository": { "type": "git", "url": "https://github.com/Joshspaceboy/Lloyd3D.git" },
+  "main": "main.js",
+  "scripts": {
+    "app": "node copy-app.mjs",
+    "start": "node copy-app.mjs && electron .",
+    "dist": "node copy-app.mjs && electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.joshspaceboy.lloyd3d",
+    "productName": "Lloyd3D",
+    "files": ["main.js", "preload.js", "app/**"],
+    "directories": { "output": "dist" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "artifactName": "Lloyd3D-Setup-${version}.exe" }
+  }
+}

@@ -241,8 +241,15 @@ export function parseProject(text) {
   try { const j = JSON.parse(text), d = j && j.app === 'Lloyd3D' ? j.doc : j; if (!validDoc(d)) return null; if (j.meshes) loadMeshesJson(j.meshes); if (j.fonts) loadFontsJson(j.fonts); if (j.images) loadImagesJson(j.images); return d; } catch (e) { return null; }
 }
 
-// Saves through the Claude artifact downloads capability when present, otherwise a normal browser download.
+// Saves through the desktop app's Save dialog (desktop/preload.js) or the Claude artifact downloads capability when
+// present, otherwise a normal browser download.
 export async function saveFile(name, blob) {
+  const desk = window.lloydDesktop;
+  if (desk && desk.save) {
+    try { const at = await desk.save(name, new Uint8Array(await blob.arrayBuffer())); emit('toast', at ? 'Saved ' + at : 'Save cancelled'); }
+    catch (e) { emit('toast', 'Couldn’t save ' + name); }
+    return;
+  }
   let dl = null; try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
   if (dl) {
     try { await dl.save({ filename: name, data: blob }); emit('toast', 'Saved ' + name); }

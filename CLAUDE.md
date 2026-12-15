@@ -56,4 +56,5 @@ All lengths are mm in the model. The world is Y-up (three.js); users see printer
 - `npm install` once
 - `npm run build` → writes `docs/index.html` (one self-contained page; GitHub Pages serves `docs/`)
 - `npm run check -- <name> [<name> …]` → build + only `tests/checks/<name>.mjs` (the usual run; see rule 5)
+- Desktop (`desktop/`, Electron): `cd desktop && npm install && npm start` runs it; `npm run dist` builds the Windows installer (`.github/workflows/desktop.yml` does this on GitHub). It copies `docs/index.html` in, so build first; the page saves through `window.lloydDesktop.save` (`preload.js`) when it is there (`io.saveFile`)
 - `npm test` → build + the full smoke tests + every check file (only when asked; needs Chrome; set `CHROME_PATH` if it isn't at `/usr/bin/google-chrome`)
