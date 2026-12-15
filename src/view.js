@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics } from './model.js';
 import { st, oc, prefs } from './state.js';
-import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
+import { geoOf, solidGeo, pruneCache, overhangGeo, thinGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { curGrid, snapPt, lastSnap, clearSnap } from './grid.js';
@@ -132,6 +132,11 @@ const ovhMat = new THREE.MeshBasicMaterial({ color: 0xff2e4d, transparent: true,
 const model = new THREE.Group(); scene.add(model);
 export let pickables = [];    // meshes the aim ray can hit; userData.pid = part id, userData.hole = true for hole ghosts
 export let overhangCount = 0; // red triangles when the overhang check is on
+// the thin-wall check (st.thin): parts with walls under two printed lines (prefs.line) { id, min (mm), count }, and
+// parts left out because their fur prints as loops or bridges (thin on purpose)
+export let thinParts = [], thinSkipped = 0;
+const thinMat = new THREE.MeshBasicMaterial({ color: 0xffb21f, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+const furStrands = p => (p.tex || []).some(L => L.type === 'fur' && L.method && L.method !== 'tufts');
 export let modelVersion = 0;  // goes up on every rebuild (walk.js rebuilds its collider when it changes)
 const holeViews = new Map(); // hole id -> [mesh, outline]; meshes stay aimable while invisible
 let revealKey = null;
@@ -143,7 +148,7 @@ export function revealHoles(ids) {
 export const holeOutlineVisible = id => { const v = holeViews.get(id); return !!(v && v[0].visible); };
 export function rebuild() {
   for (const o of [...model.children]) { model.remove(o); if (o.userData.own) o.geometry.dispose(); }
-  pickables = []; overhangCount = 0; holeViews.clear(); revealKey = null; modelVersion++;
+  pickables = []; overhangCount = 0; thinParts = []; thinSkipped = 0; holeViews.clear(); revealKey = null; modelVersion++;
   const holes = doc.parts.filter(p => p.kind === 'hole'), solidBoxes = doc.parts.filter(p => p.kind === 'solid').map(bbox);
   pruneCache(new Set(doc.parts.filter(p => p.kind === 'solid').map(p => p.id)));
   for (const [id, e] of [...painted]) { const p = doc.parts.find(q => q.id === id); if (!p || !p.paint || !p.paint.length) { e.geo.dispose(); painted.delete(id); } }
@@ -165,6 +170,10 @@ export function rebuild() {
       if (st.section.on) { const cap = new THREE.Mesh(c.geo, capMat); cap.raycast = () => {}; cap.userData.cap = true; model.add(cap); } // the section view's cut face
       const e = new THREE.LineSegments(c.edges, edgeMat); e.raycast = () => {}; model.add(e);
       if (st.overhang) { const og = overhangGeo(c.geo, solidBoxes); if (og) { overhangCount += og.attributes.position.count / 3; const om = new THREE.Mesh(og, ovhMat); om.userData.own = true; om.raycast = () => {}; model.add(om); } }
+      if (st.thin && !(st.drag || st.scaling)) { // waits while something is dragged (it takes a moment on a big surface)
+        if (furStrands(p)) thinSkipped++;
+        else { const r = thinGeo(c.geo, 2 * prefs.line); if (r.count) { thinParts.push({ id: p.id, min: r.min, count: r.count }); const tm = new THREE.Mesh(r.geo, thinMat); tm.raycast = () => {}; model.add(tm); } } // r.geo is kept with the part's surface: not own
+      }
     } else {
       // a hole only cuts; its outline is drawn when shown always, aimed at or selected (see revealHoles)
       const g = geoOf(p); const m = new THREE.Mesh(g, holeMat); m.userData = { pid: p.id, own: true, hole: true }; m.renderOrder = 2; model.add(m); pickables.push(m);

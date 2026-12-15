@@ -33,6 +33,7 @@ on('beforeview', () => { if (st.held) cancelHold(); });
 on('view', () => { if (st.view !== 'fly' && document.pointerLockElement) document.exitPointerLock(); ui.syncView(); ui.syncHud(); });
 on('prefs', io.savePrefs);
 on('prefs', () => { if (geomEngine.setFit(prefs.fit)) refresh(); }); // the printer fit changes holes, nut traps and bores
+let thinLine = prefs.line; on('prefs', () => { if (prefs.line !== thinLine) { thinLine = prefs.line; if (st.thin) refresh(); } }); // the thin-wall check goes by the line width
 on('saveProject', io.saveProject);
 on('saveSelection', () => io.saveSelection(ui.selParts()));
 on('openProject', () => document.getElementById('openFile').click());
@@ -107,7 +108,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, walker, fly, heldKeys: () => [...keys], paintedSlots: view.paintedSlots, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, walker, fly, heldKeys: () => [...keys], paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
   bbox: id => bbox(partById(id)), ops, geomCache: id => geomEngine.cachedGeo(id), texBusy: geomEngine.texBusy, selIds,

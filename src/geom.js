@@ -1016,7 +1016,7 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
   if (M && p.twist && p.twist.a) { const t = twistOn(p, geo, slots); if (t) { geo.dispose(); ({ geo, slots } = t); blended = true; } } // shaded smooth like a blend
   if (M && p.chamf > 0) { const t = chamferOn(p, geo, slots, p.chamf); if (t) { geo.dispose(); ({ geo, slots } = t); } } // last: the bottom edge on the bed
   geo.computeBoundingBox(); geo.computeBoundingSphere();
-  if (c) { c.geo.dispose(); c.edges.dispose(); }
+  if (c) { dropGeo(c.geo); c.edges.dispose(); }
   // edges come from the cut surface, so a carved chunk or hole doesn't leave the old outline behind; a big imported
   // mesh (a sculpt) gets none: its many small creases would only draw as noise
   const many = geo.attributes.position.count > 450000 || texInfo || (inner && geo.attributes.position.count > 30000) || (p.type === 'line' && (!p.prof || p.prof === 'round')) || (p.type === 'model' && ['catmull', 'bezier', 'smart', undefined].includes(p.surf)); // ... nor does a round line (like a sphere, it has no edges)
@@ -1025,8 +1025,10 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
 }
 export const cachedGeo = id => cache.get(id);
 // drop cache entries for parts that are gone or are no longer solid
+// a part's surface going away, with the thin-wall overlay made from it
+const dropGeo = g => { if (g.userData.thin && g.userData.thin.geo) g.userData.thin.geo.dispose(); g.dispose(); };
 export function pruneCache(keepIds) {
-  for (const id of [...cache.keys()]) if (!keepIds.has(id)) { const c = cache.get(id); c.geo.dispose(); c.edges.dispose(); cache.delete(id); }
+  for (const id of [...cache.keys()]) if (!keepIds.has(id)) { const c = cache.get(id); dropGeo(c.geo); c.edges.dispose(); cache.delete(id); }
   for (const id of [...jobs.keys()]) if (!keepIds.has(id)) stopJob(id);
   for (const id of [...bases.keys()]) if (!keepIds.has(id)) { bases.get(id).geo.dispose(); bases.delete(id); }
 }
@@ -1034,6 +1036,27 @@ export function pruneCache(keepIds) {
 function supported(a, b, c, boxes) {
   const x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3;
   return boxes.some(bb => Math.abs(bb.max[1] - y) < 0.05 && x >= bb.min[0] && x <= bb.max[0] && z >= bb.min[2] && z <= bb.max[2]);
+}
+/* thin walls: from the middle of each triangle a ray goes straight in; where it leaves the solid again (the back of
+   another face) closer than minW, the wall there is thinner than minW. Returns the thin triangles nudged out a little
+   (for drawing) and the thinnest found, kept on the geometry for that minW (a part's surface is redone when it changes) */
+export function thinGeo(g, minW) {
+  const old = g.userData.thin; if (old && old.w === minW) return old;
+  const pos = g.attributes.position, ix = g.index, n3 = ix ? ix.count : pos.count, bvh = g.boundsTree || (g.boundsTree = new MeshBVH(g, { indirect: true }));
+  const out = [], a = new V3(), b = new V3(), c = new V3(), n = new V3(), t = new V3(), ray = new THREE.Ray(); let min = Infinity, count = 0;
+  for (let i = 0; i + 2 < n3; i += 3) {
+    const k = ix ? [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)] : [i, i + 1, i + 2];
+    a.fromBufferAttribute(pos, k[0]); b.fromBufferAttribute(pos, k[1]); c.fromBufferAttribute(pos, k[2]);
+    n.subVectors(b, a).cross(t.subVectors(c, a)); if (n.lengthSq() < 1e-12) continue; n.normalize();
+    ray.origin.set((a.x + b.x + c.x) / 3 - n.x * 1e-3, (a.y + b.y + c.y) / 3 - n.y * 1e-3, (a.z + b.z + c.z) / 3 - n.z * 1e-3); ray.direction.copy(n).negate();
+    const h = bvh.raycastFirst(ray, THREE.DoubleSide);
+    if (!h || h.distance + 1e-3 >= minW || h.face.normal.dot(ray.direction) <= 0) continue; // nothing near, or the front of a face (not the far side of this wall)
+    min = Math.min(min, h.distance + 1e-3); count++;
+    for (const v of [a, b, c]) out.push(v.x + n.x * 0.03, v.y + n.y * 0.03, v.z + n.z * 0.03);
+  }
+  let geo = null; if (out.length) { geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); }
+  if (old && old.geo) old.geo.dispose();
+  return (g.userData.thin = { w: minW, geo, count, min });
 }
 // downward faces steeper than 45° that sit above the bed and rest on nothing
 export function overhangGeo(g, boxes) {

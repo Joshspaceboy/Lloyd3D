@@ -7,7 +7,7 @@ import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel, rotToPrinter, rotFromPrinter } from './units.js';
-import { canvas, overhangCount, invalidateGrid, matFor, previewSlot, wantPic } from './view.js';
+import { canvas, overhangCount, thinParts, thinSkipped, invalidateGrid, matFor, previewSlot, wantPic } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
@@ -474,6 +474,11 @@ export function syncWarn() {
   if (out.length) bad.push(`${out.length} part${out.length === 1 ? ' is' : 's are'} off the bed or below it`);
   const jp = jointProblems(); if (jp.length) bad.push(`${jp.length} joint${jp.length === 1 ? '' : 's'} would print fused: a part touches both sides`);
   if (st.overhang) msg.push(overhangCount ? `${overhangCount} red triangle${overhangCount === 1 ? '' : 's'} need support.` : 'No overhangs past 45°.');
+  if (st.thin) {
+    const w = fmtLenU(2 * prefs.line), n = thinParts.length, min = n ? Math.min(...thinParts.map(t => t.min)) : 0;
+    msg.push(n ? `${n} part${n === 1 ? ' has' : 's have'} walls under ${w} (thinnest ${fmtLenU(min)}${min < prefs.line ? ', too thin to print at all' : ''}), in amber.` : `No walls under ${w}.`);
+    if (thinSkipped) msg.push(`${thinSkipped} part${thinSkipped === 1 ? '' : 's'} with fur loops or bridges not checked.`);
+  }
   $('warn').innerHTML = ''; $('warn').append(msg.join(' '));
   if (bad.length) { const s = document.createElement('span'); s.className = 'bad'; s.textContent = ' ' + bad.join('; ') + '.'; $('warn').append(s); }
   $('hWarn').hidden = !bad.length; $('hWarn').textContent = bad.join('; ');
@@ -969,6 +974,7 @@ export function bindPanel() {
   $('plateReset').onclick = () => { prefs.plateColor = DEFAULT_PLATE_COLOR; viewChanged(); };
   $('showPlate').onchange = e => { prefs.showPlate = e.target.checked; viewChanged(); };
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
+  $('thinCk').onchange = e => { st.thin = e.target.checked; emit('redraw'); };
   // section view: turning it on starts the cut through the middle of the parts (or the bed)
   const secMid = ax => { const ps = doc.parts.filter(p => p.kind === 'solid' && !p.hidden).map(p => p.id); if (!ps.length) return ax === 'z' ? doc.bed[2] / 4 : 0; const b = groupBox(ps), c = toPrinter(b.min.map((v, i) => (v + b.max[i]) / 2)); return Math.round(c['xyz'.indexOf(ax)] * 10) / 10; };
   $('secOn').onchange = e => { st.section.on = e.target.checked; if (st.section.on) st.section.at = secMid(st.section.ax); syncPanel(); emit('redraw'); };
