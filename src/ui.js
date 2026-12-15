@@ -1,6 +1,7 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
+import { readSvg } from './svg.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker, FILAMENTS } from './state.js';
 import { setWalk } from './walk.js';
@@ -20,7 +21,7 @@ import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
 import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims, PUCKS } from './mech.js';
-import { cachedGeo, texBusy, setThreads, threadInfo } from './geom.js';
+import { cachedGeo, texBusy, setThreads, threadInfo, svgSolid } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
 const $ = id => document.getElementById(id);
@@ -740,6 +741,7 @@ function bindFileMenu() {
 // another Lloyd3D project join this model where they were saved (one undo step either way)
 export async function importFile(f) {
   if (MESH_EXT.test(f.name)) return importMeshFile(f);
+  if (SVG_EXT.test(f.name)) return importSvgFile(f);
   const d = parseProject(await f.text());
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
   ops.pasteParts(d.parts, null, true);
@@ -748,8 +750,27 @@ export async function importFile(f) {
 // its colours from the MTL file it names (or the one MTL file that came along) and the texture pictures it uses;
 // a lone project file opens or imports as usual
 const PICTURE = /\.(png|jpe?g|bmp|gif|webp|tga)$/i;
+/* an SVG drawing comes in as a solid (an imported mesh) 2 mm thick, each fill colour kept, strokes as their outlines:
+   at its own size when the file gives one in mm, cm, in or pt, else 80 mm across; Scale or the size fields change it */
+const SVG_EXT = /\.svg$/i, SVG_THICK = 2, SVG_FIT = 80;
+export async function importSvgFile(f) {
+  toast(`Reading ${f.name}…`); await new Promise(r => setTimeout(r, 30));
+  let m, r, k = 1;
+  try {
+    r = readSvg(await f.text()); if (!r.items.length) return toast(`${f.name} has no filled shapes or lines to print` + (r.skipped.text ? ' (its text needs converting to paths first)' : ''));
+    if (!r.real) k = SVG_FIT / Math.max(...r.size);
+    const raw = svgSolid(r.items, SVG_THICK, k); if (!raw) return toast(`${f.name} has nothing big enough to print`);
+    m = repairMesh(raw);
+  } catch (e) { return toast(e && e.message ? e.message : `Couldn't read ${f.name}`); }
+  const id = ops.importMesh(m, f.name), part = partById(id), sz = sizePrinter(m.size);
+  const cols = m.cols && part && part.cmap ? ` ${m.cols.length} colours, printed in your nearest slots (${[...new Set(part.cmap)].map(s => s + 1).join(', ')}); Use the file's colours in the part panel puts them in slots as drawn.` : '';
+  const skip = [r.skipped.text && `${r.skipped.text} text item${r.skipped.text === 1 ? '' : 's'} (convert text to paths to bring it in)`, r.skipped.image && `${r.skipped.image} picture${r.skipped.image === 1 ? '' : 's'}`].filter(Boolean);
+  toast(`Imported ${f.name}: ${fmtLen(sz[0])} × ${fmtLen(sz[1])} ${unitLabel()}${r.real ? ' (its own size)' : ` (made ${SVG_FIT} mm across: it gives no real size)`}, ${fmtLenU(SVG_THICK)} thick; change it with Scale or the size fields.` + cols + (skip.length ? ' Skipped ' + skip.join(' and ') + '.' : ''));
+}
 export async function importFiles(files, open = false) {
-  const list = [...files], mtls = list.filter(f => /\.mtl$/i.test(f.name)), meshFiles = list.filter(f => MESH_EXT.test(f.name)), pics = list.filter(f => PICTURE.test(f.name));
+  const all = [...files]; for (const f of all.filter(g => SVG_EXT.test(g.name))) await importSvgFile(f);
+  const list = all.filter(g => !SVG_EXT.test(g.name)); if (!list.length) return;
+  const mtls = list.filter(f => /\.mtl$/i.test(f.name)), meshFiles = list.filter(f => MESH_EXT.test(f.name)), pics = list.filter(f => PICTURE.test(f.name));
   if (!meshFiles.length) { const f = list.find(g => /\.json$/i.test(g.name)) || list.find(g => !/\.mtl$/i.test(g.name) && !PICTURE.test(g.name)); if (f) return open ? openFile(f) : importFile(f); if (pics.length && !mtls.length) { for (const p of pics) await addPicture(p); return; } return toast('MTL files and pictures only hold colours: pick them together with their OBJ file, or drop the whole export folder'); } // pictures on their own become reference images
   for (const f of meshFiles) await importMeshFile(f, mtls, pics);
 }
@@ -802,6 +823,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 // OBJ or 3MF is imported into the model
 export async function openFile(f) {
   if (MESH_EXT.test(f.name)) return importMeshFile(f);
+  if (SVG_EXT.test(f.name)) return importSvgFile(f);
   const d = parseProject(await f.text());
   if (!d) return toast(`${f.name} isn't a Lloyd3D project`);
   ops.openDoc(d); toast('Opened ' + f.name); if (!$('start').hidden) leaveStart();

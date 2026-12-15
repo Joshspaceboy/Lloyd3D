@@ -536,6 +536,44 @@ function cutWithFallback(p, hs) {
   for (const h of hs) { const b = new Brush(geoOf(h, 0.02)); b.updateMatrixWorld(); try { a = ev.evaluate(a, b, SUBTRACTION); } catch (e) { console.warn('CSG failed', e); } }
   return a.geometry;
 }
+/* an SVG drawing (svg.js readSvg items, mm, y up) as one solid h thick, k = scale: each colour keeps only what shows
+   (later shapes cover earlier ones), strokes become their outline (round joins and ends), each colour is extruded and
+   all are joined, a colour per triangle. Returns what importer.repairMesh reads (printer x, y, z); null if empty. */
+export function svgSolid(items, h, k = 1) {
+  if (!M) throw new Error('The geometry engine is still loading; try again in a moment');
+  const keep = []; const track = o => (keep.push(o), o);
+  const ccw = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return a < 0 ? P.slice().reverse() : P; };
+  const sc = P => P.map(([x, y]) => [x * k, y * k]);
+  const strokeOf = it => { // each segment a rectangle and each corner a disc, all wound the same way, filled as one
+    const r = it.stroke * k / 2, n = Math.max(8, Math.min(32, Math.ceil(r * 8))), polys = [];
+    const disc = ([x, y]) => Array.from({ length: n }, (_, j) => [x + r * Math.cos(2 * Math.PI * j / n), y + r * Math.sin(2 * Math.PI * j / n)]);
+    for (const L of it.lines) {
+      const P = sc(L.pts); if (L.closed) P.push(P[0]);
+      for (let i = 0; i + 1 < P.length; i++) {
+        const [a, b] = [P[i], P[i + 1]], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-9) continue;
+        const nx = -dy / l * r, ny = dx / l * r; polys.push(ccw([[a[0] + nx, a[1] + ny], [a[0] - nx, a[1] - ny], [b[0] - nx, b[1] - ny], [b[0] + nx, b[1] + ny]]));
+      }
+      for (const q of P) polys.push(disc(q));
+    }
+    return polys.length ? track(new M.CrossSection(polys, 'Positive')) : null;
+  };
+  try {
+    const cols = [], regions = []; let covered = null;
+    for (let i = items.length - 1; i >= 0; i--) { // top first: each shape keeps what nothing above it covers
+      const it = items[i], cs = it.stroke ? strokeOf(it) : track(new M.CrossSection(it.polys.map(sc), it.rule)); if (!cs || cs.area() < 1e-6) continue;
+      const vis = covered ? track(cs.subtract(covered)) : cs; covered = covered ? track(covered.add(cs)) : cs;
+      if (vis.area() < 1e-4) continue;
+      let c = cols.indexOf(it.col); if (c < 0) { c = cols.length; cols.push(it.col); regions.push([]); } regions[c].push(vis);
+    }
+    const ids = new Map(), solids = [];
+    regions.forEach((list, c) => { const u = track(M.CrossSection.union(list)); if (u.area() < 1e-4) return; const m = track(track(u.extrude(h)).asOriginal()); ids.set(m.originalID(), c); solids.push(m); });
+    if (!solids.length) return null;
+    const u = track(M.Manifold.union(solids)), out = u.getMesh(), np = out.numProp, vp = out.vertProperties, nv = vp.length / np, nt = out.triVerts.length / 3;
+    const pos = new Float32Array(nv * 3); for (let v = 0; v < nv; v++) { pos[v * 3] = vp[v * np]; pos[v * 3 + 1] = vp[v * np + 1]; pos[v * 3 + 2] = vp[v * np + 2]; }
+    const tc = new Uint8Array(nt); for (let r = 0; r < out.runOriginalID.length; r++) for (let t = out.runIndex[r] / 3; t < out.runIndex[r + 1] / 3; t++) tc[t] = ids.get(out.runOriginalID[r]) ?? 0;
+    return { pos, idx: new Uint32Array(out.triVerts), tc: cols.length > 1 ? tc : null, cols: cols.length > 1 ? cols : null, unit: 1, colour: cols[0] };
+  } finally { keep.forEach(o => o.delete()); }
+}
 // merge several solid geometries into one watertight shell (for export); falls back to plain concatenation
 export function unionGeometries(geos) {
   if (!M || geos.length < 2) return null;
