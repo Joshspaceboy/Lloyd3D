@@ -480,6 +480,11 @@ export function addTexture(id, layer) {
   if (layer.type === 'none' && !(p.tex && p.tex.length)) return false; // nothing to smooth
   commit(() => { p.tex = [...(p.tex || []), JSON.parse(JSON.stringify(layer))]; }); return true;
 }
+// the last texture layer of kind t (a Smooth stroke, say) taken off part id; false when it has none
+export function dropLastTex(id, t) {
+  const p = partById(id), i = p && p.tex ? p.tex.map(L => L.t).lastIndexOf(t) : -1; if (i < 0) return false;
+  commit(() => { p.tex = p.tex.filter((_, j) => j !== i); if (!p.tex.length) delete p.tex; }); return true;
+}
 export function clearTexture(id) { const p = partById(id); if (p && p.tex) commit(() => { delete p.tex; }); }
 
 /* paint (layers in paint.js). Points are in the part's own frame (model.localOf). */
@@ -506,7 +511,20 @@ export function strokeTo(pid, q) {
   const last = L.pts.at(-1); if (last && Math.hypot(q[0] - last[0], q[1] - last[1], q[2] - last[2]) < L.r / 4) return;
   L.pts.push(q.map(r3)); if (!tex) emit('paint:live', pid); // the view repaints near the new point; the full update waits for endStroke
 }
-export function endStroke() { const s = st.stroke; st.stroke = null; if (s && s.layers.size) { syncFrom([...s.layers.keys()]); undoS.push(s.before); redoS.length = 0; } changed(); }
+export function endStroke() {
+  const s = st.stroke; st.stroke = null;
+  if (s && s.layers.size) { if (s.template.t === 'smooth') smoothSeams(s); syncFrom([...s.layers.keys()]); undoS.push(s.before); redoS.length = 0; }
+  changed();
+}
+/* a Smooth stroke that crossed from one part onto others (a Mold stroke on its part, two pieces pushed together): the
+   seam between them is rounded too, by giving every part it crossed but the biggest a smooth blend of the brush's
+   radius (or keeping a bigger one it has) */
+function smoothSeams(s) {
+  const ps = [...s.layers.keys()].map(partById).filter(Boolean); if (ps.length < 2) return;
+  const size = p => { const b = bbox(p); return (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]) * (b.max[2] - b.min[2]); };
+  const big = ps.reduce((a, b) => size(b) > size(a) ? b : a), r = r3(s.template.r);
+  for (const p of ps) if (p !== big && !(p.blend >= r)) p.blend = r;
+}
 // texture creator: keep a pattern with the model
 export function savePattern(pat) { commit(() => { doc.patterns = [...(doc.patterns || []), JSON.parse(JSON.stringify(pat))]; }); }
 export function deletePattern(i) { commit(() => { doc.patterns = doc.patterns.filter((_, j) => j !== i); }); }

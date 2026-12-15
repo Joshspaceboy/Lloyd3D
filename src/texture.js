@@ -320,7 +320,10 @@ function segDist3(x, y, z, a, b) {
   const t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((x - a[0]) * ux + (y - a[1]) * uy + (z - a[2]) * uz) / L2)) : 0;
   return Math.hypot(x - a[0] - ux * t, y - a[1] - uy * t, z - a[2] - uz * t);
 }
-const REGION = t => t === 'whole' || t === 'face', STROKE = t => t === 'stroke' || t === 'spray' || t === 'erase' || t === 'comb'; // comb: sets which way textures lie under it
+const REGION = t => t === 'whole' || t === 'face', STROKE = t => t === 'stroke' || t === 'spray' || t === 'erase' || t === 'comb' || t === 'smooth'; // comb: sets which way textures lie under it
+// Smooth strokes (the Smooth tool): the surface under them is split finer and relaxed (Taubin smoothing), rounding
+// rough and sharp edges, more with Strength; they leave the bed face alone
+const smooths = L => L.t === 'smooth' && L.r > 0;
 // a layer that moves the surface (not the eraser, not a smoothed face, not fur printed as strands)
 export const strands = L => L.type === 'fur' && L.t !== 'erase' && L.t !== 'comb' && (L.method === 'loops' || L.method === 'bridges');
 const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth > 0 && !strands(L);
@@ -340,7 +343,7 @@ const textures = L => L.t !== 'erase' && L.type && L.type !== 'none' && L.depth 
    that are kept smooth. */
 export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, hole, own = 0 }) {
   const Q = Array.from(pos), P = Array.from(loc), T = Array.from(idx), nt0 = T.length / 3, NL = layers.length, fn = [0, 0, 0];
-  if (!layers.some(textures) && !layers.some(strands)) return null;
+  if (!layers.some(textures) && !layers.some(strands) && !layers.some(smooths)) return null;
   const nrm = new Float32Array(nt0 * 3), area = new Float64Array(nt0);
   for (let t = 0; t < nt0; t++) { faceNormal(Q, T, t, fn); const L = Math.hypot(fn[0], fn[1], fn[2]) || 1; area[t] = L / 2; nrm[t * 3] = fn[0] / L; nrm[t * 3 + 1] = fn[1] / L; nrm[t * 3 + 2] = fn[2] / L; }
   const adj = new Map(); for (let t = 0; t < nt0; t++) for (let j = 0; j < 3; j++) { const k = ek(T[t * 3 + j], T[t * 3 + (j + 1) % 3]); const l = adj.get(k); if (l) l.push(t); else adj.set(k, [t]); }
@@ -400,7 +403,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
       const t = sd.tri[i], r1 = sd.bar[i * 2], r2 = sd.bar[i * 2 + 1], a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
       for (let k = 0; k < 3; k++) pl[k] = P[a + k] + (P[b + k] - P[a + k]) * r1 + (P[c + k] - P[a + k]) * r2;
       if (pieces.length) strokeDists(pl[0], pl[1], pl[2], false);
-      const on = j => bit[j] ? (Mask[t] & bit[j]) !== 0 : STROKE(layers[j].t) && layers[j].t !== 'comb' && cover(layers[j], dmin[j], 0.2) > 0.5;
+      const on = j => bit[j] ? (Mask[t] & bit[j]) !== 0 : STROKE(layers[j].t) && layers[j].t !== 'comb' && layers[j].t !== 'smooth' && cover(layers[j], dmin[j], 0.2) > 0.5;
       if (!on(li) || (L.holes !== false && Hole[t])) continue;
       let later = false; for (let j = li + 1; j < NL && !later; j++) later = on(j);
       if (later) continue;
@@ -423,7 +426,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
       for (const al of [-bury, len]) for (const sy of [-th / 2, th / 2]) for (const sw of [-wid / 2, wid / 2]) extra.tabs.push(x + dx * al + sx * sw, y + sy, z + dz * al + sz * sw);
     }
   });
-  if (!layers.some(textures)) return { pos: Float32Array.from(Q), idx: Uint32Array.from(T), slots, info: { tris: nt0, detail: 0, coarse: false, strands: extra.tabs.length / 24 }, extra };
+  if (!layers.some(textures) && !layers.some(smooths)) return { pos: Float32Array.from(Q), idx: Uint32Array.from(T), slots, info: { tris: nt0, detail: 0, coarse: false, strands: extra.tabs.length / 24 }, extra };
 
   // how fine each triangle must be split: the finest layer on it (its top region, the strokes reaching it)
   const want = layers.map(L => detailOf(L, light));
@@ -435,7 +438,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
       let cx = 0, cy = 0, cz = 0, R = 0; for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; cx += P[v]; cy += P[v + 1]; cz += P[v + 2]; } cx /= 3; cy /= 3; cz /= 3;
       for (let j = 0; j < 3; j++) { const v = T[t * 3 + j] * 3; R = Math.max(R, Math.hypot(P[v] - cx, P[v + 1] - cy, P[v + 2] - cz)); }
       strokeDists(cx, cy, cz, R > cell * 0.9);
-      for (let li = 0; li < NL; li++) { const L = layers[li]; if (STROKE(L.t) && textures(L) && dmin[li] < L.r + R && !((L.down !== false && Dn) || (L.holes !== false && Hl))) w = Math.min(w, edges[li]); }
+      for (let li = 0; li < NL; li++) { const L = layers[li]; if (STROKE(L.t) && (textures(L) || smooths(L)) && dmin[li] < L.r + R && !((L.down !== false && Dn) || (L.holes !== false && Hl))) w = Math.min(w, edges[li]); }
     }
     return w;
   };
@@ -507,7 +510,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
     const sharp = sharpKeep && tn[s * 3] * tn[u * 3] + tn[s * 3 + 1] * tn[u * 3 + 1] + tn[s * 3 + 2] * tn[u * 3 + 2] < CREASE;
     if (sharp || Mask[s] !== Mask[u] || Down[s] !== Down[u] || Hole[s] !== Hole[u]) segs.push(Math.floor(key / 4194304), key % 4194304);
   }
-  const F = Math.max(...layers.filter(textures).map(fadeOf)), fcell = F, fgrid = new Map();
+  const F = layers.some(textures) ? Math.max(...layers.filter(textures).map(fadeOf)) : 1, fcell = F, fgrid = new Map();
   for (let s = 0; s < segs.length; s += 2) {
     const a = segs[s] * 3, b = segs[s + 1] * 3;
     const lo = [0, 1, 2].map(i => Math.floor((Math.min(Q[a + i], Q[b + i]) - F) / fcell)), hi = [0, 1, 2].map(i => Math.floor((Math.max(Q[a + i], Q[b + i]) + F) / fcell));
@@ -536,7 +539,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
   };
   for (let v = 0; v < nv; v++) {
     const x = Q[v * 3], y = Q[v * 3 + 1], z = Q[v * 3 + 2]; out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
-    if (!vOn[v]) continue;
+    if (!vOn[v] || !layers.some(textures)) continue;
     const w = smoothstep(0, F, fadeDist(x, y, z)); if (w <= 0) continue;
     const n0 = vn[v * 3], n1 = vn[v * 3 + 1], n2 = vn[v * 3 + 2], nl = Math.hypot(n0, n1, n2) || 1, nx = n0 / nl, ny = n1 / nl, nz = n2 / nl;
     if (Rt) { np[0] = Rt[0] * nx + Rt[1] * ny + Rt[2] * nz; np[1] = Rt[3] * nx + Rt[4] * ny + Rt[5] * nz; np[2] = Rt[6] * nx + Rt[7] * ny + Rt[8] * nz; } else { np[0] = nx; np[1] = ny; np[2] = nz; }
@@ -551,7 +554,7 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
     for (let li = 0; li < NL; li++) {
       const L = layers[li], colours = coloured && textures(L) && L.cols && L.cols.s && L.cols.s.length > 1 ? li : -1;
       if (bit[li]) { if (vmask[v] & bit[li]) { o = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; cl = colours; } continue; }
-      if (L.t === 'comb' || !STROKE(L.t) || !(dmin[li] < L.r) || (L.down !== false && vDown[v]) || (L.holes !== false && vHole[v])) continue;
+      if (L.t === 'comb' || L.t === 'smooth' || !STROKE(L.t) || !(dmin[li] < L.r) || (L.down !== false && vDown[v]) || (L.holes !== false && vHole[v])) continue;
       const c = cover(L, dmin[li], trOf[li]); if (c <= 0) continue;
       const target = textures(L) ? offsetOf(L, heightAt(L, p, np, trOf[li], flowAt(L, li))) : 0; o += (target - o) * c;
       if (c >= 0.5) cl = colours; // a stroke (or the eraser) mostly covering the point decides its colour
@@ -560,9 +563,36 @@ export function applyTexture({ pos, loc, idx, slots, layers, light, Rt, inHole, 
     if (coloured && cl >= 0) { const L = layers[cl], low = L.dir === 'raise' ? 0 : L.dir === 'centre' ? -L.depth / 2 : -L.depth; vcl[v] = cl; vh[v] = clamp01((o - low) / L.depth); }
     out[v * 3] = x + nx * o; out[v * 3 + 1] = y + ny * o; out[v * 3 + 2] = z + nz * o;
   }
-  const used = edgeOf.filter((_, i) => textures(layers[i]));
+  if (layers.some(smooths)) smoothOver(out, T, nv, P, layers, strokeDists, dmin, cover, vDown, edgeOf);
+  const used = edgeOf.filter((_, i) => textures(layers[i]) || smooths(layers[i]));
   if (coloured && vcl.some(c => c >= 0)) { const r = heightBands(out, T, Sl || new Array(nt).fill(own), vcl, vh, layers); return { pos: r.pos, idx: Uint32Array.from(r.T), slots: Uint8Array.from(r.Sl), info: { tris: r.T.length / 3, detail: +Math.min(...used).toFixed(3), coarse: k > 1, ...(extra ? { strands: extra.tabs.length / 24 } : {}) }, extra }; }
   return { pos: out, idx: Uint32Array.from(T), slots: Sl ? Uint8Array.from(Sl) : null, info: { tris: nt, detail: +Math.min(...used).toFixed(3), coarse: k > 1, ...(extra ? { strands: extra.tabs.length / 24 } : {}) }, extra };
+}
+/* Smooth strokes: every point a smooth stroke covers is pulled halfway toward the middle of its neighbours, over and
+   over, weighted by how much the stroke covers it (so it eases out at the brush's soft edge); flat areas stay flat,
+   edges and bumps round over. Points on downward faces (the bed) stay put. At full Strength an edge rounds over about
+   the brush's radius: the passes grow with (radius / triangle size)², times Strength. */
+function smoothOver(out, T, nv, P, layers, strokeDists, dmin, cover, vDown, edgeOf) {
+  const wt = new Float32Array(nv); let passes = 0;
+  for (let v = 0; v < nv; v++) {
+    if (vDown[v]) continue; strokeDists(P[v * 3], P[v * 3 + 1], P[v * 3 + 2], false); let w = 0;
+    layers.forEach((L, li) => { if (smooths(L) && dmin[li] < L.r) w = Math.max(w, cover(L, dmin[li], Math.max(0.15, edgeOf[li]))); });
+    wt[v] = Math.min(1, w);
+  }
+  layers.forEach((L, li) => { if (smooths(L)) passes = Math.max(passes, Math.round(2 + 2 * (L.str ?? 0.6) * (L.r / Math.max(0.15, edgeOf[li])) ** 2)); });
+  passes = Math.min(150, passes);
+  const nb = new Map(); // neighbours of the points being smoothed
+  for (let t = 0; t < T.length / 3; t++) for (let j = 0; j < 3; j++) {
+    const a = T[t * 3 + j], b = T[t * 3 + (j + 1) % 3]; if (!wt[a] && !wt[b]) continue;
+    if (wt[a]) { let s = nb.get(a); if (!s) nb.set(a, s = new Set()); s.add(b); }
+    if (wt[b]) { let s = nb.get(b); if (!s) nb.set(b, s = new Set()); s.add(a); }
+  }
+  const ids = [...nb.keys()], lists = ids.map(v => [...nb.get(v)]), next = new Float32Array(ids.length * 3);
+  const step = k => {
+    ids.forEach((v, i) => { let x = 0, y = 0, z = 0; const l = lists[i]; for (const u of l) { x += out[u * 3]; y += out[u * 3 + 1]; z += out[u * 3 + 2]; } const f = k * wt[v], n = l.length; next[i * 3] = out[v * 3] + (x / n - out[v * 3]) * f; next[i * 3 + 1] = out[v * 3 + 1] + (y / n - out[v * 3 + 1]) * f; next[i * 3 + 2] = out[v * 3 + 2] + (z / n - out[v * 3 + 2]) * f; });
+    ids.forEach((v, i) => { out[v * 3] = next[i * 3]; out[v * 3 + 1] = next[i * 3 + 1]; out[v * 3 + 2] = next[i * 3 + 2]; });
+  };
+  for (let s = 0; s < passes; s++) step(0.5);
 }
 /* colours by height: the surface is cut along the lines of equal height at every stop of every coloured layer (the
    crossing points shared per edge, so it stays closed), then each piece takes the slot of its band: the stops below its

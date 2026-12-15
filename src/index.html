@@ -284,6 +284,10 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="seg" id="penType"><button data-v="ball" title="A round pen: smooth, rounded strokes">Ball</button><button data-v="cube" title="A square pen: square-edged strokes">Cube</button><button data-v="disc" title="A flat round pen: wide, shallow strokes">Disc</button><button data-v="blade" title="A thin flat pen: sharp, narrow strokes">Blade</button></div>
       <div class="f2"><label class="fl" title="How big the pen is (Alt+scroll)"><span>Size <span class="u">mm</span></span><input class="inp" id="penSize" type="number" step="any" min="0.4"></label><label class="fl" title="How far the pen sinks into the surface: more is a deeper cut, or a stroke more sunk into the part"><span>Depth <span class="u">mm</span></span><input class="inp" id="penDepth" type="number" step="any" min="0"></label></div>
     </div>
+    <div data-for="smooth" id="smoothToolF">
+      <div class="f2"><label class="fl" title="The brush's width (Alt+scroll)"><span>Size <span class="u">mm</span></span><input class="inp" id="smSize" type="number" step="any" min="0.6"></label><label class="fl" title="How much it rounds over: a little takes the roughness off, all the way rounds an edge to about the brush's radius">Strength<input class="inp" id="smStr" type="range" min="0.1" max="1" step="0.05"></label></div>
+      <p class="hint">Each stroke smooths every part it crosses, and rounds the seam where it crosses from one part onto another. It is built when you let go; undo takes it back.</p>
+    </div>
     <div data-for="revolve" id="revolveToolF">
       <div class="f2"><label class="fl" title="How far round the part is turned: 360 = all the way">Angle °<input class="inp" id="rvDeg" type="number" step="15" min="1" max="360"></label></div>
       <label class="ck"><input type="checkbox" id="rvKeep"> Keep the original</label>

@@ -32,6 +32,7 @@ export const HOLE_RED = 0xff5a4e;
 // resize factor that changes the largest dimension L by one grid step (keeps proportions)
 export function scaleFactor(L, dir) { const step = st.snap ? curGrid() : 1; return Math.max(step, L + dir * step) / L; }
 export const ACCENT = 0xff7a1a;
+export const JOIN_BLUE = 0x4fb4ff; // the ends a new line can join (Line tool)
 
 // the Shape tool's and Drill's tilt as a world rotation matrix, or null when it is 0, 0, 0
 export const tiltMat = () => st.tilt.some(v => v) ? printerTurn(st.tilt) : null;

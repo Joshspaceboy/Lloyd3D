@@ -331,6 +331,7 @@ export function syncPanel() {
   // Scale picture
   if (st.refScale) { const S = st.refScale; $('rsNow').value = S.pts.length === 2 ? fmtLen(S.len) : ''; $('rsApply').disabled = S.pts.length < 2; $('rsLen').disabled = S.pts.length < 2; }
   // Mold and Chisel's pen
+  setLen('smSize', st.smooth.r * 2); setVal('smStr', st.smooth.str);
   setLen('penSize', st.pen.size); setLen('penDepth', st.pen.depth); document.querySelectorAll('#penType button').forEach(b => b.classList.toggle('on', b.dataset.v === st.pen.type));
   // Modify slot settings
   setVal('rvDeg', st.revolve.deg); $('rvKeep').checked = st.revolve.keep;
@@ -433,7 +434,7 @@ export function syncPanel() {
     // its 3D textures (texture.js): what they are, how heavy the textured surface is, and a way to take them off
     const tp = !multi && p.kind === 'solid' && p.tex && p.tex.length ? p : null; $('pTexF').hidden = !tp;
     if (tp) {
-      const cg = cachedGeo(tp.id), info = (cg || {}).texInfo, names = tp.tex.map(L => L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
+      const cg = cachedGeo(tp.id), info = (cg || {}).texInfo, names = tp.tex.map(L => L.t === 'smooth' ? 'a smoothed stroke' : L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
       $('pTexT').textContent = `Texture: ${names}.` + (cg && cg.pending ? ' Building the texture in the background…' : '') + (info && !(cg && cg.pending) ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : '');
     }
     const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
@@ -976,6 +977,8 @@ export function bindPanel() {
   // Mold and Chisel's pen
   document.querySelectorAll('#penType button').forEach(b => b.onclick = () => { st.pen.type = b.dataset.v; emit('ui'); });
   $('penSize').onchange = () => { const v = numLen('penSize'); if (v > 0) st.pen.size = Math.max(0.4, v); emit('ui'); };
+  $('smSize').onchange = () => { const v = numLen('smSize'); if (v > 0) st.smooth.r = +Math.max(0.3, v / 2).toFixed(3); emit('ui'); };
+  $('smStr').oninput = () => { st.smooth.str = +$('smStr').value; emit('ui'); };
   $('penDepth').onchange = () => { const v = numLen('penDepth'); if (v !== null && v >= 0) st.pen.depth = v; emit('ui'); };
   // Modify slot: the tools' settings, and a part's twist and revolve angle
   $('rvDeg').onchange = () => { const v = num('rvDeg'); if (v > 0) st.revolve.deg = Math.min(360, v); emit('ui'); };
