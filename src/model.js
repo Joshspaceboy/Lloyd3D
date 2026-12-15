@@ -290,8 +290,15 @@ export function clipboardOf(ids) {
   list.forEach(p => { if (p.sym != null && doc.parts.some(q => q.sym === p.sym && !set.has(q.id))) { delete p.sym; delete p.mir; delete p.symc; } });
   return list;
 }
-// the holes that cut part p: a hole made by Make pocket spares the part it was shaped from (h.spare = that id)
-export const cuttersOf = (p, holes) => { const hs = holes.filter(h => h.spare !== p.id); return p.kind === 'solid' && p.type !== 'joint' ? hs.concat(jointCutsFor(p)) : hs; };
+// the holes that cut part p: a hole made by Make pocket spares the part it was shaped from (h.spare = that id); a hole
+// with only set (a carve: Chisel strokes, grooves) cuts only its parent. A solid with clip (an inlay: Fill on a
+// carve) keeps only what lies inside that part's own shape: a virtual cutter { keepIn: true } (geom.js intersects).
+export const cuttersOf = (p, holes) => {
+  const hs = holes.filter(h => h.spare !== p.id && !(h.only && h.parent != null && h.parent !== p.id));
+  const c = p.kind === 'solid' && p.clip != null ? partById(p.clip) : null;
+  const clip = c && c.kind === 'solid' && c !== p ? [{ ...c, id: 'clip' + c.id, kind: 'clip', keepIn: true, tex: undefined, paint: undefined, shell: undefined, lamp: undefined }] : [];
+  return (p.kind === 'solid' && p.type !== 'joint' ? hs.concat(jointCutsFor(p)) : hs).concat(clip);
+};
 /* print-in-place joints keep the two sides apart: a solid touching a hinge, ball joint or link is cut clear of the
    other side's body and of a thin slab across the seam (a virtual cutter, type jointcut, built by geom.js). Its side
    is where its middle lies in the joint's own frame (-x: side A). */

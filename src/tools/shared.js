@@ -127,7 +127,7 @@ export function strokeTool(kind) {
     },
     up(g) {
       if (!g.pts.length) return;
-      const pts = simplify(g.pts, Math.max(0.05, st.pen.size / 12)), spec = { ...penLine(pts), kind: carve ? 'hole' : 'solid', color: st.active, parent: carve ? g.on : null };
+      const pts = simplify(g.pts, Math.max(0.05, st.pen.size / 12)), spec = { ...penLine(pts), kind: carve ? 'hole' : 'solid', color: st.active, parent: carve ? g.on : null, ...(carve && g.on != null ? { only: true } : {}) }; // a carve cuts only the part it is carved into
       addPart(lineSpec(spec)); setGhost(null);
     },
     primary() { const g = this.down(); this.up(g); }, // a tap (touch, or no press tracking): one dab

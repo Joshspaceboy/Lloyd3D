@@ -486,10 +486,13 @@ function fromManifold(man) {
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mesh.vertProperties), 3)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.triVerts), 1));
   const out = toCreasedNormals(g, Math.PI / 6); g.dispose(); return out;
 }
-function cutWithManifold(p, hs) {
-  const keep = []; const track = o => (keep.push(o), o);
+// a clip (keepIn: an inlay keeps only what lies inside that part's shape), then the holes
+function clipIn(a, ins, track) { return ins.length ? track(a.intersect(track(M.Manifold.union(ins.map(h => track(toManifold(geoOf(h)))))))) : a; }
+const splitCut = hs => [hs.filter(h => !h.keepIn), hs.filter(h => h.keepIn)];
+function cutWithManifold(p, hs0) {
+  const keep = []; const track = o => (keep.push(o), o), [hs, ins] = splitCut(hs0);
   try {
-    let a = track(toManifold(geoOf(p)));
+    let a = clipIn(track(toManifold(geoOf(p, ins.length ? 0.02 : 0))), ins, track); // an inlay is built as big as the carve's cutter, so it fills exactly what was cut
     if (hs.length) { const cutters = M.Manifold.union(hs.map(h => track(toManifold(geoOf(h, 0.02))))); track(cutters); a = track(a.subtract(cutters)); }
     if (a.status && a.status() !== 'NoError' && a.status().value !== 0) throw new Error('Manifold status ' + a.status());
     return fromManifold(a);
@@ -504,8 +507,8 @@ function triSlots(p) {
 }
 // cut a coloured mesh with Manifold, keeping each triangle's slot: Manifold says which input triangle every output
 // triangle came from (faceID), and walls cut by holes take the part's own slot. { geo, slots }
-function cutColoured(p, hs, tri) {
-  const keep = []; const track = o => (keep.push(o), o);
+function cutColoured(p, hs0, tri) {
+  const keep = []; const track = o => (keep.push(o), o), [hs, ins] = splitCut(hs0);
   try {
     // the library's shared corners, placed like the part (scale, turn, move); no corner joining needed
     const lib = meshes.get(p.mesh), sc = p.sc || [1, 1, 1], R = p.rot ? rotMat(p.rot) : null, nv = lib.v.length / 3, wp = new Float32Array(lib.v.length);
@@ -518,6 +521,7 @@ function cutColoured(p, hs, tri) {
     const mesh = new M.Mesh({ numProp: 3, vertProperties: wp, triVerts: new Uint32Array(tv), runIndex: new Uint32Array([0, nt * 3]), runOriginalID: new Uint32Array([id]), faceID: Uint32Array.from({ length: nt }, (_, k) => k) });
     let a = track(new M.Manifold(mesh));
     if (a.status && a.status() !== 'NoError' && a.status().value !== 0) throw new Error('Manifold status ' + a.status());
+    a = clipIn(a, ins, track);
     if (hs.length) { const cutters = track(M.Manifold.union(hs.map(h => track(toManifold(geoOf(h, 0.02)))))); a = track(a.subtract(cutters)); }
     const out = a.getMesh(), n = out.triVerts.length / 3, slots = new Uint8Array(n).fill(p.color || 0);
     for (let r = 0; r < out.runOriginalID.length; r++) if (out.runOriginalID[r] === id) for (let t = out.runIndex[r] / 3; t < out.runIndex[r + 1] / 3; t++) slots[t] = tri[out.faceID[t]] ?? (p.color || 0);
@@ -526,6 +530,7 @@ function cutColoured(p, hs, tri) {
   } finally { keep.forEach(o => o.delete()); }
 }
 function cutWithFallback(p, hs) {
+  hs = hs.filter(h => !h.keepIn); // no clipping without the engine
   let a = new Brush(geoOf(p)); a.updateMatrixWorld();
   if (!hs.length) return a.geometry.toNonIndexed();
   for (const h of hs) { const b = new Brush(geoOf(h, 0.02)); b.updateMatrixWorld(); try { a = ev.evaluate(a, b, SUBTRACTION); } catch (e) { console.warn('CSG failed', e); } }
@@ -929,7 +934,7 @@ function texJob(p, geo, slots, hs, light, inner) {
   }
   const Rt = R ? [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] : null;
   const layers = p.tex.flatMap(L => L.type !== 'picture' || L.t === 'erase' || L.t === 'comb' ? [L] : greys.has(L.img) ? [{ ...L, pic: greys.get(L.img) }] : []);
-  const nt = idx.length / 3, hole = new Uint8Array(nt), inHole = layers.some(L => L.holes !== false) ? inHoleTest(hs) : null;
+  const nt = idx.length / 3, hole = new Uint8Array(nt), inHole = layers.some(L => L.holes !== false) ? inHoleTest(hs.filter(h => !h.keepIn)) : null;
   if (inHole) {
     try {
       for (let t = 0; t < nt; t++) { // just outside the middle of each triangle
@@ -1011,11 +1016,12 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
   const hs = holesOn(p, holes), blend = M && p.blend > 0 && partners.length ? partners : null;
   const pk = blend ? blend.map(({ part: q, holes: qh }) => [q.id, shapeKey(q), holesOn(q, qh).map(shapeKey)]) : 0;
   const tex = p.tex && p.tex.length ? [p.tex, !!light, p.tex.map(L => L.img ? greys.has(L.img) : 0), p.tex.some(L => L.cols) ? p.color : 0] : 0; // a picture's grey once it is ready; the part's colour under colours by height
-  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(shapeKey), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, pk, tex]);
+  const hk = h => h.keepIn ? ['in', shapeKey(h)] : shapeKey(h);
+  const tri = triSlots(p), key = JSON.stringify([shapeKey(p), hs.map(hk), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, pk, tex]);
   const c = cache.get(p.id); if (c && c.key === key) return c;
   // only moved (the part and the holes that cut it all by the same amount): shift the cut surface instead of cutting
   // again, which matters for big imported meshes; view.js refits the aim's search tree when it sees `moved`
-  const rel = q => { const k = shapeKey(q); k[1] = q.p.map((v, i) => +(v - p.p[i]).toFixed(5)); return k; };
+  const rel = q => { const k = shapeKey(q); k[1] = q.p.map((v, i) => +(v - p.p[i]).toFixed(5)); return q.keepIn ? ['in', k] : k; };
   const relKey = JSON.stringify([rel(p), hs.map(rel), !!M, tri ? [p.cmap, p.color] : 0, blend ? p.blend : 0, blend ? blend.map(({ part: q, holes: qh }) => [rel(q), holesOn(q, qh).map(rel)]) : 0, tex]);
   if (c && c.relKey === relKey) {
     const d = p.p.map((v, i) => v - c.at[i]); c.geo.translate(d[0], d[1], d[2]); c.edges.translate(d[0], d[1], d[2]);

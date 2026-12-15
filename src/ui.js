@@ -470,6 +470,7 @@ export function syncPanel() {
     if (!multi && p.type === 'joint') $('pMechNote').textContent = jointProblems().includes(p.id) ? 'Something bridges this joint\'s gap: it would print fused.' : 'Prints in place: its sides move apart once printed.'; // screw holes and nut traps are set by their own fields
     $('pcol').hidden = !multi && p.kind === 'hole';
     $('pocketRow').hidden = !ids.some(id => (partById(id) || {}).kind === 'solid'); setLen('pfit', prefs.fit);
+    const cv = ops.carvesOf(ids); $('carveRow').hidden = !cv.length; if (cv.length) { $('pOnly').checked = cv.every(h => h.only); $('pFill').textContent = `Fill ${cv.length === 1 ? 'the carve' : cv.length + ' carves'} with colour`; }
     $('alignF').hidden = ids.length < 2; $('distBtns').hidden = ids.length < 3;
     const chs = ids.map(partById).filter(q => q && q.kind === 'solid'); $('pChamF').hidden = !chs.length; if (chs.length) setLen('pChamf', chs[0].chamf || 0);
     $('pInsideF').hidden = !chs.length || multi;
@@ -755,6 +756,8 @@ export function bindPanel() {
     else if (p.type === 'box') ops.setMech([p.id], { rr: lenField('prr', p.rr || 0) });
     else ops.setMech([p.id], { fit: $('pFit').checked });
   };
+  $('pFill').onclick = () => ops.fillCarves(selIds(), st.active);
+  $('pOnly').onchange = () => ops.setOnly(selIds(), $('pOnly').checked);
   ['pgN', 'pgM', 'pgPh', 'pgBk', 'pgBd', 'pgN2', 'pgBw', 'psM', 'psHead', 'psStyle', 'psH', 'psAt', 'psSl', 'prr', 'pFit'].forEach(id => $(id).onchange = mechIn);
   $('hw').onchange = () => { const w = lenField('hw', st.hollow.wall); if (w >= 0) st.hollow.wall = w; syncPanel(); };
   $('hop').onchange = () => { st.hollow.open = $('hop').value; syncPanel(); };

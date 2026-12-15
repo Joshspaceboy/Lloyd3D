@@ -189,6 +189,36 @@ export function setColors(ids, slot) {
   if (ps.length) commit(() => ps.forEach(p => { p.color = slot; }));
 }
 export function setColor(id, slot) { const p = partById(id); if (p && p.locked) return emit('toast', 'That part is locked'); if (p && p.color !== slot) commit(() => { p.color = slot; }); }
+/* carves: holes cut into a part (a parent). only = cut just that part (model.cuttersOf), so material put back into
+   the carve isn't cut away again. carvesOf: the selection's carves; a selected solid stands for its line and text
+   carves (Chisel strokes, grooves, debossed lettering), not its screw holes and the like. */
+export const carvesOf = ids => {
+  const out = new Map();
+  for (const id of ids) { const p = partById(id); if (!p) continue;
+    if (p.kind === 'hole' && p.parent != null && partById(p.parent)) out.set(p.id, p);
+    else if (p.kind === 'solid') for (const k of kids(p.id)) if (k.kind === 'hole' && (k.type === 'line' || k.type === 'text')) out.set(k.id, k); }
+  return [...out.values()];
+};
+export function setOnly(ids, on) {
+  const hs = carvesOf(ids).filter(h => !h.locked); if (!hs.length) return;
+  commit(() => hs.forEach(h => { if (on) h.only = true; else delete h.only; }));
+}
+/* Fill: each carve gets a solid copy in slot that keeps only what lies inside the part it was carved into (clip), so
+   it fills the carve flush with the surface: an inlay (kintsugi seams, coloured lettering). The carve then cuts only
+   its part, so it doesn't cut the fill. The fills move with the part and become the selection. */
+export function fillCarves(ids, slot) {
+  const hs = carvesOf(ids).filter(h => !h.locked); if (!hs.length) return emit('toast', 'Select a part with carves (Chisel strokes, grooves, debossed lettering), or the carves themselves');
+  const made = [];
+  commit(() => {
+    for (const h of hs) {
+      const q = JSON.parse(JSON.stringify(h)); for (const k of ['only', 'spare', 'locked', 'hidden', 'fit', 'sym', 'mir', 'symc']) delete q[k];
+      Object.assign(q, { id: doc.nextId++, kind: 'solid', color: slot, parent: h.parent, clip: h.parent }); h.only = true;
+      doc.parts.push(q); made.push(q.id);
+    }
+    st.selSet = new Set(made); st.sel = made[made.length - 1]; st.comps = [];
+  });
+  emit('toast', `Filled ${hs.length} carve${hs.length === 1 ? '' : 's'} with slot ${slot + 1}`);
+}
 export function setKind(id, kind) {
   const p = partById(id); if (!p || p.kind === kind) return;
   commit(() => { p.kind = kind; if (kind === 'hole') kids(p.id).forEach(k => { k.parent = null; }); });
@@ -437,6 +467,7 @@ export function pasteParts(list, hit, keep = false) {
       p.p = p.p.map((v, i) => r3(v + delta[i]));
       p.parent = ids.has(src.parent) ? ids.get(src.parent) : null;
       if (p.spare != null) { if (ids.has(src.spare)) p.spare = ids.get(src.spare); else delete p.spare; }
+      if (p.clip != null) { if (ids.has(src.clip)) p.clip = ids.get(src.clip); else delete p.clip; } // an inlay copied without its part is a plain solid
       if (p.sym != null) { p.sym = ids.get(src.sym); p.symc = [r3(p.symc[0] + delta[0]), r3(p.symc[1] + delta[2])]; }
       doc.parts.push(p); if (p.parent === null) top.push(p.id);
     }
@@ -745,7 +776,7 @@ export function copyParts(ids, xforms) {
       for (const id of set) {
         const src = partById(id), p = JSON.parse(JSON.stringify(src)); p.id = map.get(id); delete p.locked; delete p.hidden; delete p.sym; delete p.mir; delete p.symc;
         p.parent = map.has(src.parent) ? map.get(src.parent) : src.kind === 'hole' ? src.parent : null;
-        if (p.spare != null) { if (map.has(src.spare)) p.spare = map.get(src.spare); else delete p.spare; }
+        if (p.spare != null) { if (map.has(src.spare)) p.spare = map.get(src.spare); else delete p.spare; } if (p.clip != null) { if (map.has(src.clip)) p.clip = map.get(src.clip); else delete p.clip; }
         if (x.M) turnBy(p, x.M, x.pivot); if (x.d) p.p = p.p.map((v, i) => r3(v + x.d[i]));
         doc.parts.push(p); if (!map.has(src.parent)) made.push(p.id);
       }
@@ -768,7 +799,7 @@ export function mirrorParts(ids, k, at, copy) {
     for (const id of set) {
       const src = partById(id), p = JSON.parse(JSON.stringify(src)); p.id = map.get(id); delete p.locked; delete p.hidden; delete p.sym; delete p.mir; delete p.symc;
       p.parent = map.has(src.parent) ? map.get(src.parent) : src.kind === 'hole' ? src.parent : null;
-      if (p.spare != null) { if (map.has(src.spare)) p.spare = map.get(src.spare); else delete p.spare; }
+      if (p.spare != null) { if (map.has(src.spare)) p.spare = map.get(src.spare); else delete p.spare; } if (p.clip != null) { if (map.has(src.clip)) p.clip = map.get(src.clip); else delete p.clip; }
       flip(p, src); doc.parts.push(p); if (!map.has(src.parent)) made.push(p.id);
     }
     selectOnly(null); made.forEach(toggleSelect);
