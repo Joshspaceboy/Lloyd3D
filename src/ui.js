@@ -12,7 +12,7 @@ import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
-import { exportFiles, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
+import { exportFiles, export3mf, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
 import { makeMixer } from './mixer.js';
 import { PATTERNS, PIXELED, patternIndex, pixelOf, imageGrid, picColours } from './paint.js';
 import { emit, on } from './events.js';
@@ -572,6 +572,7 @@ function bindFileMenu() {
   item('saveProj', () => saveProject());
   item('saveSel', () => saveSelection(selParts()));
   item('exp', () => exportFiles());
+  item('exp3mf', () => export3mf());
   item('expSel', () => exportFiles(selParts()));
   $('openFile').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
   $('importFile').onchange = e => { const fs = [...e.target.files]; if (fs.length) importFiles(fs); e.target.value = ''; };
