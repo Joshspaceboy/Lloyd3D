@@ -69,6 +69,7 @@ button,input,select{font:inherit;color:inherit}
   <button class="mi" role="menuitem" id="clear" title="An empty plate; keeps your slot colours, bed and patterns. Undo brings the old model back">New project</button>
   <button class="mi" role="menuitem" id="openProj" title="Or drop a file on the window">Open project…<kbd>Ctrl+O</kbd></button>
   <button class="mi" role="menuitem" id="importProj" title="An SVG drawing (each colour kept, lines as their outlines) as a solid 2 mm thick; STL, OBJ (pick its MTL file and texture pictures too for colours, or drop the whole export folder) or 3MF, repaired as it comes in, or the parts of a Lloyd3D project, where they were saved. You can also drop the files on the window">Import into this model…</button>
+  <button class="mi" role="menuitem" id="lithoBtn" title="A photo as a thin plate that shows the picture when light shines through: flat, curved, or a round lampshade">Lithophane from a picture…</button>
   <button class="mi" role="menuitem" id="sample">Load sample</button>
   <hr>
   <button class="mi" role="menuitem" id="saveProj">Save project<kbd>Ctrl+S</kbd></button>
@@ -82,7 +83,7 @@ button,input,select{font:inherit;color:inherit}
   <button class="mi" role="menuitem" id="wtBtn" title="Grams, metres of filament and cost of the model or the selection">Weight and cost…</button>
   <button class="mi" role="menuitem" id="optsBtn">Options…</button>
   <button class="mi" role="menuitem" id="aboutBtn">About Lloyd3D</button>
-  <input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.mtl,.3mf,.svg,.json,.png,.jpg,.jpeg,application/json" multiple hidden>
+  <input type="file" id="lithoFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.bmp" hidden><input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.mtl,.3mf,.svg,.json,.png,.jpg,.jpeg,application/json" multiple hidden>
 </div>
 
 <div id="updBar" class="glass" hidden role="status"><span id="updT"></span><button class="btn pri" id="updGo">Restart now</button></div>
@@ -210,7 +211,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #fontLic ul{padding-left:18px;margin:8px 0 12px} #fontLic li{margin:4px 0;font-size:13px}
 #fontLic pre{white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto;background:#0f1013;padding:10px;border-radius:8px}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid #363c45;border-radius:9px;overflow:hidden;margin-bottom:8px}
-.seg button{height:36px;border:0;background:var(--field);cursor:pointer;font-size:14px}
+.seg3{grid-template-columns:1fr 1fr 1fr} .seg button{height:36px;border:0;background:var(--field);cursor:pointer;font-size:14px}
 .seg button.on{background:var(--acc);color:#1a0d02;font-weight:500}
 .seg button.on.h{background:var(--hole);color:#1d0503}
 .seg.seg3{grid-template-columns:repeat(3,1fr)}.seg4{grid-template-columns:repeat(4,1fr)}
@@ -471,6 +472,13 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <p class="hint" id="pMechNote"></p>
     </div>
     <div class="f3" id="pRotF"><label class="fl">Rotate X °<input class="inp" id="prx" type="number" step="5"></label><label class="fl">Rotate Y °<input class="inp" id="pry" type="number" step="5"></label><label class="fl">Rotate Z °<input class="inp" id="prz" type="number" step="5"></label></div>
+    <div id="pLithoF" hidden>
+      <div class="seg seg3" id="plForm" role="group" aria-label="Shape"><button data-v="flat" title="A flat panel; print it standing up">Flat</button><button data-v="arc" title="Bent round part of a circle, so it stands on its own">Curved</button><button data-v="cyl" title="A closed ring: a lampshade round a light">Lampshade</button></div>
+      <div class="f2"><label class="fl" id="plWL" title="How wide the picture prints (for a lampshade, all the way round)"><span>Picture width <span class="u">mm</span></span><input class="inp" id="plW" type="number" step="any" min="5"></label><label class="fl" id="plDegL" title="How far round the circle it bends">Bend °<input class="inp" id="plDeg" type="number" step="5" min="10" max="350"></label></div>
+      <div class="f3"><label class="fl" title="Where the picture is white: thin, so light comes through (0.6–1 mm)"><span>Thinnest <span class="u">mm</span></span><input class="inp" id="plT0" type="number" step="0.1" min="0.2"></label><label class="fl" title="Where the picture is black: thick, so it stays dark (2.5–4 mm)"><span>Thickest <span class="u">mm</span></span><input class="inp" id="plT1" type="number" step="0.1" min="0.4"></label><label class="fl" title="A solid edge round the picture, as thick as the darkest part"><span>Border <span class="u">mm</span></span><input class="inp" id="plF" type="number" step="0.5" min="0"></label></div>
+      <div class="f2"><label class="fl" title="The grid the picture is read on: smaller is sharper and slower (your nozzle size is about the useful limit)"><span>Detail <span class="u">mm</span></span><input class="inp" id="plPx" type="number" step="0.05" min="0.1" max="2"></label><label class="ck" title="Light areas thick and dark areas thin (a negative)"><input type="checkbox" id="plInv"> Invert</label></div>
+      <p class="hint" id="plNote"></p>
+    </div>
     <div id="pTextF">
       <label class="fl">Text<textarea class="inp txt" id="ptxTxt" rows="2" spellcheck="false" aria-label="Text"></textarea></label>
       <label class="fl">Font<select class="inp" id="ptxFont" aria-label="Font"></select></label>

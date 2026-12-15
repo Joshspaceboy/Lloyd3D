@@ -65,9 +65,23 @@ export function addImage(name, url, pw, ph) { const key = 'i' + strHash(url) + u
 // the pictures in use: reference images', picture textures' (parts' tex layers with img), saved presets', image
 // patterns' (paint layers with pat.img) and saved patterns'
 export const imageKeys = (refs, parts = [], presets = [], patterns = []) => [...new Set([...(refs || []).map(r => r.img), ...parts.flatMap(p => (p.tex || []).map(L => L.img)), ...(presets || []).map(q => q.img),
-  ...parts.flatMap(p => (p.paint || []).map(L => L.pat && L.pat.img)), ...(patterns || []).map(q => q.img)].filter(k => k && images.has(k)))];
+  ...parts.flatMap(p => (p.paint || []).map(L => L.pat && L.pat.img)), ...parts.map(p => p.type === 'litho' && p.img), ...(patterns || []).map(q => q.img)].filter(k => k && images.has(k)))];
 // picture textures' pictures decoded to grey (key -> { w, h, g: 0–1 per pixel, rows from the top }), made by view.js
 export const greys = new Map();
+export const hiGreys = new Map(); // the same pictures in grey up to 1200 pixels across, for lithophanes (view.js decodes them)
+/* lithophanes (type litho): a picture as a thin plate whose thickness follows its darkness, for light to shine
+   through. img = key in the image library, a = its height / width, w = picture width mm (on the back), t0 / t1 =
+   thinnest (white) / thickest (black) mm, f = border mm (as thick as t1), form flat / arc (bent deg°) / cyl (a closed
+   lampshade, w round), inv = light is thick, px = detail mm. Stands upright: picture across x and up y, depth z. */
+export const LITHO_FORMS = ['flat', 'arc', 'cyl'];
+export function lithoDims(p) {
+  const h = p.w * p.a, f = p.f || 0, Wt = p.form === 'cyl' ? p.w : p.w + 2 * f, Ht = h + 2 * f;
+  if (p.form === 'flat') return { h, Wt, Ht, R: 0, th: 0, ms: [Wt, Ht, p.t1] };
+  const th = p.form === 'cyl' ? 2 * Math.PI : Math.min(2 * Math.PI - 0.05, Math.max(0.05, (p.deg || 120) * Math.PI / 180)), R = Wt / th, Ro = R + p.t1;
+  if (p.form === 'cyl') return { h, Wt, Ht, R, th, ms: [2 * Ro, Ht, 2 * Ro] };
+  const half = th / 2, x = half >= Math.PI / 2 ? Ro : Ro * Math.sin(half), zmin = half >= Math.PI / 2 ? Ro * Math.cos(half) : R * Math.cos(half);
+  return { h, Wt, Ht, R, th, ms: [2 * x, Ht, Ro - zmin] };
+}
 // image patterns' pictures decoded to colour (key -> { w, h, rgba: 4 bytes per pixel, rows from the top }), made by view.js
 export const pics = new Map();
 export function imagesJson(keys) { const o = {}; keys.forEach(k => { const m = images.get(k); if (m) o[k] = m; }); return o; }
@@ -81,7 +95,7 @@ export function refFrame(r) {
 export const snapshot = () => JSON.stringify(doc);
 
 export function validDoc(d) {
-  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : p.type === 'text' ? typeof p.txt === 'string' && Array.isArray(p.ms) : p.type === 'line' ? Array.isArray(p.pts) && p.pts.length >= 1 && Array.isArray(p.ms) : p.type === 'model' ? Array.isArray(p.rows) && p.rows.every(Array.isArray) && Array.isArray(p.ms) : p.type === 'extrude' ? Array.isArray(p.prof) && Array.isArray(p.path) && p.path.length >= 1 && Array.isArray(p.ms) : p.type === 'revolve' ? Array.isArray(p.sec) && Array.isArray(p.ms) : true));
+  return d && Array.isArray(d.parts) && typeof d.nextId === 'number' && d.parts.every(p => p && Array.isArray(p.p) && TYPES.includes(p.type) && (SIZED.includes(p.type) ? Array.isArray(p.s) : p.type === 'poly' ? Array.isArray(p.v) && Array.isArray(p.f) : p.type === 'mesh' ? typeof p.mesh === 'string' && Array.isArray(p.ms) : p.type === 'text' ? typeof p.txt === 'string' && Array.isArray(p.ms) : p.type === 'line' ? Array.isArray(p.pts) && p.pts.length >= 1 && Array.isArray(p.ms) : p.type === 'model' ? Array.isArray(p.rows) && p.rows.every(Array.isArray) && Array.isArray(p.ms) : p.type === 'extrude' ? Array.isArray(p.prof) && Array.isArray(p.path) && p.path.length >= 1 && Array.isArray(p.ms) : p.type === 'revolve' ? Array.isArray(p.sec) && Array.isArray(p.ms) : p.type === 'litho' ? typeof p.img === 'string' && Array.isArray(p.ms) : true));
 }
 
 // bed boundary in world coordinates: x within ±w/2, z within ±d/2, y from 0 to h
@@ -129,10 +143,10 @@ export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw
 // A joint (type joint, mech.js) is a print-in-place joint: jt 'hinge' (d barrel Ø, h long), 'ball' (d ball Ø), 'link'
 // (two rings Ø d) or 'chain' (rings Ø d along pts, relative to p); g = its print gap. Its own frame (turned by rot):
 // side A toward -x, side B toward +x. Solids touching a two-sided joint are cut clear of the other side (cuttersOf).
-export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'joint'];
+export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'joint', 'litho'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
   joint: JOINTS[p.jt] ? JOINTS[p.jt][0].toUpperCase() + JOINTS[p.jt].slice(1) : 'Joint', gear: p.gk === 'rack' ? `${p.n}-tooth rack` : p.gk === 'gt2' ? `${p.n}-tooth GT2 pulley` : p.gk === 'bevel' ? `${p.n}-tooth bevel gear` : `${p.n}-tooth gear`, thread: `${p.kind === 'hole' ? 'Threaded hole' : 'Threaded rod'} Ø${+(+p.d).toFixed(2)}×${p.pt}`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
-  mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
+  mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', litho: 'Lithophane', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 /* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning
@@ -178,7 +192,7 @@ export function extSquare(p) {
 }
 function extBase(p) {
   if (Array.isArray(p.s)) return p.s.slice();
-  if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) return sclAbs(p, p.ms);
+  if (['mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'litho'].includes(p.type)) return sclAbs(p, p.ms);
   if (p.type === 'cone' || p.type === 'torus' || p.type === 'capsule') { const D = p.type === 'cone' ? Math.max(p.d, p.d2 || 0) : p.d, e = [D, D, D]; e[AX.indexOf(p.axis)] = p.type === 'torus' ? p.t : p.type === 'capsule' ? Math.max(p.h, p.d) : p.h; return scl(p, e); }
   if (p.type === 'poly') return [0, 1, 2].map(i => Math.max(...p.v.map(w => w[i])) - Math.min(...p.v.map(w => w[i])));
   if (p.type === 'joint') return jointSpan(p);

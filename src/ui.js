@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { roundable, edgesOfComp } from './model.js';
+import { roundable, edgesOfComp, lithoDims } from './model.js';
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { readSvg } from './svg.js';
@@ -430,6 +430,15 @@ export function syncPanel() {
     // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
     $('pStretchF').hidden = multi || !p.sc;
     if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
+    $('pLithoF').hidden = multi || p.type !== 'litho';
+    if (p.type === 'litho' && !multi) {
+      document.querySelectorAll('#plForm button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === p.form)));
+      setLen('plW', p.w); setVal('plDeg', p.deg); $('plDegL').hidden = p.form !== 'arc'; setLen('plT0', p.t0); setLen('plT1', p.t1); setLen('plF', p.f); $('plF').parentElement.hidden = false; setLen('plPx', p.px); $('plInv').checked = !!p.inv;
+      $('plWL').firstElementChild.firstChild.textContent = p.form === 'cyl' ? 'Round ' : 'Picture width ';
+      const D = lithoDims(p), sz = sizePrinter(p.ms);
+      $('plNote').textContent = (p.form === 'cyl' ? `A lampshade Ø${fmtLen(2 * (D.R + p.t1))} outside, Ø${fmtLen(2 * D.R)} inside, ${fmtLenU(D.Ht)} tall. ` : `${fmtLen(sz[0])} × ${fmtLen(sz[2])} ${unitLabel()}, ${fmtLenU(sz[1])} deep. `)
+        + 'Print it standing up, 100% infill (or walls that fill it), in white or a pale filament; hold it to a light to see the picture.';
+    }
     $('pTextF').hidden = multi || p.type !== 'text'; if (p.type === 'text') syncTextFields('ptx', p);
     $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.type === 'text' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
     // smooth blend: one radius for every selected solid (blank when they differ); says when there is nothing to melt into
@@ -729,6 +738,10 @@ function bindFileMenu() {
   item('openProj', () => $('openFile').click());
   item('importProj', () => $('importFile').click());
   item('sample', () => ops.loadSample());
+  item('lithoBtn', () => $('lithoFile').click());
+  $('lithoFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const r = await readPicture(f), name = f.name.replace(/\.[^.]+$/, ''); ops.addLitho(addImage(name, r.data, r.pw, r.ph), r.ph / r.pw, name); toast(`${f.name} is a lithophane: set its shape and thickness in the part panel`); }
+    catch (err) { toast(`${f.name} couldn't be read as a picture`); } };
   item('saveProj', () => saveProject());
   item('saveSel', () => saveSelection(selParts()));
   item('exp', () => whenReady(null, () => exportFiles()));
@@ -1053,6 +1066,16 @@ export function bindPanel() {
     const go = (r, b) => ops.roundEdges(w === 'C' ? { comps: st.comps } : { ids: selIds() }, r, b);
     $('rnd' + w + 'Round').onclick = () => go(st.rnd.r, false); $('rnd' + w + 'Bevel').onclick = () => go(st.rnd.r, true); $('rnd' + w + 'Sharp').onclick = () => go(0);
   }
+  // lithophane settings
+  const lithoIn = v => ops.setLitho(selIds(), v);
+  document.querySelectorAll('#plForm button').forEach(b => b.onclick = () => lithoIn({ form: b.dataset.v }));
+  $('plW').onchange = () => { const v = numLen('plW'); v >= 5 ? lithoIn({ w: v }) : syncPanel(); };
+  $('plDeg').onchange = () => { const v = num('plDeg'); v >= 10 && v <= 350 ? lithoIn({ deg: v }) : syncPanel(); };
+  $('plT0').onchange = () => { const v = numLen('plT0'); v > 0 ? lithoIn({ t0: v }) : syncPanel(); };
+  $('plT1').onchange = () => { const v = numLen('plT1'); v > 0 ? lithoIn({ t1: v }) : syncPanel(); };
+  $('plF').onchange = () => { const v = numLen('plF'); v >= 0 ? lithoIn({ f: v }) : syncPanel(); };
+  $('plPx').onchange = () => { const v = numLen('plPx'); v >= 0.1 && v <= 2 ? lithoIn({ px: v }) : syncPanel(); };
+  $('plInv').onchange = () => lithoIn({ inv: $('plInv').checked });
   $('ptAdd').onclick = () => { const c = st.comps[st.comps.length - 1]; if (!c) return; const n = ops.extrudeLinePoint(c, st.snap ? curGrid() : 1); if (n) { st.comps = [n]; emit('ui'); } };
   // Modeling settings: the tool's (for the next model) and a selected model's
   for (const pre of ['md', 'pmd']) {

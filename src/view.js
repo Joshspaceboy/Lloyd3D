@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics } from './model.js';
+import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics, hiGreys } from './model.js';
 import { st, oc, prefs, PREFS_KEY } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, thinGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
@@ -164,6 +164,7 @@ export function rebuild() {
       // a smooth blend waits while something is being dragged or scaled (it takes a moment to work out): sharp seams
       // until you let go
       if (p.tex) wantGreys(p);
+      if (p.type === 'litho' && p.img && !hiGreys.has(p.img)) decodeHi(p.img);
       if (p.paint) for (const L of p.paint) if (L.pat && L.pat.img) wantPic(L.pat.img);
       const c = solidGeo(p, cuttersOf(p, holes), st.drag || st.scaling ? [] : blendPartners(p, holes), st.texLight, true), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
       // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
@@ -402,6 +403,22 @@ function decodePic(k) {
     greys.set(k, { w, h, g }); pics.set(k, { w, h, rgba: new Uint8Array(d.buffer.slice(0)) }); decoding.delete(k); emit('redraw');
   };
   im.onerror = () => decoding.delete(k);
+  im.src = images.get(k).url;
+}
+
+// lithophanes: their picture in grey at up to 1200 pixels across (model.hiGreys)
+const decodingHi = new Set();
+function decodeHi(k) {
+  if (decodingHi.has(k) || !images.has(k)) return; decodingHi.add(k);
+  const im = new Image();
+  im.onload = () => {
+    const s = Math.min(1, 1200 / Math.max(im.naturalWidth || 1, im.naturalHeight || 1)), w = Math.max(1, Math.round((im.naturalWidth || 1) * s)), h = Math.max(1, Math.round((im.naturalHeight || 1) * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(im, 0, 0, w, h); // see-through prints light
+    const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) g[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255;
+    hiGreys.set(k, { w, h, g }); decodingHi.delete(k); emit('redraw');
+  };
+  im.onerror = () => decodingHi.delete(k);
   im.src = images.get(k).url;
 }
 

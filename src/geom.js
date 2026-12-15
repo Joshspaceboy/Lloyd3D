@@ -9,7 +9,7 @@ import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE, hiGreys, lithoDims } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
@@ -36,6 +36,7 @@ export function geoOf(p, grow = 0) {
   else if (p.type === 'model') g = modelGeo(p, grow);
   else if (p.type === 'extrude') g = sweepGeo(p, grow);
   else if (p.type === 'revolve') g = revolveGeo(p, grow);
+  else if (p.type === 'litho') g = lithoGeo(p, grow);
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box' && p.rr > 0) g = roundedBox(p.s.map(v => v + grow), p.rr);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
@@ -128,6 +129,53 @@ function roundPoly(g, p) {
     return fromManifold(man);
   } catch (e) { console.warn('Rounding the edges failed', e); return null; }
   finally { keep.forEach(o => o.delete()); }
+}
+/* a lithophane (model.lithoDims): a grid over the picture (every px mm, at most about 150 000 points), a flat back and
+   a front lifted by the thickness each point's darkness asks for (the border as thick as the darkest), closed with
+   walls round the edge; bent round a circle for arc and cyl (a cylinder joins up, so it has no side walls). Until the
+   picture is decoded it is a plain plate. Built once per setting (the newest 8), centred on its box. */
+const lithoBase = new Map();
+export const lithoKey = q => JSON.stringify([q.img, q.w, q.a, q.t0, q.t1, q.form, q.deg, q.f, q.inv, q.px, hiGreys.has(q.img) || greys.has(q.img)]);
+function lithoGeo(p, grow) {
+  const key = lithoKey(p); let base = lithoBase.get(key);
+  if (!base) {
+    const D = lithoDims(p), pic = hiGreys.get(p.img) || greys.get(p.img), f = p.f || 0, cyl = p.form === 'cyl';
+    let px = Math.max(0.1, p.px || 0.25); while ((D.Wt / px) * (D.Ht / px) > 150000) px *= 1.1;
+    const nx = Math.max(2, Math.ceil(D.Wt / px)), ny = Math.max(2, Math.ceil(D.Ht / px)), cols = cyl ? nx : nx + 1, rows = ny + 1;
+    const grey = (u, v) => { // bilinear, u across and v up the picture, 0–1
+      if (!pic) return 0; const x = Math.min(pic.w - 1, Math.max(0, u * (pic.w - 1))), y = Math.min(pic.h - 1, Math.max(0, (1 - v) * (pic.h - 1))), x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(pic.w - 1, x0 + 1), y1 = Math.min(pic.h - 1, y0 + 1), fx = x - x0, fy = y - y0, G = pic.g;
+      return (G[y0 * pic.w + x0] * (1 - fx) + G[y0 * pic.w + x1] * fx) * (1 - fy) + (G[y1 * pic.w + x0] * (1 - fx) + G[y1 * pic.w + x1] * fx) * fy;
+    };
+    const thick = (s, y) => { // s along the width, y up, mm
+      const u = cyl ? s / D.Wt : (s - f) / p.w, v = (y - f) / D.h;
+      if (u < 0 || u > 1 || v < 0 || v > 1 || !pic) return p.t1;
+      const g = grey(u, v), dark = p.inv ? g : 1 - g; return p.t0 + dark * (p.t1 - p.t0);
+    };
+    const at = (s, y, r) => { // a point at width s, height y, r out from the back
+      if (p.form === 'flat') return [s, y, r];
+      const a = s / D.R - D.th / 2, rr = D.R + r; return [rr * Math.sin(a), y, rr * Math.cos(a)];
+    };
+    const pos = new Float32Array(cols * rows * 2 * 3), N = cols * rows;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const s = Math.min(D.Wt, i * D.Wt / nx), y = Math.min(D.Ht, j * D.Ht / ny), k = j * cols + i;
+      pos.set(at(s, y, thick(s, y)), k * 3); pos.set(at(s, y, 0), (N + k) * 3);
+    }
+    const idx = [], V = (i, j) => j * cols + (cyl ? i % cols : i);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const a = V(i, j), b = V(i + 1, j), c = V(i + 1, j + 1), d = V(i, j + 1);
+      idx.push(a, b, c, a, c, d, N + a, N + c, N + b, N + a, N + d, N + c);
+    }
+    const wall = (a, b) => idx.push(a, N + a, N + b, a, N + b, b); // front a→b joined to the back
+    for (let i = 0; i < nx; i++) { wall(V(i, 0), V(i + 1, 0)); wall(V(i + 1, ny), V(i, ny)); }
+    if (!cyl) for (let j = 0; j < ny; j++) { wall(V(0, j + 1), V(0, j)); wall(V(nx, j), V(nx, j + 1)); }
+    let vol = 0; for (let t = 0; t < idx.length; t += 3) { const A = idx[t] * 3, B = idx[t + 1] * 3, C = idx[t + 2] * 3; vol += pos[A] * (pos[B + 1] * pos[C + 2] - pos[B + 2] * pos[C + 1]) - pos[A + 1] * (pos[B] * pos[C + 2] - pos[B + 2] * pos[C]) + pos[A + 2] * (pos[B] * pos[C + 1] - pos[B + 1] * pos[C]); }
+    if (vol < 0) for (let t = 0; t < idx.length; t += 3) { const x = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = x; }
+    const Ro = D.R + p.t1, ctr = p.form === 'flat' ? [D.Wt / 2, D.Ht / 2, p.t1 / 2] : [0, D.Ht / 2, Ro - D.ms[2] / 2]; // the middle of lithoDims' box
+    for (let k = 0; k < pos.length; k += 3) for (let c = 0; c < 3; c++) pos[k + c] -= ctr[c];
+    base = creasedMesh(pos, Uint32Array.from(idx), Math.PI / 4);
+    lithoBase.set(key, base); if (lithoBase.size > 8) { const old = lithoBase.keys().next().value; lithoBase.get(old).dispose(); lithoBase.delete(old); }
+  }
+  return placeBase(p, base, grow);
 }
 // an imported mesh around the origin, scaled by its sc (a mirrored scale turns the triangles round so they still face
 // out); a box of its size stands in while its triangles are missing from the library
@@ -500,7 +548,7 @@ function roundedBox(s, rr) {
 // the inside of a hollow part (p.wall mm thick): a cutter of the same shape, wall smaller all round, poking out of the
 // open end ('top' = the part's up or axis end, 'both' = through). Null when the part isn't hollow or the wall is too thick.
 export function innerOf(p) {
-  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', ...MECH].includes(p.type)) return null;
+  const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'litho', ...MECH].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
   const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) { q.s = q.s.map(v => v - 2 * w); if (q.rr) q.rr = Math.max(0, q.rr - w); }
@@ -698,7 +746,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.type === 'litho' ? lithoKey(q) : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

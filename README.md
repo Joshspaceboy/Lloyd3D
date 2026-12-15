@@ -61,6 +61,8 @@ a mechanical kit (spur gears with involute teeth and a mesh helper that snaps a 
 
 Round or bevel any edge: pick edges (or faces, to do every edge round them, or a cylinder's cap for its rim) with Select and press Round, Bevel or Sharp, or do every edge of a part from its panel. Works on boxes, wedges, pyramids, prisms, cylinders, cones and flat-faced parts; rounds that meet at a corner join in a mitre, and inside corners fill in.
 
+Lithophanes: File > Lithophane from a picture… turns a photo into a thin plate that shows the picture when light shines through it: flat, curved, or a closed lampshade to go round a light, with a border, the thinnest and thickest you want, and an Invert switch.
+
 Import an SVG drawing (File > Import, or drop it on the window) and it comes in as a solid 2 mm thick, at its own size when the file has one: every fill colour kept for multi-colour prints, lines turned into their outlines, cut-out holes as drawn. Good for logos, name plates, stencils and cookie cutters; Scale or the size fields set its thickness.
 
 File > Weight and cost… shows the grams, metres of filament and cost of the model or the selection, per colour, with your material, spool price, infill and wall lines (close to what slicers say).
