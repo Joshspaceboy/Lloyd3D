@@ -259,6 +259,27 @@ export function rowOf(p, i) {
   if (p.type !== 'model') return [0, i];
   let k = i; for (let r = 0; r < p.rows.length; r++) { if (k < p.rows[r].length) return [r, k]; k -= p.rows[r].length; } return null;
 }
+/* rounded and bevelled edges (p.rnd, built in geom.js): which parts can have them, and the edges a selection names:
+   an edge itself, every edge round a face, a cylinder's or cone's cap rim (its side: both rims); a whole part: all */
+export const ROUNDABLE = ['box', 'wedge', 'pyramid', 'prism', 'poly', 'cyl', 'cone'];
+export const roundable = p => !!p && ROUNDABLE.includes(p.type) && !(p.type === 'box' && p.rr > 0);
+const edgeKey = t => t.e ? 'e' + Math.min(...t.e) + '-' + Math.max(...t.e) : 'c' + t.c;
+export const sameEdge = (a, b) => edgeKey(a) === edgeKey(b);
+export function edgesOfComp(p, c) {
+  if (!roundable(p)) return [];
+  if (CAPPED.includes(p.type)) return c.k !== 'f' ? [] : c.i === 2 ? [{ c: 0 }, { c: 1 }] : [{ c: c.i }];
+  const P = polyOfSquare(p); if (!P) return [];
+  if (c.k === 'e' && Array.isArray(c.i)) return [{ e: [Math.min(...c.i), Math.max(...c.i)] }];
+  if (c.k === 'f' && P.f[c.i]) { const f = P.f[c.i]; return f.map((a, j) => ({ e: [Math.min(a, f[(j + 1) % f.length]), Math.max(a, f[(j + 1) % f.length])] })); }
+  return [];
+}
+export function allEdges(p) {
+  if (!roundable(p)) return [];
+  if (CAPPED.includes(p.type)) return [{ c: 0 }, { c: 1 }].filter(t => t.c === 0 ? p.d > 0 : (p.type === 'cyl' ? p.d : p.d2) > 0);
+  const P = polyOfSquare(p), seen = new Map(); if (!P) return [];
+  P.f.forEach(f => f.forEach((a, j) => { const t = { e: [Math.min(a, f[(j + 1) % f.length]), Math.max(a, f[(j + 1) % f.length])] }; seen.set(edgeKey(t), t); }));
+  return [...seen.values()];
+}
 export function compPts(p, c) {
   if (!p) return null;
   const W = w => w.map((x, j) => x + p.p[j]);

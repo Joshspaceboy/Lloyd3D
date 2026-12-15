@@ -1,4 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
+import { roundable, edgesOfComp } from './model.js';
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { readSvg } from './svg.js';
@@ -324,6 +325,7 @@ export function syncPanel() {
   if (st.comps.length) ci.textContent = (st.comps.length === 1 ? compName(st.comps[0]) : `${st.comps.length} ${lp ? 'points' : 'faces, edges or corners'}`) + ' selected. '
     + (lp ? 'Drag the arrows (or type in the box) to move; E lifts it a grid step (Shift+E lowers), Insert adds a point after it' + (lineOnly ? ', Alt+scroll changes its thickness' : '') + ', Delete removes it.' : 'Drag the arrows to move, E extrudes faces, Alt+scroll tapers.');
   $('ptAddF').hidden = !(lp && st.comps.length === 1);
+  const er = st.comps.length && st.comps.every(c => edgesOfComp(partById(c.pid), c).length); $('rndCF').hidden = !er; if (er) setLen('rndCR', st.rnd.r);
   $('ptThF').hidden = !lineOnly; if (lineOnly) { const c = st.comps[0], q = partById(c.pid); setLen('ptTh', (q.pth && q.pth[c.i]) || q.th); }
   // build walls
   $('wallX').checked = st.walls.x; $('wallY').checked = st.walls.y; $('wallXF').hidden = !st.walls.x; $('wallYF').hidden = !st.walls.y;
@@ -449,6 +451,7 @@ export function syncPanel() {
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     // the mechanical kit: a gear's teeth, a screw hole's or nut trap's settings, a box's rounded edges, a hole's fit
     const mech = !multi && ['gear', 'screw', 'nut', 'joint', 'thread'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
+    const rp = selIds().map(partById); $('rndPF').hidden = !(rp.length && rp.every(q => roundable(q) && q.type !== 'box')); setLen('rndPR', st.rnd.r);
     $('pMechF').hidden = !(mech || (!multi && p.type === 'box') || plainHole);
     if (!$('pMechF').hidden) {
       $('pGearF').hidden = $('pBoreF').hidden = p.type !== 'gear'; $('pJointF').hidden = p.type !== 'joint'; $('pjHL').hidden = p.jt !== 'hinge';
@@ -1044,6 +1047,12 @@ export function bindPanel() {
   }
   $('lnStick').onchange = () => { st.line.stick = $('lnStick').checked; emit('ui'); };
   $('plnStick').onchange = () => { if (!$('plnStick').checked) selIds().filter(id => (partById(id) || {}).type === 'line').forEach(id => ops.unstick(id)); };
+  // Round / Bevel / Sharp: the picked edges and faces, or every edge of the selected parts
+  for (const w of ['C', 'P']) {
+    $('rnd' + w + 'R').onchange = () => { const v = numLen('rnd' + w + 'R'); if (v > 0) st.rnd.r = v; syncPanel(); };
+    const go = (r, b) => ops.roundEdges(w === 'C' ? { comps: st.comps } : { ids: selIds() }, r, b);
+    $('rnd' + w + 'Round').onclick = () => go(st.rnd.r, false); $('rnd' + w + 'Bevel').onclick = () => go(st.rnd.r, true); $('rnd' + w + 'Sharp').onclick = () => go(0);
+  }
   $('ptAdd').onclick = () => { const c = st.comps[st.comps.length - 1]; if (!c) return; const n = ops.extrudeLinePoint(c, st.snap ? curGrid() : 1); if (n) { st.comps = [n]; emit('ui'); } };
   // Modeling settings: the tool's (for the next model) and a selected model's
   for (const pre of ['md', 'pmd']) {

@@ -9,7 +9,7 @@ import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
@@ -51,9 +51,84 @@ export function geoOf(p, grow = 0) {
     if (p.type === 'prism') { g = g.toNonIndexed(); g.computeVertexNormals(); }
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
+  if (p.rnd && p.rnd.length) g = roundOn(g, p);
   turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return g;
 }
 
+/* rounded and bevelled edges (p.rnd: [{ e: [a, b] corner indices | c: 0 low cap rim / 1 high cap rim, r, b: bevel }]),
+   in the part's own frame before it turns. A cylinder's or cone's rims are rounded in its outline, which is then
+   turned (no cutting). A flat-faced part's edge has a piece cut from it (or, at an inside corner, added): in the
+   plane across the edge, the corner between the two faces less the round (or the bevel's triangle), pulled along the
+   edge; outside corners run on past the ends by 2r so neighbouring rounds meet in a mitre, and the cut only ever
+   removes the corner itself. Built once per shape and kept (the newest 48). */
+// the points that replace corner C (2D) whose sides run along unit u1 and u2: from the tangent point on u1 round to u2
+export function filletCorner(C, u1, u2, r, bevel) {
+  const cos = Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1])), phi = Math.acos(cos); if (phi < 1e-3 || phi > Math.PI - 1e-3) return [C];
+  const t = r / Math.tan(phi / 2), T1 = [C[0] + u1[0] * t, C[1] + u1[1] * t], T2 = [C[0] + u2[0] * t, C[1] + u2[1] * t];
+  if (bevel) return [T1, T2];
+  const bx = u1[0] + u2[0], by = u1[1] + u2[1], bl = Math.hypot(bx, by), dO = r / Math.sin(phi / 2), O = [C[0] + bx / bl * dO, C[1] + by / bl * dO];
+  const a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]); let da = Math.atan2(T2[1] - O[1], T2[0] - O[0]) - a1; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+  const n = Math.max(2, Math.min(32, Math.ceil(Math.max(Math.abs(da) * r / 0.35, Math.abs(da) / (Math.PI / 12)))));
+  return Array.from({ length: n + 1 }, (_, k) => { const a = a1 + da * k / n; return [O[0] + r * Math.cos(a), O[1] + r * Math.sin(a)]; });
+}
+const edgeBase = new Map();
+function roundOn(g, p) {
+  if (!ROUNDABLE.includes(p.type) || (p.type === 'box' && p.rr > 0)) return g;
+  const key = JSON.stringify([p.type, p.s, p.d, p.d2, p.h, p.sides, p.axis, p.v, p.f, p.sc, p.kind === 'hole' && p.fit ? FIT : 0, p.rnd]);
+  let base = edgeBase.get(key);
+  if (!base) {
+    base = CAPPED_R.includes(p.type) ? roundRims(p) : M ? roundPoly(g, p) : null; if (!base) return g;
+    edgeBase.set(key, base); if (edgeBase.size > 48) { const old = edgeBase.keys().next().value; edgeBase.get(old).dispose(); edgeBase.delete(old); }
+  }
+  g.dispose(); return base.clone();
+}
+const CAPPED_R = ['cyl', 'cone'];
+// a cylinder or cone: its outline [r, y] with the chosen rims rounded, turned about its axis
+function roundRims(p) {
+  const fd = p.kind === 'hole' && p.fit ? FIT : 0, h = p.h / 2, r1 = p.d / 2 + fd, r2 = (p.type === 'cyl' ? p.d / 2 : (p.d2 || 0) / 2) + fd;
+  const prof = [[0, -h], [r1, -h], [r2, h], [0, h]], out = [prof[0]];
+  for (const i of [1, 2]) {
+    const R = p.rnd.find(q => q.c === i - 1), C = prof[i];
+    if (!R || C[0] < 1e-6) { if (C[0] > 1e-6) out.push(C); continue; }
+    const P = prof[i - 1], N = prof[i + 1], u = (A, B) => { const dx = B[0] - A[0], dy = B[1] - A[1], l = Math.hypot(dx, dy); return [dx / l, dy / l]; };
+    const lim = Math.min(Math.hypot(P[0] - C[0], P[1] - C[1]), Math.hypot(N[0] - C[0], N[1] - C[1]) / 2) * 0.98, u1 = u(C, P), u2 = u(C, N);
+    const phi = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))), r = Math.min(R.r, lim * Math.tan(phi / 2)); // never past half the side or the whole cap
+    out.push(...filletCorner(C, u1, u2, r, R.b));
+  }
+  out.push(prof[3]);
+  const g = revolve(out, segs(Math.max(p.d, p.d2 || 0)));
+  if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
+  if (p.sc) g.scale(...p.sc);
+  const c = toCreasedNormals(g, Math.PI / 6); g.dispose(); return c;
+}
+// a flat-faced part: each chosen edge's corner piece cut away (outside corners) or added (inside corners)
+function roundPoly(g, p) {
+  const P = polyOfSquare(p); if (!P) return null;
+  const keep = []; const track = o => (keep.push(o), o);
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const facesOf = (a, b) => P.f.map((f, i) => ({ f, i })).filter(({ f }) => f.some((x, j) => (x === a && f[(j + 1) % f.length] === b) || (x === b && f[(j + 1) % f.length] === a)));
+  try {
+    let man = track(toManifold(g)); const eps = 0.02;
+    for (const R of p.rnd) {
+      if (!Array.isArray(R.e) || !(R.r > 0)) continue; const [a, b] = R.e, A = P.v[a], B = P.v[b]; if (!A || !B) continue;
+      const F = facesOf(a, b); if (F.length !== 2) continue;
+      const d = unit(sub(B, A)), L = Math.hypot(...sub(B, A));
+      const inward = f => { const n = faceNormal(P.v, f), c = [0, 1, 2].map(k => f.reduce((s, x) => s + P.v[x][k], 0) / f.length); let u = unit(cross(n, d)); if (dot(u, sub(c, A)) < 0) u = u.map(x => -x); return { n, u }; };
+      const f1 = inward(F[0].f), f2 = inward(F[1].f), convex = dot(f1.n, f2.u) < 0;
+      const e1 = f1.u, e2 = unit(sub(f2.u, e1.map(x => x * dot(f2.u, e1)))), u2 = [dot(f2.u, e1), dot(f2.u, e2)];
+      const pts = filletCorner([0, 0], [1, 0], u2, R.r, R.b); if (pts.length < 2) continue;
+      const o1 = [0, -1], o2 = [-u2[1], u2[0]], T1 = pts[0], T2 = pts.at(-1);
+      let poly = [[T1[0] + o1[0] * eps, T1[1] + o1[1] * eps], ...pts, [T2[0] + o2[0] * eps, T2[1] + o2[1] * eps], [(o1[0] + o2[0]) * eps * 2, (o1[1] + o2[1]) * eps * 2]];
+      let ar = 0; poly.forEach((q, i) => { const w = poly[(i + 1) % poly.length]; ar += q[0] * w[1] - w[0] * q[1]; }); if (ar < 0) poly = poly.reverse();
+      const ext = convex ? 2 * R.r + eps : 0.001, cs = track(new M.CrossSection([poly], 'Positive')), pr = track(cs.extrude(L + 2 * ext));
+      const o = sub(A, d.map(x => x * ext)), piece = track(pr.transform([e1[0], e1[1], e1[2], 0, e2[0], e2[1], e2[2], 0, d[0], d[1], d[2], 0, o[0], o[1], o[2], 1]));
+      man = track(convex ? man.subtract(piece) : man.add(piece));
+    }
+    return fromManifold(man);
+  } catch (e) { console.warn('Rounding the edges failed', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
 // an imported mesh around the origin, scaled by its sc (a mirrored scale turns the triangles round so they still face
 // out); a box of its size stands in while its triangles are missing from the library
 const meshBase = new Map(); // key -> its surface with shading worked out (around the origin, unscaled), built once
@@ -623,7 +698,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

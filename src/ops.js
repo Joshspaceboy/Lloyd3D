@@ -6,6 +6,7 @@ import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
 import { sweepBounds, sweepProblem, revolveBounds } from './sweep.js';
 import { st, selectOnly, toggleSelect } from './state.js';
+import { roundable, edgesOfComp, allEdges, sameEdge } from './model.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
@@ -335,6 +336,20 @@ export function setMech(ids, v) {
     if (p.type === 'joint') { if (v.jd >= 3) p.d = r3(v.jd); if (v.jh >= 4 && p.jt === 'hinge') p.h = r3(v.jh); if (v.jg >= 0.1 && v.jg <= 1.5) p.g = r3(v.jg); }
     if (p.type === 'box' && v.rr !== undefined) { if (v.rr > 0) p.rr = r3(Math.min(v.rr, ...p.s.map(x => x / 2))); else delete p.rr; }
     if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }
+  }));
+}
+/* round or bevel edges (r mm; r = 0 makes them sharp again): the edges of the selected faces, edges and cap rims
+   (comps), or every edge of whole parts (ids). One undo step. */
+export function roundEdges({ comps = [], ids = [] }, r, bevel = false) {
+  const want = new Map(); // part id -> edges
+  for (const c of comps) { const p = partById(c.pid); if (roundable(p)) want.set(p.id, [...(want.get(p.id) || []), ...edgesOfComp(p, c)]); }
+  for (const id of ids) { const p = partById(id); if (roundable(p)) want.set(id, allEdges(p)); }
+  const ps = [...want.keys()].map(partById).filter(p => p && !p.locked && want.get(p.id).length);
+  if (!ps.length) return emit('toast', 'Pick edges or faces of a box, wedge, pyramid, prism, cylinder, cone or flat-faced part');
+  commit(() => ps.forEach(p => {
+    const list = (p.rnd || []).filter(t => !want.get(p.id).some(w => sameEdge(t, w)));
+    if (r > 0) for (const w of want.get(p.id)) list.push({ ...w, r: r3(r), ...(bevel ? { b: true } : {}) });
+    if (list.length) p.rnd = list; else delete p.rnd;
   }));
 }
 /* bake holes into a part: the part becomes a fixed mesh of its finished surface (m from io.bakedMesh) and its own
