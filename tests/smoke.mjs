@@ -483,7 +483,7 @@ await L("__lloyd.setView('fly')"); await wait(200);
 await L("__lloyd.st.box = [20, 10, 20]");
 
 // more shapes: each lands on the bed resting on its base, and exports watertight
-check('the Shape tool offers 16 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 16);
+check('the Shape tool offers 17 shapes', (await L("document.querySelectorAll('#shapePick .shp').length")) === 17);
 await L("__lloyd.setView('top'); __lloyd.setTool('shape'); __lloyd.st.hole = false; __lloyd.st.follow = true"); await wait(300);
 const NEWSH = [['sphere', 10], ['cone', 10], ['torus', 4], ['wedge', 5], ['pyramid', 7.5], ['tube', 10], ['capsule', 15], ['supersphere', 10], ['superellipse', 5]];
 for (let i = 0; i < NEWSH.length; i++) {

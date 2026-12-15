@@ -289,6 +289,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f2"><label class="fl"><span>Length <span class="u">mm</span></span><input class="inp" id="thH" type="number" step="any" min="0.5"></label><label class="fl">Axis<select class="inp" id="thAx"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
       <p class="hint" id="thNote"></p>
     </div>
+    <div data-for="shape-joiner" id="joShapeF">
+      <label class="fl">Kind<select class="inp" id="joK"><option value="dove">Dovetail</option><option value="pin">Press-fit pin</option><option value="snap">Snap-fit hook</option><option value="hinge">Living hinge</option></select></label>
+      <label class="fl" id="joTL" title="A snap hook's beam (thicker is stiffer) or a living hinge's web (thinner bends more: 0.4–0.6 mm)"><span id="joTT">Beam</span><input class="inp" id="joT" type="number" step="0.1" min="0.2"></label>
+      <p class="hint" id="joNote"></p>
+    </div>
     <div data-for="shape-standoff" id="soShapeF">
       <div class="f2"><label class="fl">Screw<select class="inp" id="soM"></select></label><label class="fl">Hole<select class="inp" id="soHead"><option value="insert">Heat-set insert</option><option value="tap">Self-tap</option><option value="clear">Clearance</option></select></label></div>
       <div class="f3"><label class="fl"><span>Ø <span class="u">mm</span></span><input class="inp" id="soD" type="number" step="any" min="1"></label><label class="fl"><span>Height <span class="u">mm</span></span><input class="inp" id="soH" type="number" step="any" min="0.5"></label><label class="fl">Axis<select class="inp" id="soAx"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label></div>
@@ -300,7 +305,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="f3"><label class="fl"><span>Ø corners <span class="u">mm</span></span><input class="inp" id="xd" type="number" step="any" min="0.1"></label><label class="fl">Height<input class="inp" id="xh" type="number" step="any" min="0.1"></label><label class="fl">Sides<input class="inp" id="xs" type="number" step="1" min="3" max="64"></label></div>
       <label class="fl" style="margin-bottom:8px">Axis<select class="inp" id="xax"><option value="y">Z (up)</option><option value="x">X</option><option value="z">Y</option></select></label>
     </div>
-    <div data-for="shape-sphere shape-wedge shape-pyramid shape-supersphere shape-superellipse">
+    <div data-for="shape-sphere shape-wedge shape-pyramid shape-supersphere shape-superellipse shape-joiner">
       <div class="f3"><label class="fl">Width X<input class="inp" id="gw" type="number" step="any" min="0.1"></label><label class="fl">Depth Y<input class="inp" id="gd" type="number" step="any" min="0.1"></label><label class="fl">Height Z<input class="inp" id="gh" type="number" step="any" min="0.1"></label></div>
     </div>
     <div data-for="shape-supersphere shape-superellipse" class="f2"><label class="fl" title="1 = round, lower = boxier">Roundness<input class="inp" id="ge" type="number" step="0.05" min="0.1" max="1"></label></div>

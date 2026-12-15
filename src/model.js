@@ -138,7 +138,7 @@ export const ROUND = ['cyl', 'prism'];
 // GT2 pulley: bw = belt width; d and h follow from n and bw) or 'rack' (mo = module, rb = bar under the teeth; length
 // along its own x, teeth toward its own -z, h = face width along its axis; d = its length). A thread (type thread)
 // is a threaded rod, or as a hole a threaded hole (grown by the printer fit): d = major Ø, pt = pitch, h long.
-export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid'];
+export const SIZED = ['box', 'sphere', 'supersphere', 'superellipse', 'wedge', 'pyramid', 'joiner'];
 export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw', 'nut', 'thread'];
 // A joint (type joint, mech.js) is a print-in-place joint: jt 'hinge' (d barrel Ø, h long), 'ball' (d ball Ø), 'link'
 // (two rings Ø d) or 'chain' (rings Ø d along pts, relative to p); g = its print gap. Its own frame (turned by rot):
@@ -146,7 +146,7 @@ export const AXIAL = ['cyl', 'prism', 'cone', 'torus', 'capsule', 'gear', 'screw
 export const TYPES = [...SIZED, ...AXIAL, 'poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'joint', 'litho'];
 export const typeName = p => ({ box: 'Box', cyl: p.wall && p.open === 'both' ? 'Tube' : 'Cylinder', prism: p.sides === 6 ? 'Hexagon' : `${p.sides}-sided prism`, poly: 'Editable solid',
   joint: JOINTS[p.jt] ? JOINTS[p.jt][0].toUpperCase() + JOINTS[p.jt].slice(1) : 'Joint', gear: p.gk === 'rack' ? `${p.n}-tooth rack` : p.gk === 'gt2' ? `${p.n}-tooth GT2 pulley` : p.gk === 'bevel' ? `${p.n}-tooth bevel gear` : `${p.n}-tooth gear`, thread: `${p.kind === 'hole' ? 'Threaded hole' : 'Threaded rod'} Ø${+(+p.d).toFixed(2)}×${p.pt}`, screw: `M${p.m} ${HEADS[p.head] || 'screw'} hole`, nut: `M${p.m} nut trap`,
-  mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', litho: 'Lithophane', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
+  mesh: 'Imported mesh', text: 'Text', line: 'Line', model: 'Model', extrude: 'Extrusion', revolve: 'Revolved shape', litho: 'Lithophane', joiner: { dove: 'Dovetail', pin: 'Pin', snap: 'Snap-fit hook', hinge: 'Living hinge' }[p.jk] || 'Joiner', sphere: 'Sphere', supersphere: 'Supersphere', superellipse: 'Superellipse', wedge: 'Wedge', pyramid: 'Pyramid', cone: 'Cone', torus: 'Torus', capsule: 'Capsule' })[p.type] || 'Part';
 // width of an n-sided polygon (first corner at +z) across x and across z, for circumscribed diameter d
 function polyWidths(n, d) { const xs = [], zs = []; for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; xs.push(Math.sin(t)); zs.push(Math.cos(t)); } return [(Math.max(...xs) - Math.min(...xs)) * d / 2, (Math.max(...zs) - Math.min(...zs)) * d / 2]; }
 /* rotation. A part may carry rot = [rx, ry, rz]: degrees about world x, y, z (three.js Euler order 'XYZ'), turning

@@ -180,3 +180,35 @@ export function chainRings(p) {
   }
   return out;
 }
+
+/* joiners (type joiner, sized by s = [x, y, z] in its own frame, +y away from the face it stands on; a hole has its
+   +y at the face it is cut into): jk dove (a dovetail tail and its slot: the trapezoid across x and y, s[0] the wide end,
+   15° sides, sliding along z), pin (a press-fit pin, Ø s[0], s[1] long, chamfered; its hole a little tighter than the
+   fit), snap (a cantilever snap hook: a beam t thick up y with a lip at the top, s[0] wide; its hole the slot the
+   beam goes through) and hinge (a living hinge: two pads joined by a thin web t thick along the bottom, across z) */
+export const JOINERS = { dove: 'Dovetail', pin: 'Press-fit pin', snap: 'Snap-fit hook', hinge: 'Living hinge' };
+export const JOINER_SIZES = { dove: [12, 6, 20], pin: [5, 10, 5], snap: [6, 12, 2.6], hinge: [20, 2, 8] };
+export const JOINER_T = { snap: 1.6, hinge: 0.5 };
+export const DOVE_ANGLE = 15;
+// the dovetail's neck (narrow end) for a wide end w and depth h
+export const doveNeck = (w, h) => Math.max(0.5, w - 2 * h * Math.tan(DOVE_ANGLE * Math.PI / 180));
+// the outline a joiner is pulled from, [u, v] in its cross-section (dove: x, y; snap and hinge: z, y), mm
+export function joinerOutline(jk, s, t, hole) {
+  if (jk === 'dove') { const [w, h] = s, n = doveNeck(w, h), y = hole ? -1 : 1; return [[-n / 2, -h / 2 * y], [n / 2, -h / 2 * y], [w / 2, h / 2 * y], [-w / 2, h / 2 * y]]; }
+  if (jk === 'snap') {
+    const L = s[1], D = s[2], b = Math.min(t || 1.6, D * 0.8), k = D - b, lip = Math.min(L / 3, Math.max(1, 2 * k)), z0 = -D / 2;
+    if (hole) return [[z0, -L / 2], [z0 + b, -L / 2], [z0 + b, L / 2], [z0, L / 2]];
+    return [[z0, -L / 2], [z0 + b, -L / 2], [z0 + b, L / 2 - lip], [D / 2, L / 2 - lip], [z0 + b, L / 2], [z0, L / 2]]; // the catch flat, the lead-in a ramp
+  }
+  if (jk === 'hinge') {
+    const L = s[2], H = s[1], w = Math.min(t || 0.5, H * 0.8);
+    return [[-L / 2, -H / 2], [L / 2, -H / 2], [L / 2, H / 2], [L / 3, H / 2], [L / 6, -H / 2 + w], [-L / 6, -H / 2 + w], [-L / 3, H / 2], [-L / 2, H / 2]];
+  }
+  return [];
+}
+// a pin's profile [r, y] (a hole: wider by fit / 4 so the pin presses in, and flared at its mouth)
+export function pinProfile(d, h, fit, hole) {
+  const r = d / 2, c = Math.min(0.5, r / 3, h / 4);
+  if (hole) { const R = r + fit / 4; return [[0, -h / 2], [R, -h / 2], [R, h / 2 - c], [R + c, h / 2], [0, h / 2]]; }
+  return [[0, -h / 2], [r - c, -h / 2], [r, -h / 2 + c], [r, h / 2 - c], [r - c, h / 2], [0, h / 2]];
+}

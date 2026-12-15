@@ -21,7 +21,7 @@ import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
-import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims, PUCKS } from './mech.js';
+import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims, PUCKS, JOINER_T, JOINER_SIZES, doveNeck } from './mech.js';
 import { cachedGeo, texBusy, setThreads, threadInfo, svgSolid } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
@@ -371,6 +371,11 @@ export function syncPanel() {
     : ge.gk === 'rack' ? `${fmtLenU(rackDims(ge.n, ge.m).L)} long; it meshes with spur gears of module ${ge.m}. Thick is its face width.`
     : ge.gk === 'bevel' ? `Meets a ${ge.n2}-tooth bevel gear at 90° (Add its mate in the part panel). Pitch Ø ${fmtLenU(ge.m * ge.n)} at the big end; thick is at most ${fmtLenU(bevelDims(ge.n, ge.m * (ge.n + 2), ge.n2, ge.h).hMax)}.`
     : `Tip Ø ${fmtLenU(ge.m * (ge.n + 2))}, pitch Ø ${fmtLenU(ge.m * ge.n)}. Gears mesh when their modules match.`;
+  const jo = st.dims.joiner; setVal('joK', jo.jk); $('joTL').hidden = !JOINER_T[jo.jk]; $('joTT').textContent = jo.jk === 'hinge' ? 'Web ' : 'Beam '; if (JOINER_T[jo.jk]) setLen('joT', jo.t);
+  $('joNote').textContent = { dove: `The tail sticks out ${fmtLenU(jo.s[1])} with 15° sides (neck ${fmtLenU(doveNeck(jo.s[0], jo.s[1]))}); carve the same size into the other part for its slot. Print both lying so the slot runs along the bed.`,
+    pin: 'Carve a pin hole in each part and print the pins on their own (standing up): the holes are a quarter of the printer fit wider, so the pin presses in tight.',
+    snap: `A hook on a springy beam; carve the same size in the other part for the slot it pushes through. Its wall should be about ${fmtLenU(jo.s[1] * 0.6)} thick so the lip catches. Print it with the beam standing up.`,
+    hinge: 'Two pads joined by a thin web along the bottom: print it flat, in PETG, PP or TPU (PLA cracks after a few bends). Join the pads to your two parts.' }[jo.jk];
   const th = st.dims.thread, thStd = METRIC[th.d] === th.pt ? String(th.d) : 'custom'; setVal('thM', thStd); setLen('thD', th.d); setLen('thP', th.pt); setLen('thH', th.h); setVal('thAx', th.axis);
   $('thNote').textContent = `${st.hole ? 'Threaded hole' : 'Threaded rod'}: ISO metric profile, right-handed.${st.hole ? ` Grown by the printer fit (${fmtLenU(prefs.fit)}).` : ''}${th.d < 6 ? ' Under M6, printed threads are weak: a screw hole or heat-set insert is better.' : ''}`;
   const so = st.dims.standoff; setVal('soM', String(so.m)); setVal('soHead', so.head); setLen('soD', so.d); setLen('soH', so.h); setVal('soAx', so.axis);
@@ -885,6 +890,8 @@ export function bindPanel() {
   const metricOpts = Object.keys(METRIC).map(Number).sort((a, b) => a - b).map(d => `<option value="${d}">M${d} × ${METRIC[d]}</option>`).join('') + '<option value="custom">Custom</option>';
   $('thM').innerHTML = metricOpts; $('ptM').innerHTML = metricOpts;
   $('thM').onchange = () => { const d = +$('thM').value; if (METRIC[d]) { st.dims.thread.d = d; st.dims.thread.pt = METRIC[d]; } syncPanel(); };
+  $('joK').onchange = () => { const j = st.dims.joiner; j.jk = $('joK').value; j.s = JOINER_SIZES[j.jk].slice(); if (JOINER_T[j.jk]) j.t = JOINER_T[j.jk]; emit('ui'); syncPanel(); };
+  $('joT').onchange = () => { const v = numLen('joT'); if (v >= 0.2) st.dims.joiner.t = v; emit('ui'); syncPanel(); };
   const thIn = () => { const t = st.dims.thread, d = lenField('thD', t.d), pt = lenField('thP', t.pt), h = lenField('thH', t.h); if (d >= 2) t.d = d; if (pt >= 0.3) t.pt = Math.min(pt, t.d / 2); if (h > 0) t.h = h; t.axis = $('thAx').value; syncPanel(); };
   ['thD', 'thP', 'thH', 'thAx'].forEach(id => $(id).onchange = thIn);
   $('ptM').onchange = () => { const p = partById(st.sel), d = +$('ptM').value; if (p && METRIC[d]) ops.setMech([p.id], { d, pt: METRIC[d] }); };

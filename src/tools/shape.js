@@ -5,7 +5,7 @@
 import { makePlaceTool } from './place.js';
 import { st, prefs } from '../state.js';
 import { doc, AX, matFromTo, rotOf } from '../model.js';
-import { gearModule, gearCentres, screwWidest, bevelDims, gt2Dims, rackDims } from '../mech.js';
+import { gearModule, gearCentres, screwWidest, bevelDims, gt2Dims, rackDims, JOINER_T } from '../mech.js';
 import { fmtLen, unitLabel } from '../units.js';
 import { invalidateGhost } from '../view.js';
 import { emit } from '../events.js';
@@ -48,6 +48,9 @@ export const SHAPES = [
   { id: 'thread', name: 'Thread', spec: () => { const t = st.dims.thread; return { type: 'thread', d: t.d, pt: t.pt, h: t.h, axis: t.axis }; },
     hint: 'Left click places a threaded rod (metric, right-handed); in Carve mode (H) a threaded hole for a bolt, grown by the printer fit. M6 and up print best; smaller sizes are better as screw holes.',
     icon: '<path d="M9 3h6v18H9z"/><path d="M7 6l10 2M7 10l10 2M7 14l10 2M7 18l10 2"/>' },
+  { id: 'joiner', name: 'Joiner', spec: () => { const j = st.dims.joiner, q = { type: 'joiner', jk: j.jk, s: j.s.slice() }; if (JOINER_T[j.jk]) q.t = j.t; if (j.turn) q.rot = [0, 90 * j.turn, 0]; return q; },
+    hint: 'Left click places a joiner for parts printed apart (Kind in the panel): a dovetail, a press-fit pin, a snap-fit hook or a living hinge. Add mode makes the piece that sticks out; Carve mode (H) cuts its matching slot or hole, grown by the printer fit. R turns it 90°.',
+    icon: '<path d="M3 20h18M7 20l-2-9h14l-2 9" opacity=".5"/><path d="M8 11L6 4h12l-2 7"/>' },
   { id: 'standoff', name: 'Standoff', spec: () => { const s = st.dims.standoff; return { type: 'cyl', d: s.d, h: s.h, axis: s.axis }; },
     hint: 'Left click places a standoff: a boss with a screw hole (heat-set insert, self-tap or clearance) in one click.',
     icon: '<path d="M8 21V8h8v13"/><path d="M6 21h12"/><path d="M12 8v9" stroke-dasharray="2 2"/>' }
@@ -61,7 +64,7 @@ function gearSpec() {
   return { type: 'gear', n: g.n, d, h: g.h, axis: g.axis, ph: 0, ...bore };
 }
 // the mechanical shapes that are never hollowed
-const SOLID_ONLY = ['gear', 'standoff', 'thread'];
+const SOLID_ONLY = ['gear', 'standoff', 'thread', 'joiner'];
 const dims = id => JSON.parse(JSON.stringify(st.dims[id]));
 const sized = id => { const q = { type: id, ...dims(id) }; delete q.turn; return q; };
 // the spec of the active shape, hollowed when the panel says so (tubes are always hollow; holes never are)

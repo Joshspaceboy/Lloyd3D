@@ -17,6 +17,7 @@ import { outline2d, sweepRings, onRing, sweepMesh, sweepProblem, revolveFrame } 
 import { applyTexture } from './texture.js';
 import { emit } from './events.js';
 import { creased } from './crease.js';
+import { joinerOutline, pinProfile } from './mech.js';
 import { gearOutline, boreOutline, screwProfile, nutPieces, nutSpan, jointDims, jointSpan, chainRings, bevelDims, gt2Dims, rackDims, rackOutline, threadSlice } from './mech.js';
 
 const V3 = THREE.Vector3;
@@ -37,6 +38,7 @@ export function geoOf(p, grow = 0) {
   else if (p.type === 'extrude') g = sweepGeo(p, grow);
   else if (p.type === 'revolve') g = revolveGeo(p, grow);
   else if (p.type === 'litho') g = lithoGeo(p, grow);
+  else if (p.type === 'joiner') { g = joinerGeo(p); if (grow) { g.computeBoundingBox(); const e = g.boundingBox.getSize(new THREE.Vector3()); g.scale(...e.toArray().map(v => (v + grow) / Math.max(v, 1e-6))); } }
   else if (p.type === 'poly') g = polyGeo(p.v, p.f, grow);
   else if (p.type === 'box' && p.rr > 0) g = roundedBox(p.s.map(v => v + grow), p.rr);
   else if (p.type === 'box') g = new THREE.BoxGeometry(p.s[0] + grow, p.s[1] + grow, p.s[2] + grow);
@@ -176,6 +178,22 @@ function lithoGeo(p, grow) {
     lithoBase.set(key, base); if (lithoBase.size > 8) { const old = lithoBase.keys().next().value; lithoBase.get(old).dispose(); lithoBase.delete(old); }
   }
   return placeBase(p, base, grow);
+}
+/* joiners (mech.js): a dovetail pulled along z from its trapezoid, a snap hook or living hinge pulled along x from
+   its side outline, a pin turned from its profile. As holes they grow by the printer fit (a pin's hole by a quarter of
+   it, for a press fit). Centred in their own frame. */
+function joinerGeo(p) {
+  const s = p.s, hole = p.kind === 'hole', fit = hole ? FIT : 0;
+  if (p.jk === 'pin') { const g = revolve(pinProfile(Math.min(s[0], s[2]), s[1], FIT, hole), segs(s[0])); g.scale(s[0] / Math.min(s[0], s[2]), 1, s[2] / Math.min(s[0], s[2])); const c = toCreasedNormals(g, Math.PI / 6); g.dispose(); return c; }
+  if (!M) return new THREE.BoxGeometry(...s);
+  const keep = []; const track = o => (keep.push(o), o);
+  try {
+    let cs = track(new M.CrossSection([joinerOutline(p.jk, s, p.t, hole).map(([u, v]) => p.jk === 'dove' ? [u, v] : [-u, v])], 'NonZero')); // snap / hinge: u is z, laid as -u so x comes out right-handed
+    if (fit) cs = track(cs.offset(fit, 'Miter'));
+    const L = p.jk === 'dove' ? s[2] : s[0] + 2 * fit, ex = track(cs.extrude(L));
+    const T = p.jk === 'dove' ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -L / 2, 1] : [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, -L / 2, 0, 0, 1];
+    return fromManifold(track(ex.transform(T)));
+  } finally { keep.forEach(o => o.delete()); }
 }
 // an imported mesh around the origin, scaled by its sc (a mirrored scale turns the triangles round so they still face
 // out); a box of its size stands in while its triangles are missing from the library
@@ -746,7 +764,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.type === 'litho' ? lithoKey(q) : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.type === 'litho' ? lithoKey(q) : 0, q.type === 'joiner' ? [q.jk, q.kind, q.kind === 'hole' ? FIT : 0] : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
