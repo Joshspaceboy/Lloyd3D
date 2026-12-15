@@ -764,7 +764,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.type === 'litho' ? lithoKey(q) : 0, q.type === 'joiner' ? [q.jk, q.kind, q.kind === 'hole' ? FIT : 0] : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.lat, q.type === 'litho' ? lithoKey(q) : 0, q.type === 'joiner' ? [q.jk, q.kind, q.kind === 'hole' ? FIT : 0] : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,
@@ -965,6 +965,60 @@ function furOn(p, r) {
    above, so its roof never overhangs past 45° (it steps in like an attic), and open through the bottom.
    Returns the hollowed surface with the outside's slots kept (new faces take the part's own) and inner = 1 per
    triangle that faces the cavity (textures leave those alone). */
+/* lattices (p.lat { k, cell, w, seed }), cut from the part as it ends up (holes, blend, hollow):
+   gyroid: the part kept only where it lies in a gyroid sheet w thick repeating every cell mm (one connected, open
+   lattice in a solid; a pattern of openings through a shell's or lamp's wall), built with Manifold.levelSet over the
+   part's box; voronoi: Voronoi cells round seeds scattered about every cell mm (seeded, so the pattern stays put),
+   each shrunk by w / 2 from its neighbours and cut away, leaving webs w thick between them (on a shell or lamp the
+   classic Voronoi lamp; in a solid, closed foam). */
+export const LATTICES = { gyroid: 'Gyroid', voronoi: 'Voronoi web' };
+function latticeOn(p, geo) {
+  const L = p.lat, cell = Math.max(2, L.cell || 10), w = Math.max(0.4, L.w || 1.2), keep = []; const track = o => (keep.push(o), o);
+  geo.computeBoundingBox(); const bb = geo.boundingBox, min = bb.min.toArray(), max = bb.max.toArray(), size = max.map((v, i) => v - min[i]);
+  try {
+    const A = track(toManifold(geo)); let out;
+    if (L.k === 'gyroid') {
+      const k = 2 * Math.PI / cell, toD = 1 / (1.2 * k), lo = min.map(v => v - w), hi = max.map(v => v + w);
+      const vol = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]), edge = Math.max(w * 0.6, cell / 12, Math.sqrt(vol * 6.2 / cell / 4.3e4)); // keeps it to about 250 000 triangles
+      const sdf = ([x, y, z]) => { const a = x * k, b = y * k, c = z * k; return w / 2 - Math.abs(Math.sin(a) * Math.cos(b) + Math.sin(b) * Math.cos(c) + Math.sin(c) * Math.cos(a)) * toD; };
+      const G = track(track(M.Manifold.levelSet(sdf, { min: lo, max: hi }, edge, 0, -1)).simplify(Math.min(0.04, w / 20))); // fewer triangles where it is nearly flat
+      out = track(A.intersect(G));
+    } else {
+      // seeds: one in each cell of a grid over the box (and a cell beyond it), jittered by a seeded random
+      let s = (L.seed || 1) >>> 0; const rnd = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      const n = size.map(v => Math.max(1, Math.round(v / cell)) + 2), step = size.map((v, i) => (v + 2 * cell) / n[i]), seeds = [];
+      if (n[0] * n[1] * n[2] > 6000) return null; // too many cells: the panel says to make them bigger
+      for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let q = 0; q < n[2]; q++) seeds.push([min[0] - cell + (i + 0.15 + 0.7 * rnd()) * step[0], min[1] - cell + (j + 0.15 + 0.7 * rnd()) * step[1], min[2] - cell + (q + 0.15 + 0.7 * rnd()) * step[2]]);
+      const reach = 2.2 * Math.max(...step), cells = [];
+      for (const a of seeds) {
+        if (a.some((v, i) => v < min[i] - step[i] / 2 || v > max[i] + step[i] / 2)) continue; // only cells that can meet the part
+        let c = track(track(M.Manifold.cube(step.map(v => 3 * v), true)).translate(a));
+        for (const b of seeds) {
+          if (b === a) continue; const d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], l = Math.hypot(...d); if (l > reach) continue;
+          const nrm = d.map(v => v / l), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+          c = track(c.trimByPlane(nrm, nrm[0] * mid[0] + nrm[1] * mid[1] + nrm[2] * mid[2] + w / 2));
+        }
+        if (!c.isEmpty()) cells.push(c);
+      }
+      if (!cells.length) return null;
+      out = track(A.subtract(track(M.Manifold.compose(cells))));
+    }
+    if (out.isEmpty()) return null;
+    // loose crumbs the cut leaves at the edges (they would print as loose bits) go: pieces found by joining the
+    // corners triangles share (Manifold's decompose is slow on big meshes), each piece's volume, the small ones dropped
+    const mesh = out.getMesh(), tv = mesh.triVerts, vp = mesh.vertProperties, np = mesh.numProp, nv = vp.length / np, nt = tv.length / 3, up = new Int32Array(nv);
+    for (let i = 0; i < nv; i++) up[i] = i;
+    const find = i => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+    for (let t = 0; t < nt; t++) { const a = find(tv[t * 3]); up[find(tv[t * 3 + 1])] = a; up[find(tv[t * 3 + 2])] = a; }
+    const vol = new Map(), V = k => [vp[k * np], vp[k * np + 1], vp[k * np + 2]];
+    for (let t = 0; t < nt; t++) { const [a, b, c] = [0, 1, 2].map(j => V(tv[t * 3 + j])), r = find(tv[t * 3]); vol.set(r, (vol.get(r) || 0) + (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6); }
+    const big = Math.max(...vol.values()), keepT = []; for (let t = 0; t < nt; t++) if (vol.get(find(tv[t * 3])) > big * 0.02) keepT.push(tv[t * 3], tv[t * 3 + 1], tv[t * 3 + 2]);
+    const pos = new Float32Array(nv * 3); for (let k = 0; k < nv; k++) { pos[k * 3] = vp[k * np]; pos[k * 3 + 1] = vp[k * np + 1]; pos[k * 3 + 2] = vp[k * np + 2]; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(Uint32Array.from(keepT), 1));
+    const R = toCreasedNormals(g, Math.PI / 6); g.dispose(); return R;
+  } catch (e) { console.warn('The lattice failed', e); return null; }
+  finally { keep.forEach(o => o.delete()); }
+}
 function hollowOn(p, geo, slots, lamp, w, drain) {
   geo.computeBoundingBox(); const bb = geo.boundingBox, H = bb.max.y - bb.min.y; if (!(w > 0) || H <= 2 * w + 0.2) return null;
   const keep = []; const track = o => (keep.push(o), o);
@@ -1226,6 +1280,7 @@ export function solidGeo(p, holes, partners = [], light = false, later = false) 
       if (b) { geo.dispose(); ({ geo, slots } = b); blended = true; }
     }
     if (M && (p.shell > 0 || p.lamp > 0)) { const t = hollowOn(p, geo, slots, p.lamp > 0, p.lamp > 0 ? p.lamp : p.shell, p.drain || 0); if (t) { geo.dispose(); ({ geo, slots, inner } = t); } }
+    if (M && p.lat && p.kind === 'solid') { const t = latticeOn(p, geo); if (t) { geo.dispose(); geo = t; slots = null; inner = null; blended = true; } } // after the hollow: a shell or lamp becomes an open web
   };
   const ready = tex && j && j.key === key && j.done;
   if (!ready) base();

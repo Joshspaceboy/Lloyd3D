@@ -338,6 +338,19 @@ export function setMech(ids, v) {
     if (p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism') && v.fit !== undefined) { if (v.fit) p.fit = true; else delete p.fit; }
   }));
 }
+/* lattices (p.lat, geom.js latticeOn): k none / gyroid / voronoi, cell mm, w mm (sheet or web thickness), seed (a
+   new Voronoi pattern); on solids only */
+export const LAT_DEFAULT = { gyroid: { cell: 10, w: 1.2 }, voronoi: { cell: 15, w: 2 } };
+export function setLattice(ids, v) {
+  const ps = ids.map(partById).filter(p => p && p.kind === 'solid' && !p.locked); if (!ps.length) return;
+  commit(() => ps.forEach(p => {
+    if (v.k === 'none') { delete p.lat; return; }
+    const k = v.k || (p.lat && p.lat.k); if (!LAT_DEFAULT[k]) return;
+    const L = p.lat && p.lat.k === k ? { ...p.lat } : { k, ...LAT_DEFAULT[k], seed: 1 };
+    if (v.cell >= 2) L.cell = r3(v.cell); if (v.w >= 0.4) L.w = r3(Math.min(v.w, L.cell * 0.8)); if (v.seed) L.seed = v.seed;
+    p.lat = L;
+  }));
+}
 /* lithophanes: a new one from a picture (img, a = height / width), standing in the middle of the plate; its
    settings (any of w, t0, t1, form, deg, f, inv, px), its bottom staying where it was */
 export const LITHO_DEFAULT = { w: 100, t0: 0.8, t1: 3, form: 'flat', deg: 120, f: 3, inv: false, px: 0.25 };

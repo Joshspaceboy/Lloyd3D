@@ -477,6 +477,11 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <p class="hint" id="pMechNote"></p>
     </div>
     <div class="f3" id="pRotF"><label class="fl">Rotate X °<input class="inp" id="prx" type="number" step="5"></label><label class="fl">Rotate Y °<input class="inp" id="pry" type="number" step="5"></label><label class="fl">Rotate Z °<input class="inp" id="prz" type="number" step="5"></label></div>
+    <div id="pLatF" hidden>
+      <div class="f3"><label class="fl" title="Cut the part into an open lattice: on a solid, a light open structure; on a Shell or Lamp, a pattern of openings through its wall">Lattice<select class="inp" id="plK"><option value="none">None</option><option value="gyroid">Gyroid</option><option value="voronoi">Voronoi web</option></select></label><label class="fl" title="How big each opening is"><span>Cell <span class="u">mm</span></span><input class="inp" id="plCell" type="number" step="1" min="2"></label><label class="fl" title="How thick the lattice's walls are (at least two line widths to print)"><span>Wall <span class="u">mm</span></span><input class="inp" id="plWall" type="number" step="0.1" min="0.4"></label></div>
+      <div class="btns" id="plSeedF"><button class="btn" id="plSeed" title="Scatter the cells differently">New pattern</button></div>
+      <p class="hint" id="plLatNote"></p>
+    </div>
     <div id="pLithoF" hidden>
       <div class="seg seg3" id="plForm" role="group" aria-label="Shape"><button data-v="flat" title="A flat panel; print it standing up">Flat</button><button data-v="arc" title="Bent round part of a circle, so it stands on its own">Curved</button><button data-v="cyl" title="A closed ring: a lampshade round a light">Lampshade</button></div>
       <div class="f2"><label class="fl" id="plWL" title="How wide the picture prints (for a lampshade, all the way round)"><span>Picture width <span class="u">mm</span></span><input class="inp" id="plW" type="number" step="any" min="5"></label><label class="fl" id="plDegL" title="How far round the circle it bends">Bend °<input class="inp" id="plDeg" type="number" step="5" min="10" max="350"></label></div>

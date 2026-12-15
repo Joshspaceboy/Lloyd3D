@@ -435,6 +435,11 @@ export function syncPanel() {
     // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
     $('pStretchF').hidden = multi || !p.sc;
     if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
+    $('pLatF').hidden = selIds().map(partById).some(q => !q || q.kind !== 'solid');
+    if (!$('pLatF').hidden) { const L = p.lat; setVal('plK', L ? L.k : 'none'); $('plCell').parentElement.hidden = $('plWall').parentElement.hidden = !L; $('plSeedF').hidden = !L || L.k !== 'voronoi'; if (L) { setLen('plCell', L.cell); setLen('plWall', L.w); }
+      $('plLatNote').textContent = !L ? '' : L.k === 'gyroid' ? (p.shell > 0 || p.lamp > 0 ? 'Gyroid openings through the wall.' : 'An open gyroid lattice: light and strong, prints without supports.') + ' Big parts take a few seconds to build.'
+        : p.shell > 0 || p.lamp > 0 ? 'A Voronoi lamp: the wall becomes a web round the cells.' : 'On a solid the cells are closed inside: give it a Shell or Lamp wall for an open web.';
+      if (L && L.w < 2 * prefs.line) $('plLatNote').textContent += ` Walls under ${fmtLenU(2 * prefs.line)} (two lines) may not print.`; }
     $('pLithoF').hidden = multi || p.type !== 'litho';
     if (p.type === 'litho' && !multi) {
       document.querySelectorAll('#plForm button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === p.form)));
@@ -1073,6 +1078,11 @@ export function bindPanel() {
     const go = (r, b) => ops.roundEdges(w === 'C' ? { comps: st.comps } : { ids: selIds() }, r, b);
     $('rnd' + w + 'Round').onclick = () => go(st.rnd.r, false); $('rnd' + w + 'Bevel').onclick = () => go(st.rnd.r, true); $('rnd' + w + 'Sharp').onclick = () => go(0);
   }
+  // lattices
+  $('plK').onchange = () => ops.setLattice(selIds(), { k: $('plK').value });
+  $('plCell').onchange = () => { const v = numLen('plCell'); v >= 2 ? ops.setLattice(selIds(), { cell: v }) : syncPanel(); };
+  $('plWall').onchange = () => { const v = numLen('plWall'); v >= 0.4 ? ops.setLattice(selIds(), { w: v }) : syncPanel(); };
+  $('plSeed').onclick = () => ops.setLattice(selIds(), { seed: 1 + Math.floor(Math.random() * 1e6) });
   // lithophane settings
   const lithoIn = v => ops.setLitho(selIds(), v);
   document.querySelectorAll('#plForm button').forEach(b => b.onclick = () => lithoIn({ form: b.dataset.v }));
