@@ -34,6 +34,8 @@ export function gearOutline(n, d, ph = 0, steps = 6) {
   }
   return out.filter((q, i) => { const p = out[(i + out.length - 1) % out.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-6; });
 }
+// common puck lights for lamps (Ø × height, mm; the Drill's Light puck kind); the panel says to measure yours
+export const PUCKS = [{ name: 'Tea light', d: 38, h: 20 }, { name: 'Small puck', d: 60, h: 20 }, { name: 'Puck', d: 70, h: 22 }, { name: 'Large puck', d: 80, h: 25 }, { name: 'Big puck', d: 90, h: 30 }];
 /* gear kinds (a gear's gk; none = spur). bevel: a spur outline narrowing toward the apex its mate shares (n2 = the
    mate's teeth; the two axes meet at 90°); gt2: a GT2 belt pulley (2 mm pitch) with flanges, bw = belt width; rack: a
    straight toothed bar, mo = module, n teeth, rb = the bar under the teeth. */

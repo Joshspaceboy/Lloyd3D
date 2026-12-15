@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 export const st = {
   tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
-  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0, kind: 'plain', fit: true, m: 3, head: 'clear', style: 'pocket', at: 3, sl: 20, turn: 0 }, // kind plain/screw/nut; fit: plain holes grow by the printer fit; m, head: screw holes; style, at, sl, turn (R): nut traps
+  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0, kind: 'plain', fit: true, m: 3, head: 'clear', style: 'pocket', at: 3, sl: 20, turn: 0, puck: { d: 70, h: 22, wig: 0.6 } }, // kind plain/screw/nut; fit: plain holes grow by the printer fit; m, head: screw holes; style, at, sl, turn (R): nut traps
   boxR: 0, // Shape tool: rounded edges for the next box (radius mm, 0 = sharp)
   scale: 1, view: 'fly', sel: null, overhang: false, thin: false, active: 0,
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
@@ -96,7 +96,10 @@ export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = 
 export const DEFAULT_HOTBAR = ['select', 'shape', 'line', 'modeling', 'push', 'drill', 'scale', 'paint', 'measure'];
 export const DEFAULT_PLATE_COLOR = '#7a5c30';
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
-export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [] }; // line, layer: the printer's line width and layer height (mm), what textures are checked against
+// Options: gpu auto/high/low and aa (smoothing) apply when the renderer is made (the next start); res (resolution
+// scale 0.5–1), threads (texture workers, 0 = as many as suit the computer) and light (Light preview at start) at once
+export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [], gpu: 'auto', aa: true, res: 1, threads: 0, light: false };
+export const PREFS_KEY = 'lloyd3d.prefs'; // line, layer: the printer's line width and layer height (mm), what textures are checked against
 
 // fly camera (perspective) and ortho camera (top/front/right) positions
 export const fly = { pos: new THREE.Vector3(95, 75, 120), yaw: 0, pitch: 0 };

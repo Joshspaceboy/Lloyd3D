@@ -6,9 +6,9 @@ import { solidGeo, unionGeometries, unionColoured, splitMeshData } from './geom.
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
 
-import { prefs, DEFAULT_HOTBAR } from './state.js';
+import { prefs, DEFAULT_HOTBAR, PREFS_KEY } from './state.js';
 
-const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'], PREFS_KEY = 'lloyd3d.prefs';
+const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'];
 
 // preferences (hotbar layout and, later, view settings) are per browser, not per model
 export function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {} }
@@ -29,6 +29,11 @@ export function loadPrefs(knownTools) {
   if (typeof p.fit === 'number' && p.fit >= 0 && p.fit <= 2) prefs.fit = p.fit;
   if (typeof p.line === 'number' && p.line >= 0.1 && p.line <= 2) prefs.line = p.line;
   if (typeof p.layer === 'number' && p.layer >= 0.04 && p.layer <= 1) prefs.layer = p.layer;
+  if (['auto', 'high', 'low'].includes(p.gpu)) prefs.gpu = p.gpu;
+  if (typeof p.aa === 'boolean') prefs.aa = p.aa;
+  if (typeof p.res === 'number' && p.res >= 0.5 && p.res <= 1) prefs.res = p.res;
+  if (Number.isInteger(p.threads) && p.threads >= 0 && p.threads <= 16) prefs.threads = p.threads;
+  if (typeof p.light === 'boolean') prefs.light = p.light;
 }
 
 export function save() { try { localStorage.setItem(KEY, snapshot()); } catch (e) {} saveMeshes(); }

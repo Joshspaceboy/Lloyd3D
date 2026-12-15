@@ -968,7 +968,11 @@ const jobs = new Map(), queue = []; // part id -> { key, job, w (its worker whil
 const idle = [];
 const newWorker = () => { workerUrl = workerUrl || URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })); return new Worker(workerUrl); };
 export function warmWorkers() { try { if (!noWorkers && !idle.length && !running) idle.push(newWorker()); } catch (e) { /* the first job finds out */ } }
-const MAX_JOBS = Math.max(1, Math.min(4, ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2) - 1));
+const CORES = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2, AUTO_JOBS = Math.max(1, Math.min(4, CORES - 1));
+let MAX_JOBS = AUTO_JOBS;
+// Options' background threads for textures: n workers at once (0 = as suits the computer: up to 4, one core kept free)
+export function setThreads(n) { MAX_JOBS = n > 0 ? Math.min(16, n) : AUTO_JOBS; while (idle.length > MAX_JOBS) idle.pop().terminate(); pump(); }
+export const threadInfo = () => ({ cores: CORES, auto: AUTO_JOBS, now: MAX_JOBS });
 function stopJob(id) {
   const j = jobs.get(id); if (!j) return;
   j.stopped = true; if (j.w) { j.w.terminate(); j.w = null; running--; }

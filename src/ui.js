@@ -7,7 +7,7 @@ import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel, rotToPrinter, rotFromPrinter } from './units.js';
-import { canvas, overhangCount, thinParts, thinSkipped, invalidateGrid, matFor, previewSlot, wantPic } from './view.js';
+import { applyRes, gfxInfo, canvas, overhangCount, thinParts, thinSkipped, invalidateGrid, matFor, previewSlot, wantPic } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
@@ -19,8 +19,8 @@ import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
 import { TEXTURES, textureOf, MIN_DETAIL, FLOWS, TEX_PRESETS } from './texture.js';
-import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims } from './mech.js';
-import { cachedGeo, texBusy } from './geom.js';
+import { SCREWS, screwOf, gearModule, HEADS, jointDims, METRIC, gt2Dims, bevelDims, rackDims, PUCKS } from './mech.js';
+import { cachedGeo, texBusy, setThreads, threadInfo } from './geom.js';
 import { texSettings, texName, usePreset, presetOf } from './tools/shared.js';
 
 const $ = id => document.getElementById(id);
@@ -374,9 +374,10 @@ export function syncPanel() {
   $('addMode').classList.toggle('on', !st.hole); $('carveMode').classList.toggle('on', st.hole); $('snapCk').checked = st.snap; $('snapPartsCk').checked = st.snapParts; setVal('gridSel', st.autoGrid ? 'auto' : String(st.grid));
   setVal('dp', String(st.drill.i)); setLen('dd', st.drill.d); setLen('ddep', st.drill.depth);
   const D = st.drill; document.querySelectorAll('#dKind button').forEach(b => b.classList.toggle('on', b.dataset.v === D.kind)); document.querySelectorAll('#dStyle button').forEach(b => b.classList.toggle('on', b.dataset.v === D.style));
-  $('dPlainF').hidden = D.kind !== 'plain'; $('dScrewF').hidden = D.kind === 'plain'; $('dHeadL').hidden = D.kind !== 'screw'; $('dNutF').hidden = D.kind !== 'nut'; $('dAtF').hidden = D.kind !== 'nut' || D.style === 'pocket'; $('dSlL').hidden = D.style !== 'slot';
+  $('dPlainF').hidden = D.kind !== 'plain'; $('dScrewF').hidden = D.kind === 'plain' || D.kind === 'puck'; $('dPuckF').hidden = D.kind !== 'puck'; $('ddep').parentElement.hidden = D.kind === 'puck';
+  { const k = PUCKS.findIndex(q => q.d === D.puck.d && q.h === D.puck.h); setVal('dPk', k < 0 ? 'custom' : String(k)); setLen('dPkD', D.puck.d); setLen('dPkH', D.puck.h); setLen('dPkW', D.puck.wig); } $('dHeadL').hidden = D.kind !== 'screw'; $('dNutF').hidden = D.kind !== 'nut'; $('dAtF').hidden = D.kind !== 'nut' || D.style === 'pocket'; $('dSlL').hidden = D.style !== 'slot';
   $('dFit').checked = D.fit; setVal('dM', String(D.m)); setVal('dHead', D.head); setLen('dAt', D.at); setLen('dSl', D.sl);
-  { const S = screwOf(D.m); $('dNote').textContent = D.kind === 'plain' ? (D.fit ? `Holes take the printer fit (${fmtLenU(prefs.fit)} all round, set under Printer).` : 'Exactly the Ø typed, no fit.') : D.kind === 'nut' ? `M${D.m} nut: ${fmtLen(S.af)} across the flats, ${fmtLen(S.nutH)} thick, with a ${fmtLen(S.clear)} clearance hole; the printer fit is added.` : D.head === 'tap' ? `A ${fmtLen(S.tap)} pilot: the screw cuts its own thread (no fit).` : D.head === 'insert' ? `A ${fmtLen(S.ins)} hole for the insert (${fmtLen(S.insL)} long), plus the printer fit.` : `${fmtLen(S.clear)} clearance${D.head === 'bore' ? `, head ${fmtLen(S.head)} × ${fmtLen(S.headH)} deep` : D.head === 'sink' ? `, countersunk to ${fmtLen(S.sink)}` : ''}, plus the printer fit.`; }
+  { const S = screwOf(D.m); $('dNote').textContent = D.kind === 'puck' ? `A pocket Ø${fmtLen(D.puck.d + D.puck.wig)} × ${fmtLenU(D.puck.h + D.puck.wig / 2)} deep, so the light drops in and sits flush. Measure your light: sizes vary.` : D.kind === 'plain' ? (D.fit ? `Holes take the printer fit (${fmtLenU(prefs.fit)} all round, set under Printer).` : 'Exactly the Ø typed, no fit.') : D.kind === 'nut' ? `M${D.m} nut: ${fmtLen(S.af)} across the flats, ${fmtLen(S.nutH)} thick, with a ${fmtLen(S.clear)} clearance hole; the printer fit is added.` : D.head === 'tap' ? `A ${fmtLen(S.tap)} pilot: the screw cuts its own thread (no fit).` : D.head === 'insert' ? `A ${fmtLen(S.ins)} hole for the insert (${fmtLen(S.insL)} long), plus the printer fit.` : `${fmtLen(S.clear)} clearance${D.head === 'bore' ? `, head ${fmtLen(S.head)} × ${fmtLen(S.headH)} deep` : D.head === 'sink' ? `, countersunk to ${fmtLen(S.sink)}` : ''}, plus the printer fit.`; }
   setLen('prFit', prefs.fit);
   { const J = st.joint, D = jointDims({ d: J.d, g: J.g, h: J.h }); document.querySelectorAll('#jKind button').forEach(b => b.classList.toggle('on', b.dataset.v === J.jt)); setLen('jD', J.d); setLen('jH', J.h); setLen('jG', J.g); $('jHL').hidden = J.jt !== 'hinge';
     $('jNote').textContent = J.jt === 'hinge' ? `Three knuckles ${fmtLen(D.kl)} long, pin Ø${fmtLen(D.pin)}.${D.kl < 3 ? ' Short knuckles: make it longer.' : ''}` : J.jt === 'ball' ? `Socket ${fmtLen(2 * D.ro)} across, open 45° toward its neck.` : `Rings Ø${fmtLen(2 * (D.R + D.t / 2))}, ${fmtLen(D.t)} thick, ${fmtLen(D.pitch)} apart.`; }
@@ -588,8 +589,47 @@ export const ABOUT_LINKS = [
 const CREDITS = [['three.js', 'MIT', 'https://threejs.org'], ['Manifold', 'Apache 2.0', 'https://github.com/elalish/manifold'], ['three-mesh-bvh', 'MIT', 'https://github.com/gkjohnson/three-mesh-bvh'],
   ['three-bvh-csg', 'MIT', 'https://github.com/gkjohnson/three-bvh-csg'], ['opentype.js', 'MIT', 'https://opentype.js.org'], ['Google Fonts', 'SIL Open Font License 1.1', 'https://fonts.google.com']];
 const linkTo = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+/* Options: graphics card and smoothing (the renderer reads them at the next start), resolution, texture threads and
+   Light preview (at once), and, in the Windows app, the memory big models may use (desktop/main.js, at the next start) */
+const desk = () => window.lloydDesktop || null;
+let deskInfo = null, needRestart = false;
+async function showOptions() {
+  const T = threadInfo(); deskInfo = desk() && desk().info ? await desk().info().catch(() => null) : null;
+  $('opThreads').innerHTML = `<option value="0">Automatic (${T.auto})</option>` + Array.from({ length: Math.max(1, T.cores) }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+  const total = deskInfo ? deskInfo.totalMB : 0, sizes = [1, 2, 3, 4].filter(g => g * 1024 <= total * 0.75); // a window's share can't pass about 4 GB (the engine's limit)
+  $('opMem').innerHTML = '<option value="0">Automatic</option>' + sizes.map(g => `<option value="${g * 1024}">${g} GB</option>`).join('');
+  $('opMem').disabled = !deskInfo; setVal('opMem', String(deskInfo && deskInfo.settings && deskInfo.settings.memoryMB || 0));
+  $('opMemNote').textContent = deskInfo ? `This computer has ${Math.round(total / 1024)} GB of memory and ${T.cores} processor threads. Each window and each texture thread can use up to about 4 GB; lower it if the computer runs short.` : `In a browser, the browser decides the memory; the Windows app can be given more. This computer has ${T.cores} processor threads.`;
+  setVal('opGpu', prefs.gpu); setVal('opRes', String(prefs.res)); $('opAa').checked = prefs.aa; setVal('opThreads', String(prefs.threads)); $('opLight').checked = prefs.light;
+  const g = gfxInfo(); $('opCard').textContent = `Drawing with: ${g.card || 'unknown'}.`;
+  $('opRestart').hidden = !needRestart; $('options').showModal();
+}
+function bindOptions() {
+  const later = () => { needRestart = true; $('opRestart').hidden = false; $('opRestart').textContent = desk() ? 'Restart now' : 'Reload now'; };
+  $('opGpu').onchange = async () => { prefs.gpu = $('opGpu').value; emit('prefs'); if (desk() && desk().setSettings) await desk().setSettings({ ...(deskInfo && deskInfo.settings), gpu: prefs.gpu }); later(); };
+  $('opAa').onchange = () => { prefs.aa = $('opAa').checked; emit('prefs'); later(); };
+  $('opRes').onchange = () => { prefs.res = +$('opRes').value; emit('prefs'); applyRes(); };
+  $('opThreads').onchange = () => { prefs.threads = +$('opThreads').value; emit('prefs'); setThreads(prefs.threads); };
+  $('opLight').onchange = () => { prefs.light = $('opLight').checked; emit('prefs'); };
+  $('opMem').onchange = async () => { if (!desk() || !desk().setSettings) return; await desk().setSettings({ ...(deskInfo && deskInfo.settings), gpu: prefs.gpu, memoryMB: +$('opMem').value }); later(); };
+  $('opRestart').onclick = async () => { saveProjectSilently(); if (desk() && desk().restart) desk().restart(); else location.reload(); };
+}
+const saveProjectSilently = () => emit('changed'); // the autosave keeps the model across the restart
+/* updates (Windows app): it downloads a new version in the background and says so; Restart now installs it (closing the
+   app does too) */
+export function bindUpdates() {
+  const d = desk(); if (!d || !d.onUpdate) return;
+  const show = m => {
+    if (!m) return;
+    if (m.state === 'downloading' && !m.percent) toast(`Downloading Lloyd3D ${m.version || ''} in the background…`);
+    if (m.state === 'ready') { $('updT').textContent = `Lloyd3D ${m.version} is ready to install.`; $('updBar').hidden = false; }
+  };
+  d.onUpdate(show); if (d.updateState) d.updateState().then(show).catch(() => {});
+  $('updGo').onclick = () => { emit('changed'); d.installUpdate(); };
+}
 function showAbout() {
   $('aboutVer').textContent = 'v' + APP_VERSION + (window.lloydDesktop ? ' for Windows' : '');
+  if (desk() && desk().info) desk().info().then(i => { if (i && i.version) $('aboutVer').textContent = `v${i.version} for Windows`; }).catch(() => {});
   $('aboutLinks').innerHTML = ABOUT_LINKS.map(l => `<li>${linkTo(l.url, l.name)}${l.note ? ` <span class="hint">${esc(l.note)}</span>` : ''}</li>`).join('');
   $('aboutCredits').innerHTML = CREDITS.map(([n, lic, url]) => `<li>${linkTo(url, n)} <span class="hint">${esc(lic)}</span></li>`).join('');
   $('about').showModal();
@@ -783,6 +823,10 @@ export function bindPanel() {
   };
   ['soM', 'soHead', 'soD', 'soH', 'soAx'].forEach(id => $(id).onchange = soIn);
   // drill: the kind of hole, and each kind's settings
+  $('dPk').innerHTML = PUCKS.map((q, i) => `<option value="${i}">${q.name}: Ø${q.d} × ${q.h} mm</option>`).join('') + '<option value="custom">Custom</option>';
+  $('dPk').onchange = () => { const q = PUCKS[+$('dPk').value]; if (q) { st.drill.puck = { ...st.drill.puck, d: q.d, h: q.h }; } syncPanel(); emit('ui'); };
+  const puckIn = () => { const P = st.drill.puck, d = lenField('dPkD', P.d), h = lenField('dPkH', P.h), w = lenField('dPkW', P.wig); st.drill.puck = { d: d >= 5 ? d : P.d, h: h >= 1 ? h : P.h, wig: w >= 0 && w <= 5 ? w : P.wig }; syncPanel(); emit('ui'); };
+  ['dPkD', 'dPkH', 'dPkW'].forEach(id => $(id).onchange = puckIn);
   $('dKind').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.drill.kind = b.dataset.v; syncPanel(); emit('ui'); };
   $('dStyle').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; st.drill.style = b.dataset.v; syncPanel(); emit('ui'); };
   $('dFit').onchange = () => { st.drill.fit = $('dFit').checked; syncPanel(); emit('ui'); };
@@ -832,6 +876,9 @@ export function bindPanel() {
   $('fontLicClose').onclick = () => $('fontLic').close();
   // About: Joshua's links (ABOUT_LINKS) and what Lloyd3D is built with
   $('aboutBtn').onclick = () => { openMenu(false); showAbout(); };
+  $('optsBtn').onclick = () => { openMenu(false); showOptions(); };
+  $('opClose').onclick = () => $('options').close();
+  bindOptions(); bindUpdates();
   $('aboutClose').onclick = () => $('about').close();
   $('aboutFonts').onclick = () => { $('about').close(); $('fontLicBtn').onclick(); };
   $('addMode').onclick = () => { st.hole = false; syncPanel(); };

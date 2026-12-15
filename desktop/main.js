@@ -1,8 +1,20 @@
 // Lloyd3D desktop (Electron): the same app page in its own window, with files saved straight to disk through a Save
 // dialog (preload.js gives the page window.lloydDesktop.save) and no browser around it.
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('node:path');
+const os = require('node:os');
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
+
+/* Options the page sets (Options panel, desktop part): memory for big models (the page's JavaScript heap, MB) and
+   which graphics card to use. Both apply when the app starts, so they are read here, before it is ready. */
+const SETTINGS = path.join(app.getPath('userData'), 'settings.json');
+let settings = {};
+try { settings = JSON.parse(fsSync.readFileSync(SETTINGS, 'utf8')) || {}; } catch (e) { settings = {}; }
+if (settings.memoryMB >= 1024) app.commandLine.appendSwitch('js-flags', `--max-old-space-size=${Math.round(settings.memoryMB)}`);
+if (settings.gpu === 'high') app.commandLine.appendSwitch('force_high_performance_gpu');
+else if (settings.gpu === 'low') app.commandLine.appendSwitch('force_low_power_gpu');
 
 let lastDir = null; // the folder of the last save, offered again next time
 
@@ -36,8 +48,29 @@ ipcMain.handle('lloyd:save', async (e, name, bytes) => {
   return r.filePath;
 });
 
+ipcMain.handle('lloyd:info', () => ({ version: app.getVersion(), settings, totalMB: Math.round(os.totalmem() / 1048576), cores: os.cpus().length, packaged: app.isPackaged }));
+ipcMain.handle('lloyd:settings', async (e, s) => { settings = { ...settings, ...s }; await fs.writeFile(SETTINGS, JSON.stringify(settings, null, 1)); return settings; });
+ipcMain.handle('lloyd:restart', () => { app.relaunch(); app.exit(0); });
+
+/* updates: the installed app checks the GitHub releases when it starts and every few hours, downloads a newer
+   version in the background and installs it when the app closes (or straight away from the page's Restart button) */
+let updateState = null;
+const tell = m => { updateState = m; for (const w of BrowserWindow.getAllWindows()) w.webContents.send('lloyd:update', m); };
+function setupUpdates() {
+  if (!app.isPackaged) return; // running from the source: nothing to update
+  autoUpdater.autoDownload = true; autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-available', i => tell({ state: 'downloading', version: i.version }));
+  autoUpdater.on('download-progress', p => tell({ state: 'downloading', version: updateState && updateState.version, percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', i => tell({ state: 'ready', version: i.version }));
+  autoUpdater.on('error', e => tell({ state: 'error', message: String(e && e.message || e).slice(0, 200) }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check(); setInterval(check, 4 * 3600e3);
+}
+ipcMain.handle('lloyd:update:state', () => updateState);
+ipcMain.handle('lloyd:update:install', () => { if (updateState && updateState.state === 'ready') autoUpdater.quitAndInstall(false, true); });
+
 app.whenReady().then(() => {
-  createWindow();
+  createWindow(); setupUpdates();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

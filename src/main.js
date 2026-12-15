@@ -98,7 +98,7 @@ async function start(hot) {
   const d = validDoc(hot) ? hot : io.loadSaved() || empty();
   await io.loadSavedMeshes(d); // imported meshes come back from the browser's database before the first draw
   replaceDoc(d);
-  io.loadPrefs(TOOLS.map(t => t.id)); geomEngine.setFit(prefs.fit); geomEngine.warmWorkers(); // a texture worker ready before the first texture
+  io.loadPrefs(TOOLS.map(t => t.id)); geomEngine.setFit(prefs.fit); geomEngine.setThreads(prefs.threads); geomEngine.warmWorkers(); view.applyRes(); st.texLight = prefs.light; // the options, and a texture worker ready before the first texture
   if (matchMedia('(pointer:coarse)').matches) { st.cursorMode = true; document.getElementById('coarse').hidden = false; }
   ui.buildBar(); ui.buildPalette(); ui.bindPanel(); bindInput(); camera.resize(); refresh(); camera.applyFlyCam(); ui.syncPanel();
   if (validDoc(hot)) document.getElementById('start').hidden = true; else ui.showStart(); // the start menu first (not on a live code update)
@@ -110,7 +110,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, walker, fly, heldKeys: () => [...keys], compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, makeObj: io.makeObj, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, walker, fly, heldKeys: () => [...keys], threadInfo: geomEngine.threadInfo, gfxInfo: view.gfxInfo, bindUpdatesForCheck: ui.bindUpdates, compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, makeObj: io.makeObj, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
   useSample: () => { replaceDoc(sample()); refresh(); }, // checks start from the sample, as before the start menu

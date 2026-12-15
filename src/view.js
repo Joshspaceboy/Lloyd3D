@@ -2,7 +2,7 @@
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
 import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics } from './model.js';
-import { st, oc, prefs } from './state.js';
+import { st, oc, prefs, PREFS_KEY } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, thinGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
@@ -12,8 +12,13 @@ import { emit } from './events.js';
 const V3 = THREE.Vector3;
 
 export const canvas = document.getElementById('view');
-export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, logarithmicDepthBuffer: true });
+// the renderer is made before the options load, so it reads the two that shape it (graphics card, smoothing) itself
+const gfx = (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY) || 'null') || {}; } catch (e) { return {}; } })();
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: gfx.aa !== false, alpha: true, logarithmicDepthBuffer: true, powerPreference: gfx.gpu === 'high' ? 'high-performance' : gfx.gpu === 'low' ? 'low-power' : 'default' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// Options' resolution: fewer pixels drawn (0.5–1 of the screen's), for a smoother frame on a slow graphics card
+export function applyRes() { renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * (prefs.res || 1)); renderer.setSize(canvas.clientWidth, canvas.clientHeight, false); }
+export const gfxInfo = () => { const gl = renderer.getContext(), d = gl.getExtension('WEBGL_debug_renderer_info'); return { card: d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), aa: gfx.aa !== false, gpu: gfx.gpu || 'auto' }; };
 export const scene = new THREE.Scene();
 export const persp = new THREE.PerspectiveCamera(70, 1, 0.05, 50000);
 persp.rotation.order = 'YXZ';
