@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage } from './model.js';
+import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { fontChoices, licences, OFL } from './text.js';
 import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker } from './state.js';
@@ -7,14 +7,14 @@ import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel, rotToPrinter, rotFromPrinter } from './units.js';
-import { canvas, overhangCount, invalidateGrid, matFor, previewSlot } from './view.js';
+import { canvas, overhangCount, invalidateGrid, matFor, previewSlot, wantPic } from './view.js';
 import { setView, setScale, stepOrtho } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
 import { exportFiles, saveProject, saveSelection, parseProject, bakedMesh, splitHalves } from './io.js';
 import { makeMixer } from './mixer.js';
-import { PATTERNS, PIXELED, patternIndex, pixelOf } from './paint.js';
+import { PATTERNS, PIXELED, patternIndex, pixelOf, imageGrid, picColours } from './paint.js';
 import { emit, on } from './events.js';
 import { CURVES, PROFILES, threadDefaults } from './curves.js';
 import { SURFS, CAPS } from './surfaces.js';
@@ -484,6 +484,7 @@ export function syncWarn() {
 /* paint tools: fill mode, brush and spray settings, and the texture creator (pattern preview and saved patterns) */
 const slotOpts = () => doc.palette.map((c, i) => `<option value="${i}" style="background:${c}">Slot ${i + 1}</option>`).join('');
 function drawPattern(cv, pat) {
+  if (pat.type === 'image') return drawImagePattern(cv, pat);
   const g = cv.getContext('2d'), W = cv.width, H = cv.height, img = g.createImageData(W, H), mmPerPx = pat.size * 5 / W;
   const cols = pat.slots.map(s => [1, 3, 5].map(i => parseInt((hexOk(doc.palette[s]) ? doc.palette[s] : '#999999').slice(i, i + 2), 16)));
   const a = (pat.angle || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
@@ -493,12 +494,24 @@ function drawPattern(cv, pat) {
   }
   g.putImageData(img, 0, 0);
 }
+// an image pattern's preview: the picture as it prints, each pixel in its slot colour (see-through: checks)
+function drawImagePattern(cv, pat) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height; g.clearRect(0, 0, W, H); wantPic(pat.img);
+  const gr = imageGrid(pat, { pics, palette: doc.palette }); if (!gr) { g.fillStyle = '#222'; g.fillRect(0, 0, W, H); return; }
+  const s = Math.min(W / gr.gw, H / gr.gh), ox = (W - gr.gw * s) / 2, oy = (H - gr.gh * s) / 2;
+  for (let y = 0; y < gr.gh; y++) for (let x = 0; x < gr.gw; x++) {
+    const k = gr.idx[y * gr.gw + x]; g.fillStyle = k < 0 ? ((x + y) & 1 ? '#3a3f47' : '#2a2e35') : doc.palette[pat.slots[k]] || '#999';
+    g.fillRect(ox + x * s, oy + y * s, Math.ceil(s), Math.ceil(s));
+  }
+}
 let patKey = '', savedKey = '';
 function syncPaintPanel() {
   $('fillOnly').classList.toggle('on', !st.paint.over); $('fillOver').classList.toggle('on', st.paint.over);
   setLen('brD', st.paint.r * 2); setVal('spDen', Math.round(st.paint.density * 100)); setLen('spDot', st.paint.dot);
   const P = st.pattern; setVal('ptType', P.type); setLen('ptSize', P.size); $('ptPxRow').hidden = !PIXELED.includes(P.type); setLen('ptPx', pixelOf(P)); setVal('ptAng', P.angle); setVal('ptN', String(P.slots.length));
-  const key = JSON.stringify([P, doc.palette]);
+  $('ptPicF').hidden = P.type !== 'image'; $('ptDither').checked = !!P.dither;
+  if (P.type === 'image') { const keys = [...images.keys()], ik = keys.join() + P.img; if ($('ptPics').dataset.k !== ik) { $('ptPics').dataset.k = ik; $('ptPics').innerHTML = keys.map(k => `<button class="${k === P.img ? 'on' : ''}" data-k="${k}" title="${esc(images.get(k).name)}" aria-label="${esc(images.get(k).name)}" style="background-image:url(${images.get(k).url})"></button>`).join('') || '<p class="hint">No pictures yet: add one.</p>'; } }
+  const key = JSON.stringify([P, doc.palette, P.img ? pics.has(P.img) : 0]);
   if (key !== patKey) {
     patKey = key;
     $('ptCols').innerHTML = P.slots.map((s, i) => `<select class="inp" id="ptC${i}" aria-label="Pattern colour ${i + 1}" style="background:${doc.palette[s]};color:#fff;text-shadow:0 0 3px #000">${slotOpts()}</select>`).join('');
@@ -748,7 +761,24 @@ export function bindPanel() {
   $('spDen').onchange = () => { const v = num('spDen'); if (v > 0 && v <= 100) st.paint.density = v / 100; syncPanel(); };
   $('spDot').onchange = () => { const v = lenField('spDot', st.paint.dot); if (v >= 0.2) st.paint.dot = v; syncPanel(); };
   $('ptType').innerHTML = PATTERNS.map(t => `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join('');
-  $('ptType').onchange = e => { const { px, ...rest } = st.pattern; st.pattern = { ...rest, type: e.target.value }; syncPanel(); }; // detail goes back to the new type's default
+  $('ptType').onchange = e => { // detail goes back to the new type's default; a picture starts 40 mm wide, with the newest picture
+    const { px, ...rest } = st.pattern, t = e.target.value; st.pattern = { ...rest, type: t };
+    if (t === 'image') { st.pattern.size = Math.max(st.pattern.size, 40); if (!images.has(st.pattern.img) && images.size) st.pattern.img = [...images.keys()].at(-1); }
+    syncPanel();
+  };
+  $('ptPics').onclick = e => { const b = e.target.closest('button[data-k]'); if (b) { st.pattern = { ...st.pattern, img: b.dataset.k }; syncPanel(); emit('ui'); } };
+  $('ptPicAdd').onclick = () => $('ptPicFile').click();
+  $('ptPicFile').onchange = async () => {
+    const f = $('ptPicFile').files[0]; $('ptPicFile').value = ''; if (!f) return;
+    try { const r = await readPicture(f); st.pattern = { ...st.pattern, img: addImage(r.name, r.data, r.pw, r.ph) }; syncPanel(); emit('ui'); toast(`${f.name} ready: pick its colours, then click a face`); }
+    catch (e) { toast(`${f.name} couldn't be read as a picture`); }
+  };
+  $('ptPicCols').onclick = () => {
+    const pic = pics.get(st.pattern.img); if (!pic) { wantPic(st.pattern.img); return toast('The picture is still loading: try again in a moment'); }
+    st.pattern = { ...st.pattern, slots: picColours(pic, doc.palette, st.pattern.slots.length) }; syncPanel(); emit('ui');
+  };
+  $('ptDither').onchange = e => { st.pattern = { ...st.pattern, dither: e.target.checked }; syncPanel(); };
+  on('redraw', () => { if (st.pattern.type === 'image' && st.pattern.img && pics.has(st.pattern.img) && !patKey.endsWith('true]')) syncPanel(); }); // the picture finished decoding
   $('ptPx').onchange = () => { const v = lenField('ptPx', pixelOf(st.pattern)); if (v >= 0.2) st.pattern = { ...st.pattern, px: v }; syncPanel(); };
   $('ptSize').onchange = () => { const v = lenField('ptSize', st.pattern.size); if (v >= 0.5) st.pattern = { ...st.pattern, size: v }; syncPanel(); };
   $('ptAng').onchange = () => { const v = num('ptAng'); if (v !== null) st.pattern = { ...st.pattern, angle: v }; syncPanel(); };

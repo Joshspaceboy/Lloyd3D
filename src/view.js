@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys } from './model.js';
+import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics } from './model.js';
 import { st, oc, prefs } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
@@ -74,7 +74,8 @@ const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness:
 // painted surfaces are kept (paint.js), so a stroke in progress only works near its newest piece (paintLive)
 const painted = new Map();     // part id -> { key, S (the painted surface), geo, n (layers painted), pts (points of the last) }
 const paintMeshes = new Map(); // part id -> its drawn painted mesh
-const paintKey = (p, c) => c.key + JSON.stringify([p.paint, p.color]);
+// image patterns also hang on their picture being decoded and on the palette (the picture is matched to slot colours)
+const paintKey = (p, c) => c.key + JSON.stringify([p.paint, p.color, p.paint.some(L => L.pat && L.pat.img) ? [p.paint.map(L => L.pat && L.pat.img ? pics.has(L.pat.img) : 0), doc.palette] : 0]);
 /* vertex colours from a slot per triangle. Written into the geometry's colour buffer in place when it has one (and
    only when the palette or the slots changed): replacing the attribute instead would leave the old one's buffer on
    the graphics card, and doing that on every redraw filled graphics memory until the browser's GPU process crashed. */
@@ -93,7 +94,7 @@ function paintedOf(p, c) {
   const key = paintKey(p, c), old = painted.get(p.id);
   if (old && old.key === key) { colourGeo(old, false); return old; } // only redone if the palette changed
   if (old) old.geo.dispose();
-  const r = paintMesh(c.geo, p, c.slots), last = p.paint.at(-1), e = { key, S: r.surface, geo: r.geo, n: p.paint.length, pts: last.pts ? last.pts.length : 0 };
+  const r = paintMesh(c.geo, p, c.slots, { pics, palette: doc.palette }), last = p.paint.at(-1), e = { key, S: r.surface, geo: r.geo, n: p.paint.length, pts: last.pts ? last.pts.length : 0 };
   colourGeo(e); painted.set(p.id, e); return e;
 }
 // a brush or spray stroke on part pid grew: split and recolour near its newest points only
@@ -107,6 +108,12 @@ export function paintLive(pid) {
 }
 // the slots a painted part shows (tests and the inspector)
 export const paintedSlots = pid => { const e = painted.get(pid); return e ? [...new Set(e.S.col)].sort((a, b) => a - b) : []; };
+// the slot of the painted triangle whose middle is nearest world point w (for checks)
+export const paintedSlotNear = (pid, w) => {
+  const e = painted.get(pid); if (!e) return null; let best = -1, bd = Infinity;
+  e.S.T.forEach((t, i) => { const d = Math.hypot(...[0, 1, 2].map(j => (e.S.W[t[0]][j] + e.S.W[t[1]][j] + e.S.W[t[2]][j]) / 3 - w[j])); if (d < bd) { bd = d; best = i; } });
+  return e.S.col[best];
+};
 // the filament slot under a hit (fi = triangle of the part's unpainted surface, w = world point), for the colour picker
 export function slotAt(pid, fi, w) {
   const e = painted.get(pid), p = doc.parts.find(q => q.id === pid); if (!p) return null;
@@ -147,6 +154,7 @@ export function rebuild() {
       // a smooth blend waits while something is being dragged or scaled (it takes a moment to work out): sharp seams
       // until you let go
       if (p.tex) wantGreys(p);
+      if (p.paint) for (const L of p.paint) if (L.pat && L.pat.img) wantPic(L.pat.img);
       const c = solidGeo(p, cuttersOf(p, holes), st.drag || st.scaling ? [] : blendPartners(p, holes), st.texLight, true), pe = p.paint && p.paint.length ? paintedOf(p, c) : null;
       // the aim always hits the unpainted surface (searched with a bounding-volume tree); a painted part draws its
       // painted surface on top, which can then change while you paint without the aim needing a new tree
@@ -366,20 +374,21 @@ export function wallHit(R) {
 /* picture textures: each picture decoded to grey once (model.greys), at most 512 pixels across; see-through pixels
    count as black (low). The part draws without that layer until it is ready, then everything redraws. */
 const decoding = new Set();
-function wantGreys(p) {
-  for (const L of p.tex) {
-    const k = L.img; if (!k || greys.has(k) || decoding.has(k) || !images.has(k)) continue; decoding.add(k);
-    const im = new Image();
-    im.onload = () => {
-      const s = Math.min(1, 512 / Math.max(im.naturalWidth || 1, im.naturalHeight || 1)), w = Math.max(1, Math.round((im.naturalWidth || 1) * s)), h = Math.max(1, Math.round((im.naturalHeight || 1) * s));
-      const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
-      const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
-      for (let i = 0; i < w * h; i++) g[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255 * (d[i * 4 + 3] / 255);
-      greys.set(k, { w, h, g }); decoding.delete(k); emit('redraw');
-    };
-    im.onerror = () => decoding.delete(k);
-    im.src = images.get(k).url;
-  }
+function wantGreys(p) { for (const L of p.tex) if (L.img && !greys.has(L.img)) decodePic(L.img); }
+// image patterns (paint.js) use the same pictures in colour (model.pics), decoded by the same pass
+export function wantPic(k) { if (k && !pics.has(k)) decodePic(k); }
+function decodePic(k) {
+  if (decoding.has(k) || !images.has(k)) return; decoding.add(k);
+  const im = new Image();
+  im.onload = () => {
+    const s = Math.min(1, 512 / Math.max(im.naturalWidth || 1, im.naturalHeight || 1)), w = Math.max(1, Math.round((im.naturalWidth || 1) * s)), h = Math.max(1, Math.round((im.naturalHeight || 1) * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) g[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255 * (d[i * 4 + 3] / 255);
+    greys.set(k, { w, h, g }); pics.set(k, { w, h, rgba: new Uint8Array(d.buffer.slice(0)) }); decoding.delete(k); emit('redraw');
+  };
+  im.onerror = () => decoding.delete(k);
+  im.src = images.get(k).url;
 }
 
 /* reference images (doc.refs): pictures pinned in the world to trace over, see-through, with a thin frame; the aim

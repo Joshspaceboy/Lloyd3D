@@ -11,7 +11,7 @@ export const DEF_PAL = ['#ff7a1a', '#1d1d20', '#f4f1ea', '#e23b2e', '#1f6fe0', '
   '#7b3fc4', '#f28cb8', '#7a4a2a', '#c9a227', '#a7d8f0', '#3a5a40', '#00a3a3', '#d9d0bd'];
 export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
 
-// patterns: saved texture-creator patterns { type, slots, size, angle } (see paint.js)
+// patterns: saved texture-creator patterns { type, slots, size, angle, px?, img?, dither? } (see paint.js)
 // texPresets: saved 3D texture presets { name, type, ...its settings, optional cols } (see texture.js TEX_PRESETS)
 /* refs: reference images, pictures pinned in the world to trace over (never printed). Each { id, img (key in the
    image library), name, face 'top' | 'front' | 'side' (which view it faces: lying on the plate, or upright facing
@@ -62,10 +62,14 @@ export function loadMeshesJson(o) { for (const [k, m] of Object.entries(o || {})
 export const images = new Map();
 const strHash = s => { let h = 0x811c9dc5; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 export function addImage(name, url, pw, ph) { const key = 'i' + strHash(url) + url.length.toString(36); if (!images.has(key)) images.set(key, { name, url, pw, ph }); return key; }
-// the pictures in use: reference images', picture textures' (parts' tex layers with img) and saved presets'
-export const imageKeys = (refs, parts = [], presets = []) => [...new Set([...(refs || []).map(r => r.img), ...parts.flatMap(p => (p.tex || []).map(L => L.img)), ...(presets || []).map(q => q.img)].filter(k => k && images.has(k)))];
+// the pictures in use: reference images', picture textures' (parts' tex layers with img), saved presets', image
+// patterns' (paint layers with pat.img) and saved patterns'
+export const imageKeys = (refs, parts = [], presets = [], patterns = []) => [...new Set([...(refs || []).map(r => r.img), ...parts.flatMap(p => (p.tex || []).map(L => L.img)), ...(presets || []).map(q => q.img),
+  ...parts.flatMap(p => (p.paint || []).map(L => L.pat && L.pat.img)), ...(patterns || []).map(q => q.img)].filter(k => k && images.has(k)))];
 // picture textures' pictures decoded to grey (key -> { w, h, g: 0–1 per pixel, rows from the top }), made by view.js
 export const greys = new Map();
+// image patterns' pictures decoded to colour (key -> { w, h, rgba: 4 bytes per pixel, rows from the top }), made by view.js
+export const pics = new Map();
 export function imagesJson(keys) { const o = {}; keys.forEach(k => { const m = images.get(k); if (m) o[k] = m; }); return o; }
 export function loadImagesJson(o) { for (const [k, m] of Object.entries(o || {})) if (!images.has(k) && m && typeof m.url === 'string' && m.url.startsWith('data:image/')) images.set(k, { name: m.name, url: m.url, pw: m.pw, ph: m.ph }); }
 // a reference image's frame in the world: centre c, unit vectors right (u), up (v) and facing (n) as arrays

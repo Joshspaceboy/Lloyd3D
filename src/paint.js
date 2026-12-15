@@ -12,6 +12,11 @@
 //   { t: 'stroke', pts, r, slot }           Brush: everything within r of the stroke line
 //   { t: 'spray', pts, r, slot, density, dot, seed }  Spray: dots of size `dot`, denser towards the stroke line
 //   { t: 'pattern', at, pat, over, whole }  Pattern on the face at `at`, or the whole part; pat = { type, slots, size, angle, px }
+//                                           Type image (pat.img = key in the image library, pat.dither): a picture size mm
+//                                           wide in square pixels px across, each pixel the nearest of pat.slots' colours;
+//                                           on a face it is centred where you clicked, reading the right way up; on the
+//                                           whole part (or a curved face) each side gets it, centred. paintMesh's env
+//                                           brings the decoded pictures (pics) and the palette.
 //                                           A flat face takes the pattern square on; the whole part, or a curved face, is
 //                                           box-mapped: each triangle takes it from the side (x, y or z) it faces most
 // (Bucket "over everything" doesn't add a layer: it sets p.color and clears the paint.)
@@ -32,10 +37,10 @@ function vnoise(x, y, z, s) {
 // stripes and checks on their bands, speckle on a grid of cells, and dots and camo drawn in square pixels.
 // pat.px (Detail) is the pixel size in mm for dots and camo: big pixels are blocky, small ones round (default size/6 and
 // size/3); it is rounded so a whole number of pixels fits in each dot's cell.
-export const PATTERNS = ['stripes', 'checks', 'dots', 'speckle', 'camo'];
-export const PIXELED = ['dots', 'camo'];
+export const PATTERNS = ['stripes', 'checks', 'dots', 'speckle', 'camo', 'image'];
+export const PIXELED = ['dots', 'camo', 'image'];
 const DOT_R = 0.32; // a dot's radius, as a share of the dot spacing
-export const pixelOf = pat => { const s = Math.max(0.5, pat.size), want = Math.max(0.2, pat.px || (pat.type === 'dots' ? s / 6 : s / 3)); return pat.type === 'dots' ? s / Math.max(1, Math.round(s / want)) : want; };
+export const pixelOf = pat => { const s = Math.max(0.5, pat.size), want = Math.max(0.2, pat.px || (pat.type === 'dots' ? s / 6 : pat.type === 'image' ? 0.4 : s / 3)); return pat.type === 'dots' ? s / Math.max(1, Math.round(s / want)) : want; };
 const cellOf = pat => { const s = Math.max(0.5, pat.size); return pat.type === 'speckle' ? s / 2 : PIXELED.includes(pat.type) ? pixelOf(pat) : s; };
 export function patternIndex(pat, x, y, z) {
   const k = pat.slots.length, c = cellOf(pat), X = x / c, Y = y / c, Z = z / c;
@@ -54,8 +59,59 @@ export function patternIndex(pat, x, y, z) {
     default: return mod(Math.floor(X), k); // stripes
   }
 }
+/* image textures: the picture box-filtered down to the pixel grid, then each pixel matched to the nearest slot colour
+   (a weighted RGB distance), optionally dithered (Floyd–Steinberg, so in-between shades become a mix of dots); pixels
+   mostly see-through stay unpainted (-1). Kept for the newest 24 pictures and settings. */
+const grids = new Map();
+const hexRgb = h => { const v = parseInt(String(h).replace('#', ''), 16) || 0; return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
+const rgbDist = (a, b) => { const r = (a[0] + b[0]) / 2, d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2]; return (2 + r / 256) * d0 * d0 + 4 * d1 * d1 + (2 + (255 - r) / 256) * d2 * d2; };
+export function imageGrid(pat, env) {
+  const pic = env && env.pics && env.pics.get(pat.img); if (!pic || !env.palette) return null;
+  const c = pixelOf(pat), gw = Math.max(1, Math.min(2000, Math.round(pat.size / c))), gh = Math.max(1, Math.min(2000, Math.round(pat.size * pic.h / pic.w / c)));
+  const cols = pat.slots.map(s => hexRgb(env.palette[s] || '#888888')), key = JSON.stringify([pat.img, gw, gh, cols, !!pat.dither]);
+  let g = grids.get(key); if (g) return g;
+  const acc = new Float32Array(gw * gh * 4), n = new Float32Array(gw * gh);
+  for (let y = 0; y < pic.h; y++) for (let x = 0; x < pic.w; x++) { // box filter (or nearest, when the grid is finer than the picture)
+    const k = (y * pic.w + x) * 4, i = Math.min(gh - 1, Math.floor(y * gh / pic.h)) * gw + Math.min(gw - 1, Math.floor(x * gw / pic.w));
+    acc[i * 4] += pic.rgba[k]; acc[i * 4 + 1] += pic.rgba[k + 1]; acc[i * 4 + 2] += pic.rgba[k + 2]; acc[i * 4 + 3] += pic.rgba[k + 3]; n[i]++;
+  }
+  for (let i = 0; i < gw * gh; i++) if (!n[i]) { const x = i % gw, y = (i / gw) | 0, k = (Math.min(pic.h - 1, Math.floor((y + 0.5) * pic.h / gh)) * pic.w + Math.min(pic.w - 1, Math.floor((x + 0.5) * pic.w / gw))) * 4; acc.set([pic.rgba[k], pic.rgba[k + 1], pic.rgba[k + 2], pic.rgba[k + 3]], i * 4); n[i] = 1; }
+  const idx = new Int8Array(gw * gh), px = new Float32Array(gw * gh * 3);
+  for (let i = 0; i < gw * gh; i++) for (let j = 0; j < 3; j++) px[i * 3 + j] = acc[i * 4 + j] / n[i];
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = y * gw + x; if (acc[i * 4 + 3] / n[i] < 128) { idx[i] = -1; continue; }
+    const v = [px[i * 3], px[i * 3 + 1], px[i * 3 + 2]].map(t => Math.max(0, Math.min(255, t)));
+    let best = 0, bd = Infinity; cols.forEach((cl, k) => { const d = rgbDist(v, cl); if (d < bd) { bd = d; best = k; } }); idx[i] = best;
+    if (pat.dither) { const e = v.map((t, j) => t - cols[best][j]); const push = (dx, dy, w) => { const X = x + dx, Y = y + dy; if (X < 0 || X >= gw || Y >= gh) return; const o = (Y * gw + X) * 3; for (let j = 0; j < 3; j++) px[o + j] += e[j] * w; }; push(1, 0, 7 / 16); push(-1, 1, 3 / 16); push(0, 1, 5 / 16); push(1, 1, 1 / 16); }
+  }
+  g = { gw, gh, c, idx }; grids.set(key, g); if (grids.size > 24) grids.delete(grids.keys().next().value);
+  return g;
+}
+// the n palette slots a picture uses most (each solid pixel counted for its nearest slot colour), most used first
+export function picColours(pic, palette, n) {
+  const cols = palette.map(hexRgb), count = new Array(cols.length).fill(0), step = Math.max(1, Math.floor(pic.w * pic.h / 40000));
+  for (let i = 0; i < pic.w * pic.h; i += step) {
+    if (pic.rgba[i * 4 + 3] < 128) continue; const v = [pic.rgba[i * 4], pic.rgba[i * 4 + 1], pic.rgba[i * 4 + 2]];
+    let best = 0, bd = Infinity; cols.forEach((c, k) => { const d = rgbDist(v, c); if (d < bd) { bd = d; best = k; } }); count[best]++;
+  }
+  const order = count.map((c, k) => [c, k]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  return order.slice(0, Math.max(1, Math.min(n, cols.length)));
+}
+// image space for a face facing n: right (u) and up (v) as seen from outside, up being the part's +y (or, on a face
+// looking up or down, the printer's +Y), turned by angle degrees; x0, y0 = the picture's left and bottom edges
+function imageFrame(n, angle, centre, W, H) {
+  const up0 = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : n[1] > 0 ? [0, 0, -1] : [0, 0, 1], r = cross(up0, n), L = Math.hypot(...r) || 1, r1 = r.map(v => v / L), u1 = cross(n, r1);
+  const a = (angle || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), u = r1.map((v, i) => ca * v + sa * u1[i]), v = r1.map((x, i) => -sa * x + ca * u1[i]);
+  return { u, v, n, x0: dot(centre, u) - W / 2, y0: dot(centre, v) - H / 2 };
+}
+function imageValue(L, q, n) {
+  const g = L.grid; if (!g) return -1; const f = L.frameFor(n), X = Math.floor((dot(q, f.u) - f.x0) / g.c), Y = Math.floor((dot(q, f.v) - f.y0) / g.c);
+  if (X < 0 || Y < 0 || X >= g.gw || Y >= g.gh) return -1;
+  const k = g.idx[(g.gh - 1 - Y) * g.gw + X]; return k < 0 ? -1 : L.pat.slots[k];
+}
 // the plane families a pattern changes colour on: [direction, spacing, offsets within a spacing]
 function patternPlanes(pat, f) {
+  if (pat.type === 'image') { const c = pixelOf(pat); return [[f.u, c, [fract(f.x0 / c)]], [f.v, c, [fract(f.y0 / c)]]]; }
   const c = cellOf(pat);
   if (pat.type === 'stripes') return [[f.u, c, [0]]];
   if (pat.type === 'dots') return [[f.u, c, [0]], [f.v, c, [0]]];
@@ -93,6 +149,7 @@ function pointValue(L, q, n) {
     const d = strokeNear(q, L); if (d > L.r) return -1;
     const cell = q.map(v => Math.floor(v / L.dot)); return hash3(cell[0], cell[1], cell[2], L.seed) < L.density * (1 - 0.6 * (d / L.r) ** 2) ? L.slot : -1;
   }
+  if (L.t === 'pattern' && L.pat.type === 'image') return imageValue(L, q, n);
   if (L.t === 'pattern') { const f = L.frameFor(n); return L.pat.slots[patternIndex(L.pat, dot(q, f.u), dot(q, f.v), dot(q, f.n))]; }
   return -1;
 }
@@ -132,14 +189,26 @@ function flood(n, nb, seed, ok) { const seen = new Uint8Array(n), out = [seed]; 
 const creased = S => (a, b) => dot(S.baseQ[S.base[a]], S.baseQ[S.base[b]]) > CREASE;
 
 /* layers, ready to use: stroke lines with boxes, pattern frames and regions, and how finely each needs splitting */
-function prepare(S, L0) {
+function prepare(S, L0, env) {
   const L = { ...L0 };
   if (L.pts) {
     const r = L.r || 0, P = L.pts.length > 1 ? L.pts : [L.pts[0], L.pts[0]];
     L.segs = P.slice(1).map((b, i) => { const a = P[i]; return { p: a, q: b, b: [0, 1, 2].map(k => Math.min(a[k], b[k])).concat([0, 1, 2].map(k => Math.max(a[k], b[k]))) }; });
     L.box = [0, 1, 2].map(i => Math.min(...L.pts.map(w => w[i])) - r).concat([0, 1, 2].map(i => Math.max(...L.pts.map(w => w[i])) + r));
   }
-  if (L.t === 'pattern') {
+  if (L.t === 'pattern' && L.pat.type === 'image') {
+    L.grid = imageGrid(L.pat, env); const W = L.grid ? L.grid.gw * L.grid.c : L.pat.size, H = L.grid ? L.grid.gh * L.grid.c : L.pat.size, ang = L.pat.angle || 0;
+    if (!L.whole) {
+      const s = nearest(S, L.at), reg = flood(S.T.length, adjacency(S), s, creased(S)), n0 = S.baseQ[S.base[s]];
+      L.region = new Set(reg.map(i => S.base[i]));
+      if (reg.every(i => dot(S.baseQ[S.base[i]], n0) > 0.9995)) L.frames = [imageFrame(n0, ang, L.at, W, H)]; // a flat face: centred where clicked
+    }
+    if (!L.frames) { // each side of the part, centred on the part's middle
+      const six = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(n => imageFrame(n, ang, [0, 0, 0], W, H));
+      L.frames = six; L.frameFor = n => { const a = axisOf(n); return six[a * 2 + (n[a] < 0 ? 1 : 0)]; };
+    } else L.frameFor = () => L.frames[0];
+    if (!L.grid) L.frames = []; // the picture isn't ready yet: nothing is cut or painted
+  } else if (L.t === 'pattern') {
     const ang = L.pat.angle || 0;
     if (!L.whole) {
       const s = nearest(S, L.at), reg = flood(S.T.length, adjacency(S), s, creased(S)), n0 = S.baseQ[S.base[s]];
@@ -253,7 +322,7 @@ function colourAll(S, layers) {
     if (L.t === 'face') { flood(T.length, nb, seed, (a, b) => cr(a, b) && (L.over || col[b] === sc)).forEach(i => { col[i] = L.slot; }); continue; }
     if (L.t === 'pattern') {
       const ids = L.whole ? T.map((_, i) => i).filter(i => L.over || col[i] === sc) : flood(T.length, nb, seed, (a, b) => L.region.has(S.base[b]) && (L.over || col[b] === sc));
-      ids.forEach(i => { col[i] = pointValue(L, cen[i], S.baseQ[S.base[i]]); });
+      ids.forEach(i => { const v = pointValue(L, cen[i], S.baseQ[S.base[i]]); if (v >= 0) col[i] = v; });
     }
   }
 }
@@ -277,8 +346,8 @@ export function surfaceGeo(S) {
 }
 
 // the whole painted surface of a part from its cut surface: { geo, slots, surface }; baseSlots as buildSurface
-export function paintMesh(srcGeo, p, baseSlots = null) {
-  const S = buildSurface(srcGeo, p, baseSlots), layers = (p.paint || []).map(L => prepare(S, L));
+export function paintMesh(srcGeo, p, baseSlots = null, env = null) {
+  const S = buildSurface(srcGeo, p, baseSlots), layers = (p.paint || []).map(L => prepare(S, L, env));
   if (layers.some(L => L.t === 'pattern')) slicePatterns(S, layers.filter(L => L.t === 'pattern'));
   const strokes = layers.filter(L => L.minEdge < Infinity); if (strokes.length) refine(S, strokes);
   colourAll(S, layers);
