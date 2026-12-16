@@ -1,12 +1,13 @@
 // io: autosave, loading saved work, and export (zip holding a 3MF with colours and an STL).
 import { zipSync } from 'fflate';
 import * as THREE from 'three';
+import { plateOf, plateOffset } from './model.js';
 import { doc, snapshot, validDoc, hexOk, SAVE_VERSION, cuttersOf, blendPartners, clipboardOf, meshes, meshKeys, meshesJson, loadMeshesJson, fonts, fontKeys, fontsJson, loadFontsJson, images, imageKeys, imagesJson, loadImagesJson, pics } from './model.js';
 import { solidGeo, unionGeometries, unionColoured, splitMeshData } from './geom.js';
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
 
-import { prefs, DEFAULT_HOTBAR, PREFS_KEY } from './state.js';
+import { prefs, DEFAULT_HOTBAR, PREFS_KEY, st } from './state.js';
 
 const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'];
 
@@ -74,13 +75,15 @@ export function loadSaved() {
 
 // every solid with its holes cut; painted parts carry a slot per triangle (slots)
 // the solids to print (all of them, or only those in ids), each cut by every hole in the model
+/* with several build plates, "everything" means the plate being worked on, and each part comes back to the middle of
+   its own plate (so it lands on the printer's bed where it sits on its plate) */
 function solidsForExport(ids) {
-  const holes = doc.parts.filter(p => p.kind === 'hole'), only = ids ? new Set(ids) : null;
-  return doc.parts.filter(p => p.kind === 'solid' && (!only || only.has(p.id))).map(p => {
-    const c = solidGeo(p, cuttersOf(p, holes), blendPartners(p, holes)), geo = c.geo;
-    if (p.paint && p.paint.length) { const r = paintMesh(geo, p, c.slots, { pics, palette: doc.palette }); return { slot: p.color, geo: r.geo, slots: r.slots }; }
-    if (c.slots) return { slot: p.color, geo, slots: c.slots }; // an imported mesh's own colours
-    return { slot: p.color, geo };
+  const holes = doc.parts.filter(p => p.kind === 'hole'), only = ids ? new Set(ids) : null, many = doc.plates > 1;
+  return doc.parts.filter(p => p.kind === 'solid' && (only ? only.has(p.id) : !many || plateOf(p) === st.plate)).map(p => {
+    const c = solidGeo(p, cuttersOf(p, holes), blendPartners(p, holes)), o = many ? plateOffset(plateOf(p)) : [0, 0, 0], home = g => o[0] || o[2] ? g.clone().translate(-o[0], 0, -o[2]) : g;
+    if (p.paint && p.paint.length) { const r = paintMesh(c.geo, p, c.slots, { pics, palette: doc.palette }); return { slot: p.color, geo: home(r.geo), slots: r.slots }; }
+    if (c.slots) return { slot: p.color, geo: home(c.geo), slots: c.slots }; // an imported mesh's own colours
+    return { slot: p.color, geo: home(c.geo) };
   });
 }
 /* bake holes into a part: its finished surface (holes cut, blend, texture, twist, bottom chamfer, paint) as a mesh for
@@ -275,18 +278,18 @@ export function makeBundle(ids, pack = 0) {
 export const make3mf = (ids, pack = 0) => { const e = exportItems(ids); return e ? build3mf(e.items, pack) : null; };
 export async function export3mf(ids) {
   const bytes = make3mf(ids, 6); if (!bytes) return emit('toast', 'Nothing to export yet');
-  return saveFile('part.3mf', new Blob([bytes], { type: 'model/3mf' }));
+  return saveFile(!ids && doc.plates > 1 ? `plate-${st.plate + 1}.3mf` : 'part.3mf', new Blob([bytes], { type: 'model/3mf' }));
 }
 // the OBJ on its own
 export const makeObj = ids => { const e = exportItems(ids); return e ? buildObjSolo(e.items) : null; };
 export async function exportObj(ids) {
   const bytes = makeObj(ids); if (!bytes) return emit('toast', 'Nothing to export yet');
-  return saveFile(ids ? 'selection.obj' : 'part.obj', new Blob([bytes], { type: 'model/obj' }));
+  return saveFile(ids ? 'selection.obj' : doc.plates > 1 ? `plate-${st.plate + 1}.obj` : 'part.obj', new Blob([bytes], { type: 'model/obj' }));
 }
 // ids: export only these parts (the selection); otherwise the whole model
 export async function exportFiles(ids) {
   const bytes = makeBundle(ids, 6); if (!bytes) return emit('toast', ids ? 'Select solid parts first, then export the selection' : 'Nothing to export yet');
-  return saveFile(ids ? 'selection-print-files.zip' : 'part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
+  return saveFile(ids ? 'selection-print-files.zip' : doc.plates > 1 ? `plate-${st.plate + 1}-print-files.zip` : 'part-print-files.zip', new Blob([bytes], { type: 'application/zip' }));
 }
 
 /* project files: the whole document as JSON (.lloyd3d.json) */

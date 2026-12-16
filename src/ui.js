@@ -1,5 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
-import { roundable, edgesOfComp, lithoDims } from './model.js';
+import { roundable, edgesOfComp, lithoDims, plateOf, MAX_PLATES } from './model.js';
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { readSvg } from './svg.js';
@@ -54,6 +54,15 @@ export function syncHud() {
   $('hSnap').classList.toggle('on', st.snap); $('hSnap').textContent = st.snap ? 'Snap on' : 'Snap off';
   $('hHole').hidden = !(st.hole && st.tool === 'shape'); $('hHole').classList.add('hole');
   const sy = [st.sym.x && 'X', st.sym.y && 'Y'].filter(Boolean); $('hSym').hidden = !sy.length; $('hSym').textContent = 'Mirror ' + sy.join(' + ');
+  syncPlates();
+}
+// build plates in the HUD: a chip per plate (the one worked on lit), + adds one, Only this hides the others
+let platesKey = '';
+function syncPlates() {
+  const key = [doc.plates, st.plate, st.platesOnly].join(); if (key === platesKey) return; platesKey = key;
+  $('plChips').innerHTML = Array.from({ length: doc.plates }, (_, i) => `<button class="mini plc${i === st.plate ? ' on' : ''}" data-i="${i}" aria-pressed="${i === st.plate}" title="Work on plate ${i + 1}${i === doc.plates - 1 && i ? ' (right-click: remove it if it is empty)' : ''}">${i + 1}</button>`).join('');
+  $('plChips').querySelectorAll('button').forEach(b => { b.onclick = () => ops.setPlate(+b.dataset.i); b.oncontextmenu = e => { e.preventDefault(); if (+b.dataset.i === doc.plates - 1) ops.removePlate(); }; });
+  $('plAdd').disabled = doc.plates >= MAX_PLATES; $('plOnly').checked = st.platesOnly; $('plOnly').parentElement.hidden = doc.plates < 2;
 }
 export function syncView() { VIEWS.forEach(k => $('v' + k).classList.toggle('on', k === st.view && !(k === 'fly' && walker.on))); $('vwalk').classList.toggle('on', st.view === 'fly' && walker.on); }
 
@@ -435,6 +444,9 @@ export function syncPanel() {
     // a cone, torus or capsule pulled out of round (Scale tool) keeps its sizes plus a stretch; say so here
     $('pStretchF').hidden = multi || !p.sc;
     if (p.sc) $('pStretchT').textContent = 'Stretched ' + [0, 2, 1].map((k, i) => p.sc[k] !== 1 ? `×${+p.sc[k].toFixed(3)} along ${p.rot ? 'its own ' : ''}${'XYZ'[i]}` : '').filter(Boolean).join(', ') + '. The sizes above are before the stretch.';
+    { const ps = selIds().map(partById).filter(Boolean), on = new Set(ps.map(plateOf)); // On plate: always offered, New plate makes another
+      $('pPlate').innerHTML = (on.size > 1 ? '<option value="" disabled>Several</option>' : '') + Array.from({ length: doc.plates }, (_, i) => `<option value="${i}">Plate ${i + 1}</option>`).join('') + (doc.plates < MAX_PLATES ? '<option value="new">New plate</option>' : '');
+      $('pPlate').value = on.size > 1 ? '' : String([...on][0] ?? 0); }
     $('pLatF').hidden = selIds().map(partById).some(q => !q || q.kind !== 'solid');
     if (!$('pLatF').hidden) { const L = p.lat; setVal('plK', L ? L.k : 'none'); $('plCell').parentElement.hidden = $('plWall').parentElement.hidden = !L; $('plSeedF').hidden = !L || L.k !== 'voronoi'; if (L) { setLen('plCell', L.cell); setLen('plWall', L.w); }
       $('plLatNote').textContent = !L ? '' : L.k === 'gyroid' ? (p.shell > 0 || p.lamp > 0 ? 'Gyroid openings through the wall.' : 'An open gyroid lattice: light and strong, prints without supports.') + ' Big parts take a few seconds to build.'
@@ -642,6 +654,7 @@ function showWeight() {
   const f = prefs.fil, mats = Object.keys(FILAMENTS);
   $('wtMat').innerHTML = mats.map(k => `<option>${k}</option>`).join('') + (mats.includes(f.mat) ? '' : `<option>${f.mat}</option>`);
   $('wtMat').value = f.mat; $('wtDens').value = f.dens; $('wtDia').value = String(f.dia); $('wtKg').value = f.kg; $('wtInfill').value = f.infill; $('wtWalls').value = f.walls;
+  document.querySelector('#wtOf button[data-v=all]').textContent = doc.plates > 1 ? `Plate ${st.plate + 1}` : 'Whole model';
   wtOf = selIds().length ? 'sel' : 'all'; document.querySelectorAll('#wtOf button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === wtOf)));
   if (!$('weight').open) $('weight').showModal(); wtWork();
 }
@@ -1093,6 +1106,10 @@ export function bindPanel() {
   $('plF').onchange = () => { const v = numLen('plF'); v >= 0 ? lithoIn({ f: v }) : syncPanel(); };
   $('plPx').onchange = () => { const v = numLen('plPx'); v >= 0.1 && v <= 2 ? lithoIn({ px: v }) : syncPanel(); };
   $('plInv').onchange = () => lithoIn({ inv: $('plInv').checked });
+  // build plates
+  $('plAdd').onclick = () => ops.addPlate();
+  $('plOnly').onchange = () => { st.platesOnly = $('plOnly').checked; platesKey = ''; emit('changed'); };
+  $('pPlate').onchange = () => { const v = $('pPlate').value; ops.sendToPlate(selIds(), v === 'new' ? 'new' : +v); };
   $('ptAdd').onclick = () => { const c = st.comps[st.comps.length - 1]; if (!c) return; const n = ops.extrudeLinePoint(c, st.snap ? curGrid() : 1); if (n) { st.comps = [n]; emit('ui'); } };
   // Modeling settings: the tool's (for the next model) and a selected model's
   for (const pre of ['md', 'pmd']) {

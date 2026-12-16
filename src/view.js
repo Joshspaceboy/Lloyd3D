@@ -1,7 +1,7 @@
 // view: the three.js scene built from the model. Plate, parts, holes, ghosts, cursor, grid patch.
 // Reads the model and state; never changes the model.
 import * as THREE from 'three';
-import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics, hiGreys } from './model.js';
+import { doc, bbox, cuttersOf, blendPartners, matVec, images, refFrame, greys, pics, hiGreys, plateOffset, plateOf } from './model.js';
 import { st, oc, prefs, PREFS_KEY } from './state.js';
 import { geoOf, solidGeo, pruneCache, overhangGeo, thinGeo, cachedGeo } from './geom.js';
 import { paintMesh, paintMore, surfaceGeo, surfaceSlotAt } from './paint.js';
@@ -50,21 +50,42 @@ function plateTexture(w, d, color) {
   g.strokeStyle = 'rgba(15,9,3,.8)'; g.lineWidth = 10; g.strokeRect(5, 5, W - 10, H - 10);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); return tex;
 }
-// rebuilds the plate, build volume and axis arrows when the bed size or view prefs change
+// a plate's number, on the floor in front of its left corner
+function plateLabel(n, on) {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = on ? 'rgba(255,186,90,.95)' : 'rgba(200,210,225,.75)'; g.beginPath(); g.arc(64, 64, 58, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#16181c'; g.font = 'bold 84px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), 64, 70);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// the centre of the plate being worked on (world mm): build walls, the symmetry plane and the section frame sit on it
+export const plateCentre = () => plateOffset(st.plate);
+// for the checks: which plates are drawn, and which parts can be aimed at
+export const platesShown = () => bedGroup.children.filter(o => o.userData.plate).map(o => o.userData.plateNo);
+export const aimableIds = () => [...new Set(pickables.map(m => m.userData.pid))];
+// rebuilds the plates (one per doc.plates, laid out round the first; only the one worked on with st.platesOnly), their
+// build volumes, numbers and the axis arrows when the bed size, the plates or view prefs change
 function buildBed() {
-  const [w, d, h] = doc.bed, key = JSON.stringify([w, d, h, prefs.plateColor]);
+  const [w, d, h] = doc.bed, key = JSON.stringify([w, d, h, prefs.plateColor, doc.plates, st.plate, st.platesOnly]);
   scene.background = prefs.bg ? new THREE.Color(prefs.bg) : null;
   if (key !== bedKey) {
     bedKey = key;
-    for (const o of [...bedGroup.children]) { bedGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); } }); }
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: plateTexture(w, d, prefs.plateColor), roughness: 0.92, metalness: 0.15 }));
-    plate.rotation.x = -Math.PI / 2; plate.position.y = -0.02; plate.userData.plate = true; bedGroup.add(plate);
-    const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), new THREE.LineBasicMaterial({ color: 0x8a95a5, transparent: true, opacity: 0.18 }));
-    vol.position.y = h / 2; bedGroup.add(vol);
-    [[1, 0, 0, 0xe5533d], [0, 0, -1, 0x4fbf6a], [0, 1, 0, 0x4a8cff]].forEach(([x, y, z, c]) => bedGroup.add(new THREE.ArrowHelper(new V3(x, y, z), new V3(-w / 2, 0.1, d / 2), 24, c, 5, 3)));
+    for (const o of [...bedGroup.children]) { bedGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) { if (m.material.map && !m.material.map.userData.shared) m.material.map.dispose(); m.material.dispose(); } }); }
+    if (plateTex) plateTex.dispose(); plateTex = plateTexture(w, d, prefs.plateColor); plateTex.userData.shared = true;
+    for (let i = 0; i < doc.plates; i++) {
+      if (st.platesOnly && i !== st.plate) continue;
+      const o = plateOffset(i), on = i === st.plate, many = doc.plates > 1;
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.92, metalness: 0.15 }));
+      plate.rotation.x = -Math.PI / 2; plate.position.set(o[0], -0.02, o[2]); plate.userData.plate = true; plate.userData.plateNo = i; bedGroup.add(plate);
+      const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), new THREE.LineBasicMaterial({ color: on && many ? 0xffba5a : 0x8a95a5, transparent: true, opacity: on && many ? 0.32 : 0.18 }));
+      vol.position.set(o[0], h / 2, o[2]); bedGroup.add(vol);
+      if (many) { const s = Math.max(12, Math.min(w, d) * 0.08), lab = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshBasicMaterial({ map: plateLabel(i + 1, on), transparent: true, depthWrite: false }));
+        lab.rotation.x = -Math.PI / 2; lab.position.set(o[0] - w / 2 + s * 0.6, 0.05, o[2] + d / 2 + s * 0.75); lab.raycast = () => {}; bedGroup.add(lab); }
+      if (on) [[1, 0, 0, 0xe5533d], [0, 0, -1, 0x4fbf6a], [0, 1, 0, 0x4a8cff]].forEach(([x, y, z, c]) => bedGroup.add(new THREE.ArrowHelper(new V3(x, y, z), new V3(o[0] - w / 2, 0.1, o[2] + d / 2), 24, c, 5, 3)));
+    }
   }
   bedGroup.children.forEach(o => { if (o.userData.plate) o.visible = prefs.showPlate; });
 }
+let plateTex = null;
 
 /* materials */
 const solidMats = [];
@@ -160,6 +181,7 @@ export function rebuild() {
   paintMeshes.clear();
   for (const p of doc.parts) {
     if (p.hidden) continue; // hidden parts are not drawn or aimable (hidden holes still cut)
+    if (st.platesOnly && doc.plates > 1 && plateOf(p) !== st.plate) continue; // another plate's, while only this plate shows
     if (p.kind === 'solid') {
       // a smooth blend waits while something is being dragged or scaled (it takes a moment to work out): sharp seams
       // until you let go
@@ -336,7 +358,7 @@ export function highlightHandle(key) { handles.children.forEach(h => h.userData.
 const symGroup = new THREE.Group(); scene.add(symGroup);
 let symKey = '';
 export function showSymmetry() {
-  const s = st.sym, [w, d, h] = doc.bed, key = JSON.stringify([s, w, d, h]); if (key === symKey) return; symKey = key;
+  const s = st.sym, [w, d, h] = doc.bed, o = plateCentre(), key = JSON.stringify([s, w, d, h, o]); if (key === symKey) return; symKey = key;
   for (const o of [...symGroup.children]) { symGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
   const add = (x0, z0, x1, z1) => {
     const pts = [new V3(x0, 0.08, z0), new V3(x1, 0.08, z1)];
@@ -344,8 +366,8 @@ export function showSymmetry() {
     const len = Math.hypot(x1 - x0, z1 - z0), wall = new THREE.Mesh(new THREE.PlaneGeometry(len, h), new THREE.MeshBasicMaterial({ color: 0xd46cff, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }));
     wall.position.set((x0 + x1) / 2, h / 2, (z0 + z1) / 2); if (x0 === x1) wall.rotation.y = Math.PI / 2; wall.raycast = () => {}; symGroup.add(wall);
   };
-  if (s.x) add(s.c[0], -d / 2, s.c[0], d / 2);
-  if (s.y) add(-w / 2, s.c[1], w / 2, s.c[1]);
+  if (s.x) add(s.c[0], o[2] - d / 2, s.c[0], o[2] + d / 2);
+  if (s.y) add(o[0] - w / 2, s.c[1], o[0] + w / 2, s.c[1]);
 }
 
 /* build walls (st.walls): see-through vertical walls with a grid, to build against; the aim lands on them (aim.js)
@@ -353,7 +375,7 @@ export function showSymmetry() {
 const wallGroup = new THREE.Group(); scene.add(wallGroup);
 let wallKey = '';
 export function showWalls() {
-  const s = st.walls, [w, d, h] = doc.bed, key = JSON.stringify([s, w, d, h]); if (key === wallKey) return; wallKey = key;
+  const s = st.walls, [w, d, h] = doc.bed, o = plateCentre(), key = JSON.stringify([s, w, d, h, o]); if (key === wallKey) return; wallKey = key;
   for (const o of [...wallGroup.children]) { wallGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); }
   const add = (len, at, along) => { // along: 'x' runs left-right (plane z = at), 'z' runs front-back (plane x = at)
     const g = new THREE.Group(), mesh = new THREE.Mesh(new THREE.PlaneGeometry(len, h), new THREE.MeshBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
@@ -362,7 +384,7 @@ export function showWalls() {
     for (let u = -Math.floor(len / 20) * 10; u <= len / 2 + 1e-6; u += 10) lines.push(new V3(u, -h / 2, 0), new V3(u, h / 2, 0));
     for (let v = 0; v <= h + 1e-6; v += 10) lines.push(new V3(-len / 2, v - h / 2, 0), new V3(len / 2, v - h / 2, 0));
     g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines), new THREE.LineBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.35, depthWrite: false })));
-    if (along === 'x') g.position.set(0, h / 2, at); else { g.position.set(at, h / 2, 0); g.rotation.y = Math.PI / 2; }
+    if (along === 'x') g.position.set(o[0], h / 2, at); else { g.position.set(at, h / 2, o[2]); g.rotation.y = Math.PI / 2; }
     g.children.forEach(o => { o.raycast = () => {}; }); wallGroup.add(g);
   };
   // printer Y is world -z
@@ -373,12 +395,12 @@ export function showWalls() {
 // where the ray (three.js Ray) first meets an active build wall inside the bed: { point, n (facing the ray's start),
 // distance } or null
 export function wallHit(R) {
-  const s = st.walls, [w, d, h] = doc.bed; let best = null;
+  const s = st.walls, [w, d, h] = doc.bed, o = plateCentre(); let best = null;
   const test = (n, c, k, half) => { // plane: n · p = c; the wall runs along world axis k for half either side of the centre
     const den = n.dot(R.direction); if (Math.abs(den) < 1e-9) return;
     const t = (c - n.dot(R.origin)) / den; if (t <= 0) return;
     const p = R.origin.clone().addScaledVector(R.direction, t);
-    if (p.y < 0 || p.y > h || Math.abs(p.getComponent(k)) > half + 1e-6) return;
+    if (p.y < 0 || p.y > h || Math.abs(p.getComponent(k) - o[k]) > half + 1e-6) return;
     if (!best || t < best.distance) best = { point: p, n: den < 0 ? n.clone() : n.clone().negate(), distance: t };
   };
   if (s.x) test(new V3(0, 0, 1), -s.xAt, 0, w / 2);
@@ -482,8 +504,8 @@ function placeSection() {
   secPlane.normal.set(n[0] * k, n[1] * k, n[2] * k); secPlane.constant = -k * S.at;
   secFrame.visible = !!S.on;
   if (!S.on) return;
-  const w = doc.bed[0] / 2, d = doc.bed[1] / 2, h = doc.bed[2], a = S.at;
-  const corners = S.ax === 'x' ? [[a, 0, -d], [a, 0, d], [a, h, d], [a, h, -d]] : S.ax === 'y' ? [[-w, 0, -a], [w, 0, -a], [w, h, -a], [-w, h, -a]] : [[-w, a, -d], [w, a, -d], [w, a, d], [-w, a, d]];
+  const w = doc.bed[0] / 2, d = doc.bed[1] / 2, h = doc.bed[2], a = S.at, [ox, , oz] = plateCentre();
+  const corners = S.ax === 'x' ? [[a, 0, oz - d], [a, 0, oz + d], [a, h, oz + d], [a, h, oz - d]] : S.ax === 'y' ? [[ox - w, 0, -a], [ox + w, 0, -a], [ox + w, h, -a], [ox - w, h, -a]] : [[ox - w, a, oz - d], [ox + w, a, oz - d], [ox + w, a, oz + d], [ox - w, a, oz + d]];
   secFrame.geometry.dispose(); secFrame.geometry = new THREE.BufferGeometry().setFromPoints(corners.map(c => new THREE.Vector3(...c)));
 }
 // which materials the cut applies to, after a rebuild; and the caps

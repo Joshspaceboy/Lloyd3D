@@ -6,7 +6,7 @@
 // Z), and a click anywhere (or Enter) revolves; Axis at Plate centre ('plate') is the same through the middle of the
 // build plate (at the selection's middle height, for an X or Y axis); each part turns the side of it facing away from the axis, or, sitting
 // on the axis, the half toward printer +X (+Y for an X axis).
-import { doc, partById, groupBox } from '../model.js';
+import { doc, partById, groupBox, plateOffset } from '../model.js';
 import { st, selIds, selectOnly } from '../state.js';
 import { snapPt } from '../grid.js';
 import { r3 } from '../units.js';
@@ -24,7 +24,7 @@ const AXES = { y: [0, 1, 0], x: [1, 0, 0], z: [0, 0, 1] }, SIDE = { y: [1, 0, 0]
 function axisAt(hit, ps) {
   if (st.revolve.at === 'centre' || st.revolve.at === 'plate') {
     const b = groupBox(ps.map(p => p.id)), c = b.min.map((v, i) => r3((v + b.max[i]) / 2)); // the plate is centred on x = z = 0
-    return { o: st.revolve.at === 'plate' ? [0, c[1], 0] : c, ax: AXES[st.revolve.ax] || AXES.y };
+    return { o: st.revolve.at === 'plate' ? [plateOffset(st.plate)[0], c[1], plateOffset(st.plate)[2]] : c, ax: AXES[st.revolve.ax] || AXES.y };
   }
   if (!hit || ps.some(p => p.id === hit.pid)) return null;
   return { o: snapPt(hit.point, hit.n).map(r3), ax: hit.n.toArray() };

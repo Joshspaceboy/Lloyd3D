@@ -1,6 +1,6 @@
 // camera: fly camera, ortho views, player scale, framing and resizing.
 import * as THREE from 'three';
-import { doc, bbox } from './model.js';
+import { doc, bbox, plateOf, plateOffset } from './model.js';
 import { st, fly, oc, walker } from './state.js';
 import { canvas, renderer, persp, ortho, invalidateGhost, invalidateGrid } from './view.js';
 import { emit } from './events.js';
@@ -9,6 +9,8 @@ const V3 = THREE.Vector3;
 export const cam = () => st.view === 'fly' ? persp : ortho;
 export const reach = () => 900 * st.scale;
 
+// working on another build plate: the camera goes along with it (by the plates' distance apart)
+export function shiftCamera(d) { fly.pos.add(new V3(...d)); oc.c.add(new V3(...d)); }
 export function lookAtFly(t) {
   const d = t.clone().sub(fly.pos);
   fly.yaw = Math.atan2(-d.x, -d.z);
@@ -30,8 +32,8 @@ export function applyOrtho() {
 }
 function modelBox() {
   const b = new THREE.Box3();
-  for (const p of doc.parts) { const bb = bbox(p); b.expandByPoint(new V3(...bb.min)); b.expandByPoint(new V3(...bb.max)); }
-  if (b.isEmpty()) b.set(new V3(-30, 0, -30), new V3(30, 20, 30)); return b;
+  for (const p of doc.parts) { if (doc.plates > 1 && plateOf(p) !== st.plate) continue; const bb = bbox(p); b.expandByPoint(new V3(...bb.min)); b.expandByPoint(new V3(...bb.max)); } // the plate being worked on
+  const o = plateOffset(st.plate); if (b.isEmpty()) b.set(new V3(o[0] - 30, 0, o[2] - 30), new V3(o[0] + 30, 20, o[2] + 30)); return b;
 }
 export function frame() {
   const b = modelBox(), c = b.getCenter(new V3()), sz = Math.max(20, b.getSize(new V3()).length());

@@ -17,17 +17,37 @@ export const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
    image library), name, face 'top' | 'front' | 'side' (which view it faces: lying on the plate, or upright facing
    the front or the right side), c (centre, world mm), w (width mm), a (height / width), turn (degrees about its own
    facing), op (opacity 0.1–1), optional hidden, over (drawn through parts), flip (mirrored) } */
-export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), patterns: [], refs: [], texPresets: [] };
+export let doc = { version: SAVE_VERSION, parts: [], nextId: 1, palette: DEF_PAL.slice(), bed: DEFAULT_BED.slice(), plates: 1, patterns: [], refs: [], texPresets: [] };
 
 // a loaded document with defaults filled in for anything older saves lack
 export function normalizeDoc(d) {
   return { version: SAVE_VERSION, parts: d.parts, nextId: d.nextId, palette: Array.isArray(d.palette) && d.palette.length >= 8 ? [...d.palette.slice(0, SLOTS), ...DEF_PAL.slice(d.palette.length)].slice(0, SLOTS) : DEF_PAL.slice(),
     bed: Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(v => v > 0) ? d.bed : DEFAULT_BED.slice(),
+    plates: Number.isInteger(d.plates) && d.plates >= 1 && d.plates <= MAX_PLATES ? d.plates : 1,
     patterns: Array.isArray(d.patterns) ? d.patterns : [],
     texPresets: Array.isArray(d.texPresets) ? d.texPresets.filter(q => q && typeof q.type === 'string' && typeof q.name === 'string') : [],
     refs: Array.isArray(d.refs) ? d.refs.filter(r => r && typeof r.img === 'string' && Array.isArray(r.c) && r.w > 0 && r.a > 0) : [] };
 }
 export function replaceDoc(d) { doc = normalizeDoc(d); }
+
+/* build plates (doc.plates, 1–9): all the size of doc.bed, laid out on the floor around the first, which stays in the
+   middle; each new one goes on round it (right, then round the back, the left and the front). A part is on the plate
+   nearest its middle, so moving it across moves it to that plate; nothing in a part records it. The pitch is the bed
+   with a gap, rounded up to 10 mm so grids line up from plate to plate. */
+export const MAX_PLATES = 9;
+export const PLATE_GRID = [[0, 0], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1], [1, 1]]; // [x, z] steps; -z is the back
+export const platePitch = (bed = doc.bed) => [Math.ceil(bed[0] * 1.25 / 10) * 10, Math.ceil(bed[1] * 1.25 / 10) * 10];
+export function plateOffset(i, bed = doc.bed) { const g = PLATE_GRID[i] || PLATE_GRID[0], P = platePitch(bed); return [g[0] * P[0], 0, g[1] * P[1]]; }
+export function plateAt(x, z) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < doc.plates; i++) { const o = plateOffset(i), d = Math.max(Math.abs(x - o[0]) / doc.bed[0], Math.abs(z - o[2]) / doc.bed[1]); if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+// the plate a part is on: its parent's for a hole or line stuck to a part, else the one nearest its middle
+export function plateOf(p) {
+  for (let k = 0, q = p; k < 50 && q; k++) { if (q.parent == null) { const b = bbox(q); return plateAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2); } q = partById(q.parent); }
+  return 0;
+}
 
 /* mesh library: the triangles of imported meshes, kept beside the document (not in it), so undo steps stay small.
    Entries never change once added; parts point at them by key (a hash of the triangles), so copies share one.

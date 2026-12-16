@@ -63,6 +63,8 @@ Round or bevel any edge: pick edges (or faces, to do every edge round them, or a
 
 Joiners for parts printed apart (Shape tool > Joiner): dovetails, press-fit pins, snap-fit hooks and living hinges. Add mode makes the piece that sticks out; Carve mode cuts its matching slot or hole, grown by your printer fit (a pin's hole only a little, so it presses in tight).
 
+Build plates: up to 9, laid out round the first (+ in the top-left panel adds one). Click a plate's number to work on it, send selected parts to another plate (or a new one) from the part panel, and tick Only this to hide the other plates and what is on them. All plates are the bed's size; export and Weight and cost take the plate you are on.
+
 Lattices (part panel): cut a solid into an open gyroid lattice for a light, strong part, or give it a Shell or Lamp wall and turn that wall into a gyroid or Voronoi web, the classic Voronoi lamp shade. Cell size, wall thickness and New pattern change the look.
 
 Lithophanes: File > Lithophane from a picture… turns a photo into a thin plate that shows the picture when light shines through it: flat, curved, or a closed lampshade to go round a light, with a border, the thinnest and thickest you want, and an Invert switch.

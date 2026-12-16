@@ -1,6 +1,6 @@
 // main: wires the modules together, runs the frame loop and boots the app.
 import * as THREE from 'three';
-import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox, compPts, compsCentre, boxFrame } from './model.js';
+import { doc, replaceDoc, validDoc, sample, partById, snapshot, bbox, groupBox, compPts, compsCentre, boxFrame, plateOf } from './model.js';
 import { st, prefs, oc, selIds, pruneSelection, pruneComps, walker, fly } from './state.js';
 import { stepWalk } from './walk.js';
 import * as view from './view.js';
@@ -18,11 +18,13 @@ import { on } from './events.js';
 
 /* event wiring */
 function refresh() {
-  view.rebuild(); pruneSelection(id => { const p = partById(id); return p && !p.hidden; });
-  pruneComps(c => { const p = partById(c.pid); return !!(p && !p.hidden && compPts(p, c)); });
+  const shown = p => p && !p.hidden && !(st.platesOnly && doc.plates > 1 && plateOf(p) !== st.plate); // another plate's parts can't stay picked while hidden
+  view.rebuild(); pruneSelection(id => shown(partById(id)));
+  pruneComps(c => { const p = partById(c.pid); return !!(shown(p) && compPts(p, c)); });
   ui.syncPanel(); ui.syncWarn(); io.save();
 }
 on('changed', refresh);
+on('plateMoved', d => camera.shiftCamera(d));
 on('redraw', refresh);
 on('loaded', () => { ui.buildPalette(); ui.syncPanel(); });
 on('ui', ui.syncPanel);
@@ -110,7 +112,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, walker, fly, heldKeys: () => [...keys], threadInfo: geomEngine.threadInfo, gfxInfo: view.gfxInfo, bindUpdatesForCheck: ui.bindUpdates, compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, makeObj: io.makeObj, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, walker, fly, heldKeys: () => [...keys], threadInfo: geomEngine.threadInfo, platesShown: view.platesShown, aimableIds: view.aimableIds, gfxInfo: view.gfxInfo, bindUpdatesForCheck: ui.bindUpdates, compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, makeObj: io.makeObj, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
   useSample: () => { replaceDoc(sample()); refresh(); }, // checks start from the sample, as before the start menu

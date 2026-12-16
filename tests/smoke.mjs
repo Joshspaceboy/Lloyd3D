@@ -49,7 +49,8 @@ await page.keyboard.press('Digit2'); await wait(150);
 check('pressing the Shape key again swaps to cylinder', (await L('__lloyd.st.shape')) === 'cyl');
 await page.keyboard.press('Digit2'); await wait(150);
 check('pressing it again goes on to the prism', (await L('__lloyd.st.shape')) === 'prism');
-for (let i = 0; i < 13; i++) { await page.keyboard.press('Digit2'); await wait(60); }
+const nShapes = await L("document.querySelectorAll('#shapePick .shp').length");
+for (let i = 0; i < nShapes - 2; i++) { await page.keyboard.press('Digit2'); await wait(60); }
 check('and on through every shape, round to box', (await L('__lloyd.st.shape')) === 'box');
 await page.mouse.move(400, 300); await page.keyboard.down('Alt'); await page.mouse.wheel(0, -100); await page.keyboard.up('Alt'); await wait(150);
 check('Alt+scroll up grows the shape by one grid step, keeping proportions', JSON.stringify(await L('__lloyd.st.box')) === JSON.stringify([21, 10.5, 21]), JSON.stringify(await L('__lloyd.st.box')));
@@ -348,7 +349,7 @@ const proj = await L('__lloyd.projectJson()'), nBefore = await parts();
 await page.mouse.move(300, 560);
 const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
 check('Ctrl+S saves a project file', dl.suggestedFilename() === 'model.lloyd3d.json');
-await page.click('#fileBtn'); await page.click('#clear'); await wait(150);
+await page.click('#fileBtn'); await page.click('#clear'); await L("document.getElementById('stJustNew').click()"); await wait(150); // New project, without saving first
 await page.setInputFiles('#openFile', { name: 'model.lloyd3d.json', mimeType: 'application/json', buffer: Buffer.from(proj) }); await wait(300);
 check('opening a project restores the model', (await parts()) === nBefore && (await L('__lloyd.projectJson()')) === proj);
 await page.mouse.move(300, 560); await page.keyboard.press('z'); await wait(200);
@@ -413,7 +414,7 @@ await page.selectOption('#ptType', 'stripes'); await wait(100);
 check('stripes need no Detail setting', await L("document.getElementById('ptPxRow').hidden") && (await L('__lloyd.st.pattern.px')) === undefined);
 await page.click('#ptSave'); await wait(150);
 check('a pattern can be saved with the model', (await L('__lloyd.doc().patterns.length')) === 1 && (await L("document.querySelectorAll('#ptSaved .ptsav').length")) === 1);
-const pex = await L(`(() => { const b = __lloyd.makeBundle(), s = new TextDecoder('latin1').decode(b); return { obj: s.includes('part.obj') && s.includes('usemtl slot'), paint: /paint_color="(4|8|[0-9A-F]C)"/.test(s) && s.includes('slic3rpe:mmu_segmentation'), objects: (s.match(/<object /g) || []).length }; })()`);
+const pex = await L(`(() => { const b = __lloyd.makeBundle(), s = new TextDecoder('latin1').decode(b); return { obj: s.includes('part.obj') && s.includes('usemtl slot'), paint: /paint_color="(4|8|[0-9A-F]C)"/.test(s) && s.includes('slic3rpe:mmu_segmentation'), objects: (s.match(/<object [^>]*type="model"/g) || []).length }; })()`);
 check('a painted model exports one coloured object plus a colour OBJ', pex.obj && pex.paint && pex.objects === 1, JSON.stringify(pex));
 await L("__lloyd.setTool('paint'); __lloyd.st.active = 5; __lloyd.st.paint.over = true"); await click([20, 5, 10]);
 check('Bucket "over everything" covers the paint', (await part(1)).color === 5 && !(await part(1)).paint);

@@ -6,7 +6,7 @@ import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
 import { sweepBounds, sweepProblem, revolveBounds } from './sweep.js';
 import { st, selectOnly, toggleSelect } from './state.js';
-import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS } from './model.js';
+import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS, plateOf, plateOffset, MAX_PLATES } from './model.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
@@ -236,7 +236,7 @@ export function movePartMin(id, x, y, z) {
 export function importMesh(m, name) {
   const key = addMesh({ ...m, name }); let id = null;
   commit(() => {
-    id = doc.nextId++; const p = { id, type: 'mesh', mesh: key, ms: m.size.slice(), name, kind: 'solid', p: [0, r3(m.size[1] / 2), 0], color: st.active, parent: null };
+    id = doc.nextId++; const p = { id, type: 'mesh', mesh: key, ms: m.size.slice(), name, kind: 'solid', p: [plateHome()[0], r3(m.size[1] / 2), plateHome()[2]], color: st.active, parent: null };
     if (m.c && m.cols) { p.cmap = m.cols.map(h => nearestSlot(h, doc.palette)); p.color = p.cmap[0]; }
     doc.parts.push(p); selectOnly(id);
   });
@@ -358,7 +358,7 @@ export function addLitho(img, a, name) {
   let id = null;
   commit(() => {
     id = doc.nextId++; const p = { id, type: 'litho', kind: 'solid', img, a: +a.toFixed(5), name, ...LITHO_DEFAULT, color: st.active, parent: null };
-    p.ms = lithoDims(p).ms.map(v => +v.toFixed(4)); p.p = [0, r3(p.ms[1] / 2), 0]; doc.parts.push(p); selectOnly(id);
+    p.ms = lithoDims(p).ms.map(v => +v.toFixed(4)); p.p = [plateHome()[0], r3(p.ms[1] / 2), plateHome()[2]]; doc.parts.push(p); selectOnly(id);
   });
   return id;
 }
@@ -493,11 +493,52 @@ export function duplicatePart(id) {
 }
 export function dropToBed(id) { const p = partById(id); if (!p) return; const d = -bbox(p).min[1]; commit(() => { p.p[1] = r3(p.p[1] + d); kids(p.id).forEach(k => { k.p[1] = r3(k.p[1] + d); }); }); }
 export function setPaletteColor(i, hex) { commit(() => { doc.palette[i] = hex.toLowerCase(); }); emit('loaded'); }
-export function setBed(w, d, h) { if ([w, d, h].every(v => v > 0)) commit(() => { doc.bed = [w, d, h]; }); }
+// every plate is the bed's size, so a new size moves the other plates' parts with their plates
+export function setBed(w, d, h) {
+  if (![w, d, h].every(v => v > 0)) return;
+  commit(() => {
+    const was = doc.parts.filter(p => p.parent == null).map(p => [p, plateOf(p)]), old = doc.bed.slice(); doc.bed = [w, d, h];
+    for (const [p, i] of was) { if (!i) continue; const a = plateOffset(i, old), b = plateOffset(i); familyOf(p.id).forEach(q => { q.p = q.p.map((v, k) => r3(v + b[k] - a[k])); }); }
+  });
+  if (st.plate >= doc.plates) st.plate = 0;
+}
+/* build plates (model.js): add one (it becomes the one worked on), take the last away when it is empty, work on
+   another (the camera, symmetry plane, build walls and section move with it), send parts to one ('new' adds it) */
+export function addPlate() {
+  if (doc.plates >= MAX_PLATES) { emit('toast', `${MAX_PLATES} plates is the most`); return -1; }
+  commit(() => { doc.plates++; }); setPlate(doc.plates - 1); return doc.plates - 1;
+}
+export function removePlate() {
+  if (doc.plates <= 1) return; const last = doc.plates - 1;
+  if (doc.parts.some(p => plateOf(p) === last)) return emit('toast', `Plate ${last + 1} still has parts on it: send them to another plate or delete them first`);
+  commit(() => { doc.plates--; }); if (st.plate >= doc.plates) setPlate(doc.plates - 1);
+}
+export function setPlate(i) {
+  if (!(i >= 0 && i < doc.plates) || i === st.plate) { changed(); return; }
+  const a = plateOffset(st.plate), b = plateOffset(i), dx = b[0] - a[0], dz = b[2] - a[2]; st.plate = i;
+  st.sym.c = [r3(st.sym.c[0] + dx), r3(st.sym.c[1] + dz)]; // the plane's printer x and world z
+  st.walls.yAt = r3(st.walls.yAt + dx); st.walls.xAt = r3(st.walls.xAt - dz);
+  if (st.section.ax === 'x') st.section.at = r3(st.section.at + dx); else if (st.section.ax === 'y') st.section.at = r3(st.section.at - dz);
+  emit('plateMoved', [dx, 0, dz]); changed();
+}
+export function sendToPlate(ids, k) {
+  const tops = [...new Set(ids.map(partById).filter(Boolean).map(p => { let q = p; while (q.parent != null && partById(q.parent)) q = partById(q.parent); return q.id; }))];
+  if (!tops.length) return;
+  if (k === 'new') { if (doc.plates >= MAX_PLATES) return emit('toast', `${MAX_PLATES} plates is the most`); k = doc.plates; }
+  commit(() => {
+    if (k >= doc.plates) doc.plates = k + 1;
+    for (const id of tops) { const p = partById(id), a = plateOffset(plateOf(p)), b = plateOffset(k); if (a[0] === b[0] && a[2] === b[2]) continue; familyOf(id).forEach(q => { q.p = q.p.map((v, j) => r3(v + b[j] - a[j])); }); }
+  });
+  emit('toast', `Sent to plate ${k + 1}`);
+}
+// a part and everything that hangs from it (holes, lines stuck to it, theirs in turn)
+function familyOf(id) { const out = [], todo = [id]; while (todo.length) { const p = partById(todo.pop()); if (!p || out.includes(p)) continue; out.push(p); kids(p.id).forEach(k => todo.push(k.id)); } return out; }
+// where new things go: the middle of the plate being worked on
+export const plateHome = () => plateOffset(st.plate);
 // open a project file's document (one undo step back to what was there)
 export function openDoc(d) {
   const n = normalizeDoc(d); selectOnly(null);
-  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.patterns = n.patterns; doc.refs = n.refs; doc.texPresets = n.texPresets; }); emit('loaded');
+  commit(() => { doc.parts = n.parts; doc.nextId = n.nextId; doc.palette = n.palette; doc.bed = n.bed; doc.plates = n.plates; doc.patterns = n.patterns; doc.refs = n.refs; doc.texPresets = n.texPresets; }); emit('loaded');
 }
 // Ctrl+V: paste copies of clipboard parts (from clipboardOf) as one step. With a hit they sit on the aimed face,
 // centred on the aim; otherwise beside the originals. Holes stay with their copied part, whole mirror groups stay
