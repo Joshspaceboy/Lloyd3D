@@ -35,7 +35,12 @@ export function gearOutline(n, d, ph = 0, steps = 6) {
   return out.filter((q, i) => { const p = out[(i + out.length - 1) % out.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-6; });
 }
 // common puck lights for lamps (Ø × height, mm; the Drill's Light puck kind); the panel says to measure yours
-export const PUCKS = [{ name: 'Tea light', d: 38, h: 20 }, { name: 'Small puck', d: 60, h: 20 }, { name: 'Puck', d: 70, h: 22 }, { name: 'Large puck', d: 80, h: 25 }, { name: 'Big puck', d: 90, h: 30 }];
+/* light pucks: the sizes sold (Ø × height of the body, mm). Tea lights are a standard 38 mm round (an LED one's body
+   about 20 mm tall, its flame standing above); battery puck lights come in a few common widths: 3 in slim (Mr Beams,
+   Westek compact, Commercial Electric), 3 3/8 in (Brilliant Evolution, Westek remote), 3 1/2 in slim (LitezAll),
+   3 1/2 in (Bell + Howell Bionic) and 4 in (Westek Moon). Brands vary a little: measure yours if it is none of these. */
+export const PUCKS = [{ name: 'LED tea light', d: 38, h: 20 }, { name: '3 in slim puck', d: 76, h: 21 }, { name: '3 3/8 in puck', d: 86, h: 32 },
+  { name: '3 1/2 in slim puck', d: 89, h: 19 }, { name: '3 1/2 in puck', d: 90, h: 26 }, { name: '4 in puck', d: 102, h: 32 }];
 /* gear kinds (a gear's gk; none = spur). bevel: a spur outline narrowing toward the apex its mate shares (n2 = the
    mate's teeth; the two axes meet at 90°); gt2: a GT2 belt pulley (2 mm pitch) with flanges, bw = belt width; rack: a
    straight toothed bar, mo = module, n teeth, rb = the bar under the teeth. */

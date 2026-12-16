@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 export const st = {
   tool: 'shape', snap: true, snapParts: true, autoGrid: true, grid: 1, hole: false,
-  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0, kind: 'plain', fit: true, m: 3, head: 'clear', style: 'pocket', at: 3, sl: 20, turn: 0, puck: { d: 70, h: 22, wig: 0.6 } }, // kind plain/screw/nut; fit: plain holes grow by the printer fit; m, head: screw holes; style, at, sl, turn (R): nut traps
+  box: [20, 10, 20], cyl: { d: 20, h: 10, axis: 'y' }, prism: { d: 20, h: 10, axis: 'y', sides: 6 }, drill: { i: 1, d: 3.4, depth: 0, kind: 'plain', fit: true, m: 3, head: 'clear', style: 'pocket', at: 3, sl: 20, turn: 0, puck: { d: 76, h: 21, wig: 0.6 } }, // kind plain/screw/nut; fit: plain holes grow by the printer fit; m, head: screw holes; style, at, sl, turn (R): nut traps
   boxR: 0, // Shape tool: rounded edges for the next box (radius mm, 0 = sharp)
   scale: 1, view: 'fly', sel: null, overhang: false, thin: false, active: 0,
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)

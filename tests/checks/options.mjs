@@ -40,11 +40,11 @@ export default async ({ page, L, wait, click, addPart, check }) => {
   await addPart({ type: 'box', kind: 'solid', p: [0, 15, 0], s: [100, 30, 100], color: 0 }); await wait(300);
   await L("__lloyd.setView('top'); __lloyd.setTool('drill'); __lloyd.st.snap = false"); await wait(100);
   await page.click('#dKind button[data-v="puck"]'); await wait(100);
-  check('the Drill has Light puck, with common lights to pick', await shown('dPuckF') && (await L("document.getElementById('dPk').options.length")) === 6 && /Puck: Ø70 × 22/.test(await L("document.getElementById('dPk').textContent")));
+  check('the Drill has Light puck, with common lights to pick', await shown('dPuckF') && (await L("document.getElementById('dPk').options.length")) === 7 && /3 in slim puck: Ø76 × 21/.test(await L("document.getElementById('dPk').textContent")));
   await click([0, 30, 0]); await wait(400);
   const h = await L('JSON.stringify(__lloyd.doc().parts.at(-1))').then(JSON.parse);
-  check('it drills a pocket Ø70 + 0.6 wiggle, 22.3 deep, from the face, so the light sits flush', h.kind === 'hole' && h.type === 'cyl' && h.d === 70.6 && h.h === 22.3 && Math.abs(h.p[1] + h.h / 2 - 30) < 1e-6 && !h.fit, JSON.stringify(h));
+  check('it drills a pocket Ø76 + 0.6 wiggle, 21.3 deep, from the face, so the light sits flush', h.kind === 'hole' && h.type === 'cyl' && h.d === 76.6 && h.h === 21.3 && Math.abs(h.p[1] + h.h / 2 - 30) < 1e-6 && !h.fit, JSON.stringify(h));
   await page.selectOption('#dPk', '0'); await page.fill('#dPkW', '1'); await page.dispatchEvent('#dPkW', 'change'); await wait(100);
   check('a tea light with 1 mm wiggle: Ø39', /Ø39 × 20\.5/.test(await L("document.getElementById('dNote').textContent")), await L("document.getElementById('dNote').textContent"));
-  await L("__lloyd.st.drill.kind = 'plain'; __lloyd.st.drill.puck = { d: 70, h: 22, wig: 0.6 }; __lloyd.setTool('select')");
+  await L("__lloyd.st.drill.kind = 'plain'; __lloyd.st.drill.puck = { d: 76, h: 21, wig: 0.6 }; __lloyd.setTool('select')");
 };
