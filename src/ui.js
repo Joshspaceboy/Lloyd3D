@@ -412,7 +412,7 @@ export function syncPanel() {
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool || (b.dataset.t === groupHead(st.tool) && !prefs.hotbar.includes(st.tool))));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   syncPaintPanel();
-  $('followCk').checked = st.follow; st.tilt.forEach((v, i) => setVal('tilt' + 'XYZ'[i], v));
+  $('followCk').checked = st.follow; $('follow90Ck').checked = st.follow90; $('follow90L').hidden = !st.follow; st.tilt.forEach((v, i) => setVal('tilt' + 'XYZ'[i], v));
   $('slotNo').textContent = st.active + 1; setVal('hexIn', doc.palette[st.active]); if (mixer) mixer.set(doc.palette[st.active]);
   const p = st.sel ? partById(st.sel) : null; $('secPart').hidden = !p;
   if (p) {
@@ -1258,6 +1258,7 @@ export function bindPanel() {
     ops.turnPart(p.id, rotFromPrinter(a));
   });
   $('followCk').onchange = e => { st.follow = e.target.checked; syncPanel(); };
+  $('follow90Ck').onchange = e => { st.follow90 = e.target.checked; syncPanel(); emit('ui'); };
   ['tiltX', 'tiltY', 'tiltZ'].forEach((id, i) => $(id).onchange = () => { const v = num(id); st.tilt = st.tilt.map((t, j) => j === i ? (v === null ? 0 : v) : t); syncPanel(); });
   $('pDup').onclick = () => { if (st.sel) ops.duplicatePart(st.sel); };
   $('pRot').onclick = () => ops.rotateSelected();

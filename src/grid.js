@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { st, oc, fly } from './state.js';
 import { r3 } from './units.js';
-import { doc, bbox, kids, bedWorld, twinIds, AX } from './model.js';
+import { doc, bbox, kids, bedWorld, twinIds, AX, plateOffset } from './model.js';
 
 export function curGrid() {
   if (!st.autoGrid) return st.grid;
@@ -43,14 +43,18 @@ function featureNear(p, k) {
     }
     if (part.type === 'poly') part.v.forEach(w => consider(w.map((x, i) => x + part.p[i]), 'corner')); // an editable solid's own corners
   }
-  if (k === 1) { const b = bedWorld(), x = b.w / 2, z = b.d / 2; consider([0, 0, 0], 'bed centre'); [[-x, -z], [x, -z], [-x, z], [x, z]].forEach(([a, c]) => consider([a, 0, c], 'bed corner')); }
+  if (k === 1) { const b = bedWorld(), x = b.w / 2, z = b.d / 2, [ox, , oz] = plateOffset(st.plate); consider([ox, 0, oz], 'bed centre'); [[-x, -z], [x, -z], [-x, z], [x, z]].forEach(([a, c]) => consider([ox + a, 0, oz + c], 'bed corner')); } // the plate worked on
   return best;
 }
 // The surface under a hit when it isn't square to an axis (a cylinder's curved side, a slanted face):
 // { pt, n } = point and unit normal, or null for square faces (use snapPt and hit.n there). On the side of an upright
 // or lying cylinder the point snaps to 5° steps around it and to the grid along it (snap on), and n points straight
 // out from its axis, so holes and shapes aim at the centre.
-export function surfaceAt(hit, part) {
+export function surfaceAt(hit, part) { const sf = surfaceRaw(hit, part); return sf && st.follow90 ? { pt: sf.pt, n: squareOf(sf.n) } : sf; }
+/* Follow at 90° only (st.follow90): the normal turned to the nearest of ±X, ±Y, ±Z, so a shape or hole on a ball or a
+   slant stands straight out along an axis from the point you aim at: square, flat cuts on curved parts */
+export function squareOf(n) { const k = n.map(Math.abs).indexOf(Math.max(...n.map(Math.abs))), q = [0, 0, 0]; q[k] = Math.sign(n[k]) || 1; return q; }
+function surfaceRaw(hit, part) {
   if (!hit || hit.floor || !hit.nn) return null;
   if (part && part.type === 'cyl' && !part.rot) {
     const a = AX.indexOf(part.axis), [u, v] = [[1, 2], [2, 0], [0, 1]][a], rel = hit.point.toArray().map((x, i) => x - part.p[i]);

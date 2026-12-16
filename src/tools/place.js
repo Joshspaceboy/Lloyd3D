@@ -1,7 +1,7 @@
 // place: placement logic shared by shape tools. spec() returns a fresh part spec for the active shape.
 import { doc, ext, AX, matFromTo, rotOf, rotMat, matMul, matVec } from '../model.js';
 import { st } from '../state.js';
-import { axisIdx, placeCenter, surfaceAt } from '../grid.js';
+import { axisIdx, placeCenter, surfaceAt, squareOf } from '../grid.js';
 import { r3, fmtLen, unitLabel, sizePrinter, axisName } from '../units.js';
 import { geoOf } from '../geom.js';
 import { setGhost, ghostSolid } from '../view.js';
@@ -43,7 +43,9 @@ export function makePlaceTool({ id, name, hint, icon, spec: makeSpec, adjust, ki
       const sink = st.hole && !hit.floor, T = tiltMat();
       // text stands on any face it is put on, flat walls included (other shapes keep square to the axes there)
       let sf = st.follow ? surfaceAt(hit, target) : null;
-      if (!sf && spec.type === 'text' && st.follow && !hit.floor && Math.abs(hit.n.y) < 0.999) sf = { pt: placeCenter(hit, [0, 0, 0], false), n: hit.n.toArray() };
+      if (!sf && spec.type === 'text' && st.follow && !hit.floor && Math.abs(hit.n.y) < 0.999) sf = { pt: placeCenter(hit, [0, 0, 0], false), n: st.follow90 ? squareOf(hit.n.toArray()) : hit.n.toArray() };
+      // at 90° only, every shape stands straight out of any face it is put on (a side wall, an underside) along its axis
+      if (!sf && st.follow && st.follow90 && !hit.floor && hit.n.y < 0.999) sf = { pt: placeCenter(hit, [0, 0, 0], false), n: squareOf(hit.n.toArray()) };
       // the shape's own turn (a wedge turned with R) comes first, then the surface and the tilt; pivot 'centre' puts
       // the shape's centre where you aim instead of resting it on the face
       const own = spec.rot ? rotMat(spec.rot) : null, mid = st.pivot === 'centre';
@@ -51,7 +53,7 @@ export function makePlaceTool({ id, name, hint, icon, spec: makeSpec, adjust, ki
       if (sf) { // a curved side or slanted face: the shape stands square to it (its height along the surface normal), then tilts
         spec.axis = spec.axis && 'y'; let R = T ? matMul(T, matFromTo([0, 1, 0], sf.n)) : matFromTo([0, 1, 0], sf.n);
         if (spec.type === 'text') R = matMul(uprightOn(sf.n, R), R); // its lines read level, letters upright
-        const h = ext({ ...spec, rot: undefined })[1]; up = matVec(R, [0, 1, 0]); if (own) R = matMul(R, own); spec.rot = rotOf(R);
+        const h = ext({ ...spec, rot: undefined })[1]; up = matVec(R, [0, 1, 0]); if (own) R = matMul(R, own); spec.rot = rotOf(R); if (spec.rot.every(v => v === 0)) delete spec.rot; // straight up: no turn
         spec.p = sf.pt.map((v, i) => r3(v + (mid ? 0 : up[i] * (sink ? -h : h) / 2)));
       } else { // tilted: its bounding box rests on the face
         const R = T && own ? matMul(T, own) : T || own; if (R) spec.rot = rotOf(R); else delete spec.rot;

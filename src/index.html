@@ -406,6 +406,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div data-for="shape line modeling sketch" class="seg" id="modeRow" title="H switches"><button id="addMode">Add</button><button id="carveMode" class="h">Carve</button></div>
     <div data-for="shape drill line modeling sketch" id="placeTurn">
       <label class="ck"><input type="checkbox" id="followCk"> Follow curved and slanted surfaces</label>
+      <label class="ck" id="follow90L" title="Shapes and holes still stand out of curved and slanted faces where you aim, but only straight along X, Y or Z (quarter turns): flat, square cuts on balls and curves"><input type="checkbox" id="follow90Ck"> Only at 90° (straight along X, Y or Z)</label>
       <div class="f3"><label class="fl">Tilt X °<input class="inp" id="tiltX" type="number" step="5"></label><label class="fl">Tilt Y °<input class="inp" id="tiltY" type="number" step="5"></label><label class="fl">Tilt Z °<input class="inp" id="tiltZ" type="number" step="5"></label></div>
     </div>
     <div data-for="scale" id="scalePanel">
