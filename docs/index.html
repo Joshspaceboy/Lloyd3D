@@ -46,7 +46,7 @@ button,input,select{font:inherit;color:inherit}
 #hud{position:absolute;left:12px;top:12px;padding:10px 12px;display:grid;gap:4px;font-size:14px;max-width:min(420px,calc(100% - 24px))}
 #hud b{font-weight:500}
 #hud .row{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
-#hud .m{color:var(--mute)}
+#hud .m{color:var(--mute)} #hPlates{margin-left:auto}
 .fbtn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--edge);background:var(--btn2,#22262d);color:inherit;cursor:pointer;font:inherit;font-weight:500}
 .fbtn:hover,.fbtn[aria-expanded="true"]{border-color:var(--acc)}
 .fbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}
@@ -76,8 +76,7 @@ button,input,select{font:inherit;color:inherit}
 <div id="hud" class="glass" aria-live="polite">
   <div class="row"><button class="fbtn" id="fileBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="fileMenu">File</button><b id="hMode">Fly</b><span class="m" id="hLock">Click the view for mouse-look</span></div>
   <div class="row"><span><span id="hYou">You</span> <b id="hScale">1.00×</b></span><span class="grp"><button class="mini" id="sDown" title="Shrink (scroll down)">−</button><button class="mini" id="sUp" title="Grow (scroll up)">+</button></span><span>Grid <b id="hGrid">1 mm</b></span><span class="chip" id="hSnap">Snap</span><span class="chip" id="hHole" hidden>Carving</span><span class="chip sym" id="hSym" hidden>Mirror</span></div>
-  <div class="row" id="hPlates"><span title="Build plates: all the size of the bed, laid out round the first">Plate</span><span class="grp" id="plChips" role="group" aria-label="Build plates"></span><button class="mini" id="plAdd" title="Add a build plate (up to 9)">+</button><label class="ck" title="Show only the plate you are working on (and what is on it)"><input type="checkbox" id="plOnly"> Only this</label></div>
-  <div class="row m" id="hPos">X 0 · Y 0 · Z 0</div>
+  <div class="row"><span class="m" id="hPos">X 0 · Y 0 · Z 0</span><span id="hPlates" class="row"><span title="Build plates: all the size of the bed, laid out round the first">Plate</span><span class="grp" id="plChips" role="group" aria-label="Build plates"></span><button class="mini" id="plAdd" title="Add a build plate (up to 9)">+</button><label class="ck" title="Show only the plate you are working on (and what is on it)"><input type="checkbox" id="plOnly"> Only this</label></span></div>
   <div class="row" id="hWarn" hidden></div>
 </div>
 
