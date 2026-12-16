@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lloyd3D</title>
+<link rel="icon" id="favicon">
 <meta name="claude:search" content="Lloyd3D, a game-style 3D modeling tool for 3D printing. You fly around a textured build plate with WASD, scroll to change your own size, and use a hotbar of tools to place boxes and cylinders, drill holes, push and pull faces, paint parts with filament colours and measure in millimetres. It looks like a voxel-game editor over a dark printer bed and exports a 3MF and STL bundle.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,6 +23,19 @@ body{background:radial-gradient(120% 90% at 50% 0%,#23272e 0%,#111316 60%,#0b0c0
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 button,input,select{font:inherit;color:inherit}
 [hidden]{display:none!important}
+/* Nestwork, Lloyd3D's own style: woven strands over an orderly hex cell (a nest; the honeycomb of print infill; Joshua's
+   hex cities), warm woods with straw gold and owl amber, built up in layers. Classic is the old dark grey look. */
+:root[data-theme=nest]{--bg:#17110c;--panel:rgba(36,26,17,.93);--solid:#231910;--edge:#4a3826;--ink:#f4ead8;--mute:#bba78b;--acc:#f2a33a;--field:#140e09;--line:#5a4430;--line2:#6b5238;--btn:#2c1f14;--btn2:#33251a;--chip:#3a2a1c}
+:root[data-theme=nest] body{background:radial-gradient(120% 90% at 50% 0%,#3a2a1b 0%,#1a120b 60%,#0d0906 100%)}
+:root[data-theme=nest] .glass{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M14 0l14 8.1v16.2L14 32.3 0 24.2V8.1zM14 32.3v16.2' fill='none' stroke='%23e8c07a' stroke-opacity='.06' stroke-width='1'/%3E%3C/svg%3E"),linear-gradient(var(--panel),var(--panel));background-color:transparent}
+:root[data-theme=nest] #panel h2{background:linear-gradient(90deg,rgba(232,192,122,.35),rgba(232,192,122,0)) bottom left/100% 1px no-repeat;padding-bottom:4px}
+:root[data-theme=nest] .slot{border-color:#4a3826;background:#241911;color:#ecdcc0}
+:root[data-theme=nest] .slot.on{background:#3a2610;box-shadow:0 0 0 2px rgba(242,163,58,.3)}
+:root[data-theme=nest] dialog{background:#1e150d!important;border-color:#5a4430!important}
+.owl{display:block;width:72px;height:72px;margin:0 auto 6px} .owl svg{width:100%;height:100%}
+#appearance{max-width:520px;width:calc(100vw - 48px);max-height:calc(100vh - 80px);padding:18px 20px;border-radius:12px;border:1px solid var(--edge);background:#16181c;color:inherit}
+#appearance::backdrop{background:rgba(0,0,0,.5)} #appearance h2{margin:0 0 8px;font-size:20px} #appearance h3{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;opacity:.7}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .sw{width:34px;height:34px;border-radius:8px;border:2px solid transparent;cursor:pointer;padding:0} .sw[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--acc)}
 </style>
 </head>
 <body>
@@ -33,7 +47,7 @@ button,input,select{font:inherit;color:inherit}
 #hud b{font-weight:500}
 #hud .row{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
 #hud .m{color:var(--mute)}
-.fbtn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--edge);background:#22262d;color:inherit;cursor:pointer;font:inherit;font-weight:500}
+.fbtn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--edge);background:var(--btn2,#22262d);color:inherit;cursor:pointer;font:inherit;font-weight:500}
 .fbtn:hover,.fbtn[aria-expanded="true"]{border-color:var(--acc)}
 .fbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}
 #fileMenu{position:absolute;left:12px;z-index:5;min-width:250px;padding:6px;display:grid;gap:2px}
@@ -47,7 +61,7 @@ button,input,select{font:inherit;color:inherit}
 .chip.hole{background:var(--hole);color:#1d0503}
 .chip.sym{background:#d46cff;color:#1b0622}
 .plc.on{background:#ffba5a;color:#16181c;border-color:#ffba5a} #plChips{flex-wrap:wrap} #hPlates .ck{font-size:13px}
-.mini{width:28px;height:28px;border-radius:8px;border:1px solid var(--edge);background:#22262d;cursor:pointer;font-weight:700;line-height:1}
+.mini{width:28px;height:28px;border-radius:8px;border:1px solid var(--edge);background:var(--btn2,#22262d);cursor:pointer;font-weight:700;line-height:1}
 .mini:hover{border-color:var(--acc)}
 #top{position:absolute;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
 .tb{height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--solid);cursor:pointer;font-weight:500;font-size:14px}
@@ -83,6 +97,7 @@ button,input,select{font:inherit;color:inherit}
   <button class="mi" role="menuitem" id="expSel" title="Print files for the selected parts only">Export selection (.zip)</button>
   <hr>
   <button class="mi" role="menuitem" id="wtBtn" title="Grams, metres of filament and cost of the model or the selection">Weight and cost…</button>
+  <button class="mi" role="menuitem" id="lookBtn" title="Style, the background, the plates' colour and the highlight colour">Appearance…</button>
   <button class="mi" role="menuitem" id="optsBtn">Options…</button>
   <button class="mi" role="menuitem" id="aboutBtn">About Lloyd3D</button>
   <input type="file" id="lithoFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.bmp" hidden><input type="file" id="openFile" accept=".json,application/json" hidden><input type="file" id="importFile" accept=".stl,.obj,.mtl,.3mf,.svg,.json,.png,.jpg,.jpeg,application/json" multiple hidden>
@@ -119,7 +134,24 @@ button,input,select{font:inherit;color:inherit}
   <p class="hint" style="margin:6px 0 0">A guess close to what slicers say; supports, brim and purge aren't counted. Solid is every bit filled. Painted areas count with their part's colour.</p>
   <div class="btns"><button class="btn pri" id="wtClose">Close</button></div>
 </dialog>
+<dialog id="appearance" aria-labelledby="apT">
+  <div class="owl" id="apOwl"></div>
+  <h2 id="apT">Appearance</h2>
+  <h3>Style</h3>
+  <div class="seg" id="apTheme" role="group" aria-label="Style"><button data-v="nest" title="Lloyd3D's own style: woven strands over hex cells, warm woods, straw gold and owl amber">Nestwork</button><button data-v="classic" title="The original dark grey look">Classic</button></div>
+  <h3>Around the plates</h3>
+  <div class="seg seg3" id="apScene" role="group" aria-label="Background"><button data-v="birdhouse" title="Inside a wooden bird house, kept dim">Bird house</button><button data-v="studio" title="A plain dark gradient">Studio</button><button data-v="colour" title="One colour of your choice">Plain colour</button></div>
+  <div class="colrow" id="apBgRow"><input type="color" id="apBg" aria-label="Background colour"></div>
+  <h3>Build plates</h3>
+  <div class="swatches" id="apPlates"></div>
+  <div class="f2" style="margin-top:8px"><label class="fl">Your own<span class="colrow"><input type="color" id="apPlate" aria-label="Plate colour"></span></label><label class="ck"><input type="checkbox" id="apShowPlate"> Show the plates</label></div>
+  <h3>Highlight colour</h3>
+  <div class="swatches" id="apAccents"></div>
+  <p class="hint" style="margin:10px 0 0">Every plate is the same colour, and these settings are kept in this browser.</p>
+  <div class="btns"><button class="btn" id="apReset">Back to Nestwork</button><button class="btn pri" id="apClose">Done</button></div>
+</dialog>
 <dialog id="about" aria-labelledby="aboutT">
+  <div class="owl" id="aboutOwl"></div>
   <h2 id="aboutT">Lloyd3D <span class="hint" id="aboutVer"></span></h2>
   <p class="hint" style="margin:4px 0 0">The hobbyist's dream 3D model maker: build parts for 3D printing like a Minecraft build. Made by Joshua Leonard (Joshspaceboy).</p>
   <h3>More from Joshua</h3>
@@ -194,7 +226,7 @@ button,input,select{font:inherit;color:inherit}
 .f3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
 .f2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px}
 label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
-.inp{height:40px;width:100%;padding:0 8px;border-radius:8px;border:1px solid #363c45;background:var(--field);font-size:16px}
+.inp{height:40px;width:100%;padding:0 8px;border-radius:8px;border:1px solid var(--line,#363c45);background:var(--field);font-size:16px}
 .inp:focus{outline:2px solid var(--acc);outline-offset:0;border-color:transparent}
 .ck{display:flex;align-items:center;gap:8px;min-height:36px;font-size:14px;cursor:pointer}
 .ck input{width:18px;height:18px;accent-color:var(--acc)}
@@ -212,9 +244,9 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #about ul{padding-left:18px;margin:4px 0} #about li{margin:4px 0;font-size:13px} #about a{color:var(--accent,#ff7a1a)}
 #fontLic ul{padding-left:18px;margin:8px 0 12px} #fontLic li{margin:4px 0;font-size:13px}
 #fontLic pre{white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto;background:#0f1013;padding:10px;border-radius:8px}
-.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid #363c45;border-radius:9px;overflow:hidden;margin-bottom:8px}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line,#363c45);border-radius:9px;overflow:hidden;margin-bottom:8px}
 .seg3{grid-template-columns:1fr 1fr 1fr} .seg button{height:36px;border:0;background:var(--field);cursor:pointer;font-size:14px}
-.seg button.on{background:var(--acc);color:#1a0d02;font-weight:500}
+.seg button.on,.seg button[aria-pressed=true]{background:var(--acc);color:#1a0d02;font-weight:500}
 .seg button.on.h{background:var(--hole);color:#1d0503}
 .seg.seg3{grid-template-columns:repeat(3,1fr)}.seg4{grid-template-columns:repeat(4,1fr)}
 .refCard{border:1px solid var(--edge);border-radius:10px;padding:8px;margin-bottom:8px}
@@ -223,7 +255,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .refHead span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .refCard input[type=range]{width:100%}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
-.btn{height:40px;border-radius:9px;border:1px solid #363c45;background:#20242a;cursor:pointer;font-size:14px}
+.btn{height:40px;border-radius:9px;border:1px solid var(--line,#363c45);background:var(--btn,#20242a);cursor:pointer;font-size:14px}
 .btn:hover{border-color:#59616d}
 .btn.pri{background:var(--acc);color:#1a0d02;border-color:var(--acc);font-weight:500;grid-column:1/-1}
 .btn.warn:hover{border-color:var(--hole);color:#ffb4ad}
@@ -234,7 +266,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .palrow .n{font-size:12px;color:var(--mute)}
 #palList{display:grid;grid-template-columns:repeat(8,27px);gap:6px;justify-content:start}
 #palList .sw{width:27px;height:27px}
-#ptPrev{width:100%;height:64px;border-radius:8px;border:1px solid #363c45;margin:2px 0 8px}
+#ptPrev{width:100%;height:64px;border-radius:8px;border:1px solid var(--line,#363c45);margin:2px 0 8px}
 .texPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .texPick button{padding:7px 4px}
 .alignGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:6px}
@@ -252,8 +284,8 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .texBar .stop{position:absolute;top:-4px;bottom:-4px;width:8px;margin-left:-4px;background:#fff;border:1px solid #000;border-radius:3px;cursor:ew-resize;z-index:2;touch-action:none}
 .texBarEnds{display:flex;justify-content:space-between;font-size:11px;opacity:.7}
 .ptcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
-.ptsav{position:relative;width:64px;height:30px;border-radius:7px;border:1px solid #363c45;cursor:pointer;background-size:cover}
-.ptsav b{position:absolute;right:-6px;top:-7px;width:18px;height:18px;border-radius:50%;background:#2a2f37;border:1px solid #3a414b;font:600 11px/16px Rubik,sans-serif;text-align:center}
+.ptsav{position:relative;width:64px;height:30px;border-radius:7px;border:1px solid var(--line,#363c45);cursor:pointer;background-size:cover}
+.ptsav b{position:absolute;right:-6px;top:-7px;width:18px;height:18px;border-radius:50%;background:var(--chip,#2a2f37);border:1px solid var(--line2,#3a414b);font:600 11px/16px Rubik,sans-serif;text-align:center}
 #slotEdit{display:grid;justify-items:center;gap:8px;margin-bottom:6px}
 #mixer{width:200px;height:200px;cursor:crosshair;touch-action:none}
 #slotEdit .f2{width:100%}
@@ -261,14 +293,14 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #warn{font-size:13px;margin:0 0 8px}
 #warn .bad{color:#ffb4ad}
 .colrow{display:flex;gap:6px;align-items:center}
-.colrow input[type=color]{width:44px;height:40px;padding:2px;border-radius:8px;border:1px solid #363c45;background:var(--field);cursor:pointer}
+.colrow input[type=color]{width:44px;height:40px;padding:2px;border-radius:8px;border:1px solid var(--line,#363c45);background:var(--field);cursor:pointer}
 .colrow .btn{flex:1;height:40px;padding:0 6px}
 .shapes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-.shp{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:9px;border:1px solid #363c45;background:var(--field);cursor:pointer;font-size:14px}
+.shp{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:9px;border:1px solid var(--line,#363c45);background:var(--field);cursor:pointer;font-size:14px}
 .shp.on{border-color:var(--acc);background:#2a1d12}
 .shp svg,.chip-tool svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;min-height:40px;padding:4px;border:1px dashed #2f343c;border-radius:10px}
-.chip-tool{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 9px;border-radius:8px;border:1px solid #363c45;background:#20242a;cursor:grab;font-size:13px}
+.chip-tool{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 9px;border-radius:8px;border:1px solid var(--line,#363c45);background:var(--btn,#20242a);cursor:grab;font-size:13px}
 @media (max-width:760px){#panel{display:none;left:12px;right:12px;width:auto;top:112px;bottom:150px}#panel.open{display:grid}}
 @media (min-width:761px){#panelBtn{display:none}}
 </style>
@@ -589,7 +621,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   <section>
     <h2>View</h2>
     <div class="f2"><label class="fl">Units<select class="inp" id="units"><option value="mm">Millimetres</option><option value="in">Inches</option></select></label><label class="ck"><input type="checkbox" id="showPlate"> Show plate</label></div>
-    <div class="f2"><label class="fl">Background<span class="colrow"><input type="color" id="bgCol" aria-label="Background colour"><button class="btn" id="bgReset">Default</button></span></label><label class="fl">Plate<span class="colrow"><input type="color" id="plateCol" aria-label="Plate colour"><button class="btn" id="plateReset">Default</button></span></label></div>
+    <button class="btn" id="lookBtn2" title="Style, the background, the plates' colour and the highlight colour">Appearance…</button>
   </section>
 
   <section>
@@ -651,12 +683,13 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 #introCard p{margin:0 0 12px;color:#cfd4da}
 .keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;margin:0 0 16px;font-size:14px}
 .keys div{display:flex;gap:8px;align-items:baseline}
-kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;background:#2a2f37;border:1px solid #3a414b;white-space:nowrap}
+kbd{font:500 12px Rubik,system-ui,sans-serif;padding:2px 6px;border-radius:6px;background:var(--chip,#2a2f37);border:1px solid var(--line2,#3a414b);white-space:nowrap}
 #coarse{color:#ffcf9e}
 @media (max-width:600px){.keys{grid-template-columns:1fr}}
 </style>
 <div id="start">
   <div id="startCard" class="glass" role="dialog" aria-labelledby="startT">
+    <div class="owl" id="startOwl"></div>
     <h1 id="startT">Lloyd3D</h1>
     <p>The hobbyist&#39;s dream 3D model maker.</p>
     <div id="startMain">

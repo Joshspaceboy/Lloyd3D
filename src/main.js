@@ -112,7 +112,7 @@ if (H && H.ready) H.ready(start); else start(H && H.data ? H.data : {});
 
 /* test hook used by tests/smoke.mjs */
 window.__lloyd = {
-  st, prefs, walker, fly, heldKeys: () => [...keys], threadInfo: geomEngine.threadInfo, platesShown: view.platesShown, aimableIds: view.aimableIds, gfxInfo: view.gfxInfo, bindUpdatesForCheck: ui.bindUpdates, compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, makeObj: io.makeObj, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
+  st, prefs, walker, fly, heldKeys: () => [...keys], threadInfo: geomEngine.threadInfo, platesShown: view.platesShown, sceneBg: view.sceneBg, aimableIds: view.aimableIds, gfxInfo: view.gfxInfo, bindUpdatesForCheck: ui.bindUpdates, compPts, paintedSlots: view.paintedSlots, thinParts: () => view.thinParts, paintedSlotNear: view.paintedSlotNear, redraw: () => refresh(), projectJson: io.projectJson, make3mf: io.make3mf, makeObj: io.makeObj, selectionJson: io.selectionJson, engine: geomEngine.engineName, doc: () => doc, holeOutlineVisible: view.holeOutlineVisible, makeBundle: io.makeBundle, setTool, setView: camera.setView, frame: camera.frame, act,
   screenOf,
   gizmoScreen: p => screenOf(view.gizmo.localToWorld(new THREE.Vector3(...p)).toArray()),
   useSample: () => { replaceDoc(sample()); refresh(); }, // checks start from the sample, as before the start menu

@@ -97,11 +97,18 @@ export function pruneComps(keep) { if (st.comps.some(c => !keep(c))) st.comps = 
 
 // per-browser preferences (saved by io.savePrefs); never part of the document
 export const DEFAULT_HOTBAR = ['select', 'shape', 'line', 'modeling', 'push', 'drill', 'scale', 'paint', 'measure'];
-export const DEFAULT_PLATE_COLOR = '#7a5c30';
+export const DEFAULT_PLATE_COLOR = '#b98d56'; // birch (the plate was '#7a5c30' before Nestwork)
+/* Appearance (File > Appearance…): theme nest (Nestwork, Lloyd3D's own style) or classic; the scene round the plates
+   birdhouse (inside a bird house), studio (the old dark gradient) or colour (prefs.bg); accent = a colour for the UI's
+   highlights, null for the theme's own; the colour choices offered */
+export const THEMES = { nest: 'Nestwork', classic: 'Classic' };
+export const SCENES = { birdhouse: 'Bird house', studio: 'Studio', colour: 'Plain colour' };
+export const PLATE_COLOURS = [['#b98d56', 'Birch'], ['#d6b46c', 'Straw'], ['#6b4528', 'Walnut'], ['#7a5c30', 'Oak'], ['#4b5562', 'Slate'], ['#5d6b3e', 'Moss'], ['#e6e0d2', 'Snow'], ['#2a2f42', 'Night']];
+export const ACCENTS = [['#f2a33a', 'Owl amber'], ['#ff7a1a', 'Ember'], ['#8fbf5a', 'Moss'], ['#6fb6e8', 'Sky'], ['#d98fd0', 'Thistle'], ['#e8c07a', 'Straw']];
 // fit = clearance in mm that Make pocket adds all round, so the insert fits once printed
 // Options: gpu auto/high/low and aa (smoothing) apply when the renderer is made (the next start); res (resolution
 // scale 0.5–1), threads (texture workers, 0 = as many as suit the computer) and light (Light preview at start) at once
-export const prefs = { hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [], gpu: 'auto', aa: true, res: 1, threads: 0, light: false,
+export const prefs = { theme: 'nest', scene: 'birdhouse', accent: null, hotbar: DEFAULT_HOTBAR.slice(), units: 'mm', bg: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true, fit: 0.2, line: 0.4, layer: 0.2, known: [], gpu: 'auto', aa: true, res: 1, threads: 0, light: false,
   fil: { mat: 'PLA', dens: 1.24, dia: 1.75, kg: 20, infill: 15, walls: 2 } }; // fil: the filament for Weight and cost (g/cm³, mm, price per kg, infill %, wall lines)
 // filament densities, g/cm³ (typical; brands vary a few percent)
 export const FILAMENTS = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21, Nylon: 1.14, 'PLA-CF': 1.3, PC: 1.2 };

@@ -7,7 +7,7 @@ import { solidGeo, unionGeometries, unionColoured, splitMeshData } from './geom.
 import { paintMesh } from './paint.js';
 import { emit } from './events.js';
 
-import { prefs, DEFAULT_HOTBAR, PREFS_KEY, st } from './state.js';
+import { prefs, DEFAULT_HOTBAR, PREFS_KEY, st, THEMES, SCENES } from './state.js';
 
 const KEY = 'lloyd3d.v1', OLD_KEYS = ['axiomcad.v1'];
 
@@ -25,7 +25,10 @@ export function loadPrefs(knownTools) {
   DEFAULT_HOTBAR.forEach((id, i) => { if (id && !seen.includes(id) && !prefs.hotbar.includes(id) && !prefs.hotbar[i]) prefs.hotbar[i] = id; });
   if (p.units === 'in' || p.units === 'mm') prefs.units = p.units;
   if (p.bg === null || /^#[0-9a-f]{6}$/i.test(p.bg || '')) prefs.bg = p.bg ?? null;
-  if (/^#[0-9a-f]{6}$/i.test(p.plateColor || '')) prefs.plateColor = p.plateColor;
+  if (/^#[0-9a-f]{6}$/i.test(p.plateColor || '') && (p.scene || p.plateColor !== '#7a5c30')) prefs.plateColor = p.plateColor; // the old default plate becomes birch, unless it was chosen in Appearance
+  if (THEMES[p.theme]) prefs.theme = p.theme;
+  if (SCENES[p.scene]) prefs.scene = p.scene; else if (p.bg) prefs.scene = 'colour'; // a colour picked before Appearance existed stays
+  if (p.accent === null || /^#[0-9a-f]{6}$/i.test(p.accent || '')) prefs.accent = p.accent ?? null;
   if (typeof p.showPlate === 'boolean') prefs.showPlate = p.showPlate;
   if (typeof p.fit === 'number' && p.fit >= 0 && p.fit <= 2) prefs.fit = p.fit;
   if (typeof p.line === 'number' && p.line >= 0.1 && p.line <= 2) prefs.line = p.line;

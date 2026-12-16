@@ -50,6 +50,49 @@ function plateTexture(w, d, color) {
   g.strokeStyle = 'rgba(15,9,3,.8)'; g.lineWidth = 10; g.strokeRect(5, 5, W - 10, H - 10);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); return tex;
 }
+/* the bird house round the plates (prefs.scene birdhouse), Nestwork's scene: an equirectangular picture of the inside
+   of a wooden bird house, kept dim so it never pulls the eye: upright planks with their grain and a knot or two (the
+   layers of growth), darker corners, a slatted roof, a floor of woven straw (the nest) and the round entrance hole, the
+   only bright thing, with daylight and leaves beyond it. Drawn once and kept. */
+let birdTex = null;
+function birdhouse() {
+  if (birdTex) return birdTex;
+  const W = 2048, H = 1024, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  let s = 20261215; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+  const lat = d => H / 2 - d / 180 * H, top = lat(34), bot = lat(-24); // the wall band, by latitude
+  // walls: planks of a few tones, seams, grain and knots
+  const pw = W / 64; for (let i = 0; i < 64; i++) {
+    const x = i * pw, t = 0.8 + rnd() * 0.25; g.fillStyle = `rgb(${Math.round(62 * t)},${Math.round(44 * t)},${Math.round(28 * t)})`; g.fillRect(x, top, pw + 1, bot - top);
+    g.strokeStyle = 'rgba(232,192,122,.07)'; g.lineWidth = 1;
+    for (let k = 0; k < 5; k++) { const gx = x + 4 + rnd() * (pw - 8), a = 1 + rnd() * 3, f = 0.01 + rnd() * 0.02; g.beginPath(); for (let y = top; y <= bot; y += 6) g.lineTo(gx + Math.sin(y * f) * a, y); g.stroke(); }
+    if (rnd() < 0.18) { const kx = x + pw / 2, ky = top + rnd() * (bot - top); for (let r = 2; r < 12; r += 2.5) { g.strokeStyle = `rgba(20,12,6,${0.35 - r / 50})`; g.beginPath(); g.ellipse(kx, ky, r * 0.7, r * 1.6, 0, 0, Math.PI * 2); g.stroke(); } }
+    g.fillStyle = 'rgba(14,9,5,.75)'; g.fillRect(x, top, 2, bot - top);
+  }
+  // the four corners of the box, in shadow
+  for (const u of [0.125, 0.375, 0.625, 0.875]) { const gr = g.createLinearGradient(u * W - 90, 0, u * W + 90, 0); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(8,5,2,.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(u * W - 90, top, 180, bot - top); }
+  // the roof: dark slats
+  g.fillStyle = '#1a120b'; g.fillRect(0, 0, W, top);
+  for (let y = top - 22; y > 0; y -= 24) { g.fillStyle = 'rgba(232,192,122,.04)'; g.fillRect(0, y, W, 2); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, y + 2, W, 3); }
+  // the floor: woven straw on dark ground
+  g.fillStyle = '#1d140c'; g.fillRect(0, bot, W, H - bot);
+  for (let i = 0; i < 900; i++) {
+    const x = rnd() * W, y = bot + rnd() * (H - bot), l = 30 + rnd() * 90, a = rnd() * Math.PI, bend = (rnd() - 0.5) * 40;
+    g.strokeStyle = `rgba(${200 + rnd() * 40 | 0},${160 + rnd() * 40 | 0},${90 + rnd() * 30 | 0},${0.06 + rnd() * 0.14})`; g.lineWidth = 1 + rnd() * 1.5;
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * l / 2 + bend, y + Math.sin(a) * l / 6 + bend / 4, x + Math.cos(a) * l, y + Math.sin(a) * l / 3); g.stroke();
+  }
+  const edge = g.createLinearGradient(0, bot - 30, 0, bot + 40); edge.addColorStop(0, 'rgba(0,0,0,0)'); edge.addColorStop(0.5, 'rgba(6,4,2,.6)'); edge.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = edge; g.fillRect(0, bot - 30, W, 70);
+  // the entrance hole, a little to the side of straight ahead and above: daylight and leaves, a pale rim, light on the wall
+  const hx = W * 0.31, hy = lat(16), hr = 64;
+  const spill = g.createRadialGradient(hx, hy, hr, hx, hy, hr * 5); spill.addColorStop(0, 'rgba(255,214,150,.20)'); spill.addColorStop(1, 'rgba(255,214,150,0)'); g.fillStyle = spill; g.fillRect(hx - hr * 5, hy - hr * 5, hr * 10, hr * 10);
+  g.save(); g.beginPath(); g.arc(hx, hy, hr, 0, Math.PI * 2); g.clip();
+  const sky = g.createLinearGradient(0, hy - hr, 0, hy + hr); sky.addColorStop(0, '#cfe6f2'); sky.addColorStop(0.6, '#e9f2e6'); sky.addColorStop(1, '#9fbf83'); g.fillStyle = sky; g.fillRect(hx - hr, hy - hr, hr * 2, hr * 2);
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${70 + rnd() * 40 | 0},${110 + rnd() * 50 | 0},${50 + rnd() * 30 | 0},.55)`; g.beginPath(); g.ellipse(hx - hr + rnd() * hr * 2, hy + hr * 0.2 + rnd() * hr, 6 + rnd() * 10, 3 + rnd() * 5, rnd() * Math.PI, 0, Math.PI * 2); g.fill(); }
+  g.restore();
+  for (let r = hr; r < hr + 9; r += 1.5) { g.strokeStyle = `rgba(214,180,120,${0.5 - (r - hr) / 22})`; g.lineWidth = 1.5; g.beginPath(); g.arc(hx, hy, r, 0, Math.PI * 2); g.stroke(); } // end grain, in rings
+  // dim it all a touch toward the roof and floor
+  const v = g.createLinearGradient(0, 0, 0, H); v.addColorStop(0, 'rgba(0,0,0,.45)'); v.addColorStop(0.4, 'rgba(0,0,0,0)'); v.addColorStop(0.62, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.5)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+  birdTex = new THREE.CanvasTexture(c); birdTex.mapping = THREE.EquirectangularReflectionMapping; birdTex.colorSpace = THREE.SRGBColorSpace; return birdTex;
+}
 // a plate's number, on the floor in front of its left corner
 function plateLabel(n, on) {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
@@ -60,13 +103,14 @@ function plateLabel(n, on) {
 // the centre of the plate being worked on (world mm): build walls, the symmetry plane and the section frame sit on it
 export const plateCentre = () => plateOffset(st.plate);
 // for the checks: which plates are drawn, and which parts can be aimed at
+export const sceneBg = () => !scene.background ? null : scene.background.isTexture ? 'birdhouse' : '#' + scene.background.getHexString();
 export const platesShown = () => bedGroup.children.filter(o => o.userData.plate).map(o => o.userData.plateNo);
 export const aimableIds = () => [...new Set(pickables.map(m => m.userData.pid))];
 // rebuilds the plates (one per doc.plates, laid out round the first; only the one worked on with st.platesOnly), their
 // build volumes, numbers and the axis arrows when the bed size, the plates or view prefs change
 function buildBed() {
   const [w, d, h] = doc.bed, key = JSON.stringify([w, d, h, prefs.plateColor, doc.plates, st.plate, st.platesOnly]);
-  scene.background = prefs.bg ? new THREE.Color(prefs.bg) : null;
+  scene.background = prefs.scene === 'birdhouse' ? birdhouse() : prefs.scene === 'colour' && prefs.bg ? new THREE.Color(prefs.bg) : null; // studio: the page's own gradient shows through
   if (key !== bedKey) {
     bedKey = key;
     for (const o of [...bedGroup.children]) { bedGroup.remove(o); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) { if (m.material.map && !m.material.map.userData.shared) m.material.map.dispose(); m.material.dispose(); } }); }

@@ -4,7 +4,8 @@ import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, ty
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { readSvg } from './svg.js';
 import { fontChoices, licences, OFL } from './text.js';
-import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker, FILAMENTS } from './state.js';
+import { st, oc, prefs, selIds, selectOnly, DEFAULT_PLATE_COLOR, walker, FILAMENTS, PLATE_COLOURS, ACCENTS } from './state.js';
+import { OWL_SVG, OWL_ICON } from './owl.js';
 import { setWalk } from './walk.js';
 import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
@@ -407,7 +408,7 @@ export function syncPanel() {
   syncTexture();
   setLen('bedW', doc.bed[0]); setLen('bedD', doc.bed[1]); setLen('bedH', doc.bed[2]);
   $('symX').checked = st.sym.x; $('symY').checked = st.sym.y; $('symAt').textContent = `through X ${fmtLen(st.sym.c[0])}, Y ${fmtLen(-st.sym.c[1])} ${unitLabel()}`;
-  setVal('units', prefs.units); setVal('bgCol', prefs.bg || '#15171b'); setVal('plateCol', prefs.plateColor); $('showPlate').checked = prefs.showPlate;
+  setVal('units', prefs.units); $('showPlate').checked = prefs.showPlate;
   $('bar').querySelectorAll('.slot').forEach(b => b.classList.toggle('on', b.dataset.t === st.tool || (b.dataset.t === groupHead(st.tool) && !prefs.hotbar.includes(st.tool))));
   document.querySelectorAll('#pal .sw, #palList .sw').forEach(b => b.classList.toggle('on', +b.dataset.i === st.active));
   syncPaintPanel();
@@ -667,6 +668,39 @@ function bindWeight() {
   document.querySelectorAll('#wtOf button').forEach(b => b.onclick = () => { wtOf = b.dataset.v; document.querySelectorAll('#wtOf button').forEach(c => c.setAttribute('aria-pressed', String(c === b))); wtWork(); });
   $('wtBtn').onclick = () => { openMenu(false); showWeight(); };
   $('wtClose').onclick = () => $('weight').close();
+}
+/* Appearance (File menu): Nestwork or Classic, what is round the plates, the plates' colour, the highlight colour.
+   applyLook puts the style on the page (data-theme, --acc, the owl and the tab's icon); the scene and plates follow
+   from prefs in view.js */
+export function applyLook() {
+  const r = document.documentElement; r.dataset.theme = prefs.theme;
+  if (prefs.accent) r.style.setProperty('--acc', prefs.accent); else r.style.removeProperty('--acc');
+  for (const id of ['startOwl', 'aboutOwl', 'apOwl']) if ($(id) && !$(id).firstChild) $(id).innerHTML = OWL_SVG.replace(/owlBody/g, 'owlBody' + id);
+  $('favicon').href = OWL_ICON;
+}
+function syncLook() {
+  const press = (box, v) => document.querySelectorAll(`#${box} [data-v]`).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  press('apTheme', prefs.theme); press('apScene', prefs.scene); press('apPlates', prefs.plateColor); press('apAccents', prefs.accent || '');
+  const own = $('apAccents').firstElementChild; if (own) own.style.background = prefs.theme === 'classic' ? '#ff7a1a' : '#f2a33a';
+  $('apBgRow').hidden = prefs.scene !== 'colour'; $('apBg').value = prefs.bg || '#2a2017'; $('apPlate').value = prefs.plateColor; $('apShowPlate').checked = prefs.showPlate;
+}
+function showLook() { openMenu(false); syncLook(); if (!$('appearance').open) $('appearance').showModal(); }
+function bindLook() {
+  const sw = ([c, n], v = c) => `<button class="sw" data-v="${v}" title="${n}" aria-label="${n}" style="background:${c}"></button>`;
+  $('apPlates').innerHTML = PLATE_COLOURS.map(p => sw(p)).join('');
+  $('apAccents').innerHTML = sw([prefs.theme === 'classic' ? '#ff7a1a' : '#f2a33a', "The style's own"], '') + ACCENTS.map(p => sw(p)).join('');
+  const changed = () => { applyLook(); syncLook(); emit('prefs'); emit('redraw'); };
+  document.querySelectorAll('#apTheme [data-v]').forEach(b => b.onclick = () => { prefs.theme = b.dataset.v; changed(); });
+  document.querySelectorAll('#apScene [data-v]').forEach(b => b.onclick = () => { prefs.scene = b.dataset.v; if (b.dataset.v === 'colour' && !prefs.bg) prefs.bg = '#2a2017'; changed(); });
+  $('apBg').oninput = e => { prefs.bg = e.target.value; changed(); };
+  $('apPlates').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { prefs.plateColor = b.dataset.v; changed(); } };
+  $('apPlate').oninput = e => { prefs.plateColor = e.target.value; changed(); };
+  $('apShowPlate').onchange = e => { prefs.showPlate = e.target.checked; changed(); };
+  $('apAccents').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { prefs.accent = b.dataset.v || null; changed(); } };
+  $('apReset').onclick = () => { Object.assign(prefs, { theme: 'nest', scene: 'birdhouse', accent: null, plateColor: DEFAULT_PLATE_COLOR, showPlate: true }); changed(); };
+  $('apClose').onclick = () => $('appearance').close();
+  $('lookBtn').onclick = showLook;
+  applyLook();
 }
 let deskInfo = null, needRestart = false;
 async function showOptions() {
@@ -981,7 +1015,7 @@ export function bindPanel() {
   $('aboutBtn').onclick = () => { openMenu(false); showAbout(); };
   $('optsBtn').onclick = () => { openMenu(false); showOptions(); };
   $('opClose').onclick = () => $('options').close();
-  bindOptions(); bindUpdates(); bindWeight();
+  bindOptions(); bindUpdates(); bindWeight(); bindLook();
   $('aboutClose').onclick = () => $('about').close();
   $('aboutFonts').onclick = () => { $('about').close(); $('fontLicBtn').onclick(); };
   $('addMode').onclick = () => { st.hole = false; syncPanel(); };
@@ -1242,10 +1276,7 @@ export function bindPanel() {
   ['bedW', 'bedD', 'bedH'].forEach(id => $(id).onchange = () => { const w = lenField('bedW', doc.bed[0]), d = lenField('bedD', doc.bed[1]), h = lenField('bedH', doc.bed[2]); if (w > 0 && d > 0 && h > 0) ops.setBed(w, d, h); else syncPanel(); });
   const viewChanged = () => { emit('prefs'); emit('redraw'); };
   $('units').onchange = e => { prefs.units = e.target.value === 'in' ? 'in' : 'mm'; viewChanged(); };
-  $('bgCol').oninput = e => { prefs.bg = e.target.value; viewChanged(); };
-  $('bgReset').onclick = () => { prefs.bg = null; viewChanged(); };
-  $('plateCol').onchange = e => { prefs.plateColor = e.target.value; viewChanged(); };
-  $('plateReset').onclick = () => { prefs.plateColor = DEFAULT_PLATE_COLOR; viewChanged(); };
+  $('lookBtn2').onclick = showLook;
   $('showPlate').onchange = e => { prefs.showPlate = e.target.checked; viewChanged(); };
   $('ovh').onchange = e => { st.overhang = e.target.checked; emit('redraw'); };
   $('thinCk').onchange = e => { st.thin = e.target.checked; emit('redraw'); };
