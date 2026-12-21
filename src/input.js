@@ -4,13 +4,14 @@ import { st, prefs, selIds, selectOnly, selectComps, walker } from './state.js';
 import { setWalk, walkKey, walkScale } from './walk.js';
 import { kids, groupBox, twinIds, compsCentre, clipboardOf, SLOTS } from './model.js';
 import { canvas, invalidateGrid } from './view.js';
-import { setScale, setView, frame, look, panOrtho, zoomOrtho } from './camera.js';
+import { setScale, setView, frame, look, panOrtho, zoomOrtho, cam } from './camera.js';
 import { pointer, cast, castGizmo, aimAlong } from './aim.js';
 import { toolById, setTool, pick, GROUPS, groupTool } from './tools/index.js';
 import { cycleShape } from './tools/shape.js';
 import { undo, redo, cancelHold, delPart, deleteParts, rotateHeld, rotateSelected, rotateParts, setHidden, showAll, setLocked, beginDrag, dragTo, endDrag, cancelDrag, beginCompDrag, compDragTo, extrudeFaces, pasteParts, drop, cancelScale, deleteLinePoints, extrudeLinePoint, moveComps } from './ops.js';
 import { curGrid, sn } from './grid.js';
-import { partById, POINTED } from './model.js';
+import { partById, POINTED, edgesOfComp, CAPPED } from './model.js';
+import { roundEdges } from './ops.js';
 import { on, emit } from './events.js';
 
 export const keys = new Set(); // held KeyboardEvent.code values
@@ -204,6 +205,9 @@ export function bindInput() {
     else if ((k === 'delete' || k === 'backspace') && st.comps.length && st.comps.every(c => c.k === 'v' && POINTED.includes((partById(c.pid) || {}).type))) { deleteLinePoints(st.comps); selectComps([]); emit('ui'); }
     else if (k === 'delete' || k === 'backspace') {
       const drawn = st.comps.length && st.comps.every(c => ['model', 'line'].includes((partById(c.pid) || {}).type)); // a drawn model or line has no faces of its own to delete: Delete removes the part
+      // Delete on corners of flat-faced parts rounds them off (the edge through each corner that runs the way you look)
+      const corners = !st.selSet.size && st.comps.length && st.comps.every(c => { const p = partById(c.pid); return c.k === 'v' && p && !CAPPED.includes(p.type) && edgesOfComp(p, c).length; });
+      if (corners) { roundEdges({ comps: st.comps, dir: cam().getWorldDirection(new THREE.Vector3()).toArray() }, st.rnd.r); emit('toast', `Corner rounded (${st.rnd.r} mm, the Edge size in the panel); Sharp puts it back`); return; }
       if (st.selSet.size) deleteParts(selIds()); else if (drawn) { deleteParts([...new Set(st.comps.map(c => c.pid))]); selectComps([]); emit('ui'); } else if (st.comps.length) emit('toast', 'Double-click to select the whole part, then Delete removes it');
     }
     else if (k === 'p' && toolById(st.tool).path) { if (toolById(st.tool).path()) setTool('sketch'); } // a picked face: extrude it along a path (Sketch tool)

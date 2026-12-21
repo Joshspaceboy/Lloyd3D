@@ -204,8 +204,13 @@ export const scl = (p, w) => p.sc ? w.map((v, i) => v * p.sc[i]) : w;
 const sclAbs = (p, w) => p.sc ? w.map((v, i) => v * Math.abs(p.sc[i])) : w;
 // extents before rot is applied
 // a twisted part (twist, Modify slot) reaches further sideways: its corners swing round as it turns
+/* trim (optional on a part: [x-, x+, y-, y+, z-, z+], the share of its own box cut away from each side, 0–0.95, in its
+   own frame before rot): a dome is a ball with half its bottom trimmed. p stays the middle of what is left, so its box
+   is the trimmed one (geom.js trimOn; ops.setTrim keeps the rest in place, or on the plate) */
+export const TRIM_SIDES = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
+export const trimmed = p => Array.isArray(p.trim) && p.trim.some(v => v > 0);
 export function extSquare(p) {
-  const e = extBase(p); if (!(p.twist && p.twist.a)) return e;
+  const e = trimmed(p) ? extBase(p).map((v, i) => v * (1 - p.trim[2 * i] - p.trim[2 * i + 1])) : extBase(p); if (!(p.twist && p.twist.a)) return e;
   const ax = p.twist.ax ?? 1, [i, j] = [[1, 2], [2, 0], [0, 1]][ax], a = p.twist.a * Math.PI / 180, out = e.slice(); let mi = 0, mj = 0;
   for (let k = 0; k <= 24; k++) { const t = a * k / 24, c = Math.cos(t), s = Math.sin(t); for (const [u, v] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const x = u * e[i] / 2, y = v * e[j] / 2; mi = Math.max(mi, Math.abs(x * c - y * s)); mj = Math.max(mj, Math.abs(x * s + y * c)); } }
   out[i] = 2 * mi; out[j] = 2 * mj; return out;
@@ -299,11 +304,19 @@ export const ROUNDABLE = ['box', 'wedge', 'pyramid', 'prism', 'poly', 'cyl', 'co
 export const roundable = p => !!p && ROUNDABLE.includes(p.type) && !(p.type === 'box' && p.rr > 0);
 const edgeKey = t => t.e ? 'e' + Math.min(...t.e) + '-' + Math.max(...t.e) : 'c' + t.c;
 export const sameEdge = (a, b) => edgeKey(a) === edgeKey(b);
-export function edgesOfComp(p, c) {
+/* a picked corner (k 'v') rounds the one edge through it that runs most nearly along dir (world, the way you look:
+   from the top, a box's upright edge; from the front, the one running away from you), like rounding a corner in a drawing */
+export function edgesOfComp(p, c, dir = [0, -1, 0]) {
   if (!roundable(p)) return [];
   if (CAPPED.includes(p.type)) return c.k !== 'f' ? [] : c.i === 2 ? [{ c: 0 }, { c: 1 }] : [{ c: c.i }];
   const P = polyOfSquare(p); if (!P) return [];
   if (c.k === 'e' && Array.isArray(c.i)) return [{ e: [Math.min(...c.i), Math.max(...c.i)] }];
+  if (c.k === 'v' && Number.isInteger(c.i) && P.v[c.i]) {
+    const R = p.rot ? rotMat(p.rot) : null, d = R ? [0, 1, 2].map(j => R[j] * dir[0] + R[3 + j] * dir[1] + R[6 + j] * dir[2]) : dir; // into the part's own frame
+    let best = null, bd = -1;
+    for (const t of allEdges(p)) { if (!t.e.includes(c.i)) continue; const a = P.v[t.e[0]], b = P.v[t.e[1]], u = [0, 1, 2].map(k => b[k] - a[k]), L = Math.hypot(...u) || 1, v = Math.abs(u[0] * d[0] + u[1] * d[1] + u[2] * d[2]) / L; if (v > bd) { bd = v; best = t; } }
+    return best ? [best] : [];
+  }
   if (c.k === 'f' && P.f[c.i]) { const f = P.f[c.i]; return f.map((a, j) => ({ e: [Math.min(a, f[(j + 1) % f.length]), Math.max(a, f[(j + 1) % f.length])] })); }
   return [];
 }

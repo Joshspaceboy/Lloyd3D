@@ -9,7 +9,7 @@ import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE, hiGreys, lithoDims } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE, hiGreys, lithoDims, trimmed } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
@@ -55,6 +55,7 @@ export function geoOf(p, grow = 0) {
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
   }
   if (p.rnd && p.rnd.length) g = roundOn(g, p);
+  if (trimmed(p) && M) g = trimOn(g, p, grow);
   turn(g, p); g.translate(p.p[0], p.p[1], p.p[2]); return g;
 }
 
@@ -73,6 +74,26 @@ export function filletCorner(C, u1, u2, r, bevel) {
   const a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]); let da = Math.atan2(T2[1] - O[1], T2[0] - O[0]) - a1; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
   const n = Math.max(2, Math.min(32, Math.ceil(Math.max(Math.abs(da) * r / 0.35, Math.abs(da) / (Math.PI / 12)))));
   return Array.from({ length: n + 1 }, (_, k) => { const a = a1 + da * k / n; return [O[0] + r * Math.cos(a), O[1] + r * Math.sin(a)]; });
+}
+// trim: the part cut back from the sides of its own box (model.trimmed), then moved so what is left sits round the middle
+const trimBase = new Map();
+function trimOn(g, p, grow) {
+  const key = JSON.stringify([{ ...p, p: 0, id: 0, color: 0, name: 0, parent: 0, rot: 0, hidden: 0, locked: 0, paint: 0, tex: 0, lat: 0 }, grow]);
+  let base = trimBase.get(key);
+  if (!base) {
+    g.computeBoundingBox(); const mn = g.boundingBox.min.toArray(), mx = g.boundingBox.max.toArray(), keep = []; const track = o => (keep.push(o), o);
+    try {
+      let m = track(toManifold(g)); const lo = [], hi = [];
+      for (let i = 0; i < 3; i++) {
+        const sz = mx[i] - mn[i], a = p.trim[2 * i] || 0, b = p.trim[2 * i + 1] || 0; lo[i] = mn[i] + a * sz; hi[i] = mx[i] - b * sz;
+        const n = [0, 0, 0]; if (a > 0) { n[i] = 1; m = track(m.trimByPlane(n, lo[i])); } if (b > 0) { const q = [0, 0, 0]; q[i] = -1; m = track(m.trimByPlane(q, -hi[i])); }
+      }
+      if (m.isEmpty()) return g;
+      base = fromManifold(m); base.translate(...lo.map((v, i) => -(v + hi[i]) / 2));
+    } catch (e) { console.warn('Trimming failed', e); return g; } finally { keep.forEach(o => o.delete()); }
+    trimBase.set(key, base); if (trimBase.size > 48) { const old = trimBase.keys().next().value; trimBase.get(old).dispose(); trimBase.delete(old); }
+  }
+  g.dispose(); return base.clone();
 }
 const edgeBase = new Map();
 function roundOn(g, p) {
@@ -764,7 +785,7 @@ function cutPart(p, hs, tri) {
 }
 const holesOn = (p, holes) => { const bb = bbox(p), inner = innerOf(p); return holes.filter(h => overlap(bb, bbox(h))).concat(inner ? [inner] : []); };
 const shapeKey = q => [q.type, q.p, q.s, q.d, q.d2, q.h, q.t, q.e, q.axis, q.sides, q.v, q.f, q.rot, q.wall, q.open, q.sc, q.mesh, q.ms, q.mesh && meshes.has(q.mesh), q.txt, q.font, q.fs, q.al, q.type === 'line' ? lineKey(q) : q.type === 'model' ? modelKey(q) : q.type === 'extrude' ? sweepKey(q) : q.type === 'revolve' ? JSON.stringify([q.sec, q.deg, q.ax, q.ar, q.o]) : 0, q.twist,
-  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.lat, q.type === 'litho' ? lithoKey(q) : 0, q.type === 'joiner' ? [q.jk, q.kind, q.kind === 'hole' ? FIT : 0] : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
+  q.type === 'joint' || q.type === 'jointcut' ? [q.jt, q.g, q.side, q.pts] : 0, q.rr, q.rnd, q.trim, q.lat, q.type === 'litho' ? lithoKey(q) : 0, q.type === 'joiner' ? [q.jk, q.kind, q.kind === 'hole' ? FIT : 0] : 0, q.chamf ? [q.chamf, bbox(q).min[1] < 0.02] : 0, q.shell || q.lamp ? [q.shell, q.lamp, q.drain] : 0, MECH.includes(q.type) ? [q.n, q.bore, q.ph, q.m, q.head, q.style, q.at, q.sl, q.gk, q.n2, q.bw, q.mo, q.rb, q.pt, q.kind, FIT] : q.fit ? FIT : 0];
 
 /* Smooth blend: a rounded seam (radius p.blend mm) where a solid meets each partner, a solid it touches.
    Built from signed distances to the two cut surfaces: their circular smooth-min (radius r) is the blended shape,

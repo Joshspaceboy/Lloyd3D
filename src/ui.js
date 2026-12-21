@@ -1,4 +1,5 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
+import * as THREE from 'three';
 import { roundable, edgesOfComp, lithoDims, plateOf, MAX_PLATES } from './model.js';
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
@@ -11,7 +12,7 @@ import { SHAPES, setShape } from './tools/shape.js';
 import { curGrid } from './grid.js';
 import { fmt, toPrinter, sizePrinter, fmtLen, fmtLenU, fromUnit, unitLabel, rotToPrinter, rotFromPrinter } from './units.js';
 import { applyRes, gfxInfo, canvas, overhangCount, thinParts, thinSkipped, invalidateGrid, matFor, previewSlot, wantPic } from './view.js';
-import { setView, setScale, stepOrtho } from './camera.js';
+import { setView, setScale, stepOrtho, cam } from './camera.js';
 import { pointer } from './aim.js';
 import { TOOLS, toolById, setTool, slotOf, GROUPS, groupHead, groupTool } from './tools/index.js';
 import * as ops from './ops.js';
@@ -483,6 +484,8 @@ export function syncPanel() {
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
     // the mechanical kit: a gear's teeth, a screw hole's or nut trap's settings, a box's rounded edges, a hole's fit
     const mech = !multi && ['gear', 'screw', 'nut', 'joint', 'thread'].includes(p.type), plainHole = !multi && p.kind === 'hole' && (p.type === 'cyl' || p.type === 'prism');
+    { const tp = selIds().map(partById).filter(Boolean), ok = tp.length && tp.every(q => !['joint', 'jointcut'].includes(q.type)); $('pTrimF').hidden = !ok;
+      if (ok) for (let k = 0; k < 6; k++) { const v = Math.round(((p.trim || [])[k] || 0) * 100); if (document.activeElement !== $('tr' + k)) $('tr' + k).value = v; $('trV' + k).textContent = v + '%'; } }
     const rp = selIds().map(partById); $('rndPF').hidden = !(rp.length && rp.every(q => roundable(q) && q.type !== 'box')); setLen('rndPR', st.rnd.r);
     $('pMechF').hidden = !(mech || (!multi && p.type === 'box') || plainHole);
     if (!$('pMechF').hidden) {
@@ -1122,7 +1125,7 @@ export function bindPanel() {
   // Round / Bevel / Sharp: the picked edges and faces, or every edge of the selected parts
   for (const w of ['C', 'P']) {
     $('rnd' + w + 'R').onchange = () => { const v = numLen('rnd' + w + 'R'); if (v > 0) st.rnd.r = v; syncPanel(); };
-    const go = (r, b) => ops.roundEdges(w === 'C' ? { comps: st.comps } : { ids: selIds() }, r, b);
+    const go = (r, b) => ops.roundEdges(w === 'C' ? { comps: st.comps, dir: cam().getWorldDirection(new THREE.Vector3()).toArray() } : { ids: selIds() }, r, b);
     $('rnd' + w + 'Round').onclick = () => go(st.rnd.r, false); $('rnd' + w + 'Bevel').onclick = () => go(st.rnd.r, true); $('rnd' + w + 'Sharp').onclick = () => go(0);
   }
   // lattices
@@ -1130,6 +1133,8 @@ export function bindPanel() {
   $('plCell').onchange = () => { const v = numLen('plCell'); v >= 2 ? ops.setLattice(selIds(), { cell: v }) : syncPanel(); };
   $('plWall').onchange = () => { const v = numLen('plWall'); v >= 0.4 ? ops.setLattice(selIds(), { w: v }) : syncPanel(); };
   $('plSeed').onclick = () => ops.setLattice(selIds(), { seed: 1 + Math.floor(Math.random() * 1e6) });
+  // trim sliders: the readout follows while dragging, the cut is made on letting go (one undo step)
+  for (let k = 0; k < 6; k++) { $('tr' + k).oninput = e => { $('trV' + k).textContent = e.target.value + '%'; }; $('tr' + k).onchange = e => ops.setTrim(selIds(), { [k]: +e.target.value / 100 }); }
   // lithophane settings
   const lithoIn = v => ops.setLitho(selIds(), v);
   document.querySelectorAll('#plForm button').forEach(b => b.onclick = () => lithoIn({ form: b.dataset.v }));

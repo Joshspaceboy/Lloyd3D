@@ -6,7 +6,7 @@ import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
 import { sweepBounds, sweepProblem, revolveBounds } from './sweep.js';
 import { st, selectOnly, toggleSelect } from './state.js';
-import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS, plateOf, plateOffset, MAX_PLATES } from './model.js';
+import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS, plateOf, plateOffset, MAX_PLATES, extSquare } from './model.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
@@ -372,11 +372,26 @@ export function setLitho(ids, v) {
     p.ms = lithoDims(p).ms.map(x => +x.toFixed(4)); p.p[1] = r3(bottom + ext(p)[1] / 2);
   }));
 }
+/* trim parts back from their sides (t: { side index: share 0–0.95 } into model.TRIM_SIDES): what is left stays where
+   it was, or stays on the plate if the part stood on it (a ball trimmed by half from below becomes a dome on the plate) */
+export function setTrim(ids, t) {
+  const ps = ids.map(partById).filter(p => p && !p.locked && !['joint', 'jointcut'].includes(p.type)); if (!ps.length) return;
+  commit(() => ps.forEach(p => {
+    const was = (p.trim || [0, 0, 0, 0, 0, 0]).slice(), now = was.slice(); for (const [k, v] of Object.entries(t)) now[+k] = Math.max(0, Math.min(0.95, +v || 0));
+    for (let i = 0; i < 3; i++) if (now[2 * i] + now[2 * i + 1] > 0.95) { const k = t[2 * i] !== undefined ? 2 * i + 1 : 2 * i; now[k] = Math.max(0, 0.95 - now[k ^ 1]); } // something is always left
+    const onPlate = Math.abs(bbox(p).min[1]) < 0.01, full = extBase0(p), R = p.rot ? rotMat(p.rot) : null;
+    const mid = tr => [0, 1, 2].map(i => full[i] * (tr[2 * i] - tr[2 * i + 1]) / 2), d = mid(now).map((v, i) => v - mid(was)[i]), w = R ? [0, 1, 2].map(i => R[3 * i] * d[0] + R[3 * i + 1] * d[1] + R[3 * i + 2] * d[2]) : d;
+    if (now.some(v => v > 0)) p.trim = now.map(v => +v.toFixed(4)); else delete p.trim;
+    p.p = p.p.map((v, i) => r3(v + w[i]));
+    if (onPlate) p.p[1] = r3(p.p[1] - bbox(p).min[1]);
+  }));
+}
+const extBase0 = p => { const q = { ...p }; delete q.trim; delete q.twist; return extSquare(q); }; // the box before the trim
 /* round or bevel edges (r mm; r = 0 makes them sharp again): the edges of the selected faces, edges and cap rims
    (comps), or every edge of whole parts (ids). One undo step. */
-export function roundEdges({ comps = [], ids = [] }, r, bevel = false) {
+export function roundEdges({ comps = [], ids = [], dir }, r, bevel = false) {
   const want = new Map(); // part id -> edges
-  for (const c of comps) { const p = partById(c.pid); if (roundable(p)) want.set(p.id, [...(want.get(p.id) || []), ...edgesOfComp(p, c)]); }
+  for (const c of comps) { const p = partById(c.pid); if (roundable(p)) want.set(p.id, [...(want.get(p.id) || []), ...edgesOfComp(p, c, dir)]); }
   for (const id of ids) { const p = partById(id); if (roundable(p)) want.set(id, allEdges(p)); }
   const ps = [...want.keys()].map(partById).filter(p => p && !p.locked && want.get(p.id).length);
   if (!ps.length) return emit('toast', 'Pick edges or faces of a box, wedge, pyramid, prism, cylinder, cone or flat-faced part');

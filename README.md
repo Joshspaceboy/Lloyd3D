@@ -61,6 +61,8 @@ a mechanical kit (spur gears with involute teeth and a mesh helper that snaps a 
 
 Follow curved and slanted surfaces has an "Only at 90°" choice: shapes, cutters and drilled holes still start at the point you aim at on a ball or a slant, but stand straight along X, Y or Z, for flat, square cuts on round parts; on a side wall or underside the shape turns to stand out of it.
 
+Trim (part panel): sliders cut a part back from its top, bottom, left, right, front or back, any of them at once; a ball trimmed 50% from the bottom is a dome, and it stays on the plate. Pick a corner of a box or other flat-faced part and press Delete to round it off (the edge through it that runs the way you are looking).
+
 Round or bevel any edge: pick edges (or faces, to do every edge round them, or a cylinder's cap for its rim) with Select and press Round, Bevel or Sharp, or do every edge of a part from its panel. Works on boxes, wedges, pyramids, prisms, cylinders, cones and flat-faced parts; rounds that meet at a corner join in a mitre, and inside corners fill in.
 
 Joiners for parts printed apart (Shape tool > Joiner): dovetails, press-fit pins, snap-fit hooks and living hinges. Add mode makes the piece that sticks out; Carve mode cuts its matching slot or hole, grown by your printer fit (a pin's hole only a little, so it presses in tight).
