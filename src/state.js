@@ -24,7 +24,7 @@ export const st = {
     thread: { d: 6, pt: 1, h: 20, axis: 'y' }, // a threaded rod or hole: major Ø, pitch
     standoff: { m: 3, head: 'insert', d: 8, h: 8, axis: 'y' },
     joiner: { jk: 'dove', s: [12, 6, 20], t: 1.6, turn: 0 } }, // jk dove/pin/snap/hinge (mech.js JOINERS); s its box; t a snap's beam or a hinge's web
-  hollow: { wall: 0, open: 'top' }, // Shape tool: hollow what you place (wall mm, 0 = solid; open 'top', 'both' or 'none')
+  hollow: { wall: 0, open: [3] }, // Shape tool: hollow what you place (wall mm, 0 = solid; open = the open sides, numbered like trim: 3 = top)
   pivot: 'base',     // Shape and Line tools: 'base' sits the shape on the surface you aim at, 'centre' puts its centre there
   // Line tool: settings for the next line (part fields, model.js) and the line being drawn: { pts (world), pth, nrm }
   line: { curve: 'catmull', prof: 'round', th: 2, ft: 1, loop: false, sag: 1.2, ends: 'round', thread: null, stick: false }, // stick: a line drawn on a part sinks half into it and is attached to it (parent)

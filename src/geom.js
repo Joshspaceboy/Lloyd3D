@@ -9,7 +9,7 @@ import manifoldWasm from 'manifold-3d/manifold.wasm';
 import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE, hiGreys, lithoDims, trimmed } from './model.js';
+import { bbox, overlap, polyOf, polyOfSquare, rotMat, rotP, axisRot, AXIAL, meshes, extSquare, greys, faceNormal, ROUNDABLE, hiGreys, lithoDims, trimmed, openSides, AX } from './model.js';
 import { layoutText } from './text.js';
 import { sampleLine, isClosed, vec, threadCords } from './curves.js';
 import { buildModel } from './surfaces.js';
@@ -53,6 +53,7 @@ export function geoOf(p, grow = 0) {
     g = new THREE.CylinderGeometry(p.d / 2 + grow / 2 + fd, p.d / 2 + grow / 2 + fd, p.h + grow, p.type === 'prism' ? p.sides : segs(p.d));
     if (p.type === 'prism') { g = g.toNonIndexed(); g.computeVertexNormals(); }
     if (p.axis === 'x') g.rotateZ(Math.PI / 2); else if (p.axis === 'z') g.rotateX(Math.PI / 2);
+    if (p.sc) g.scale(...p.sc); // only a hollow part's inside cutter, opened at a side
   }
   if (p.rnd && p.rnd.length) g = roundOn(g, p);
   if (trimmed(p) && M) g = trimOn(g, p, grow);
@@ -589,14 +590,20 @@ function roundedBox(s, rr) {
 export function innerOf(p) {
   const w = p.wall; if (!(w > 0) || p.kind !== 'solid' || ['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'litho', ...MECH].includes(p.type)) return null;
   const q = JSON.parse(JSON.stringify(p)); ['wall', 'open', 'paint', 'sym', 'mir', 'symc'].forEach(k => delete q[k]); q.kind = 'hole';
-  const up = rotP(p, AXIAL.includes(p.type) ? axisRot(p.axis, [0, 1, 0]) : [0, 1, 0]);
   if (Array.isArray(q.s)) { q.s = q.s.map(v => v - 2 * w); if (q.rr) q.rr = Math.max(0, q.rr - w); }
   else if (p.type === 'torus') { q.t -= 2 * w; return q.t > 0.1 ? q : null; }
   else { q.d -= 2 * w; q.h -= 2 * w; if (p.type === 'cone') q.d2 = Math.max(0, (p.d2 || 0) - 2 * w); }
   if ((q.s && q.s.some(v => v <= 0.1)) || q.d <= 0.1 || q.h <= 0.1) return null;
-  const grow = p.open === 'top' ? w + 1 : p.open === 'both' ? 2 * w + 2 : 0, shift = p.open === 'top' ? (w + 1) / 2 : 0;
-  if (q.s) q.s[1] += grow; else q.h += grow;
-  q.p = q.p.map((v, i) => v + up[i] * shift); return q;
+  // each open side: the cutter reaches w + 1 past the wall there. Along an axial part's axis its height grows; across
+  // it (or any side of a sized part) it is stretched, so a round part opens in a slot as tall as its inside
+  const sides = openSides(p), a = AXIAL.includes(p.type) ? AX.indexOf(p.axis) : -1, E = q.s ? q.s.slice() : (() => { const e = [q.d, q.d, q.d]; e[a] = q.h; return e; })();
+  const shift = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const lo = sides.includes(2 * k), hi = sides.includes(2 * k + 1), g = (lo + hi) * (w + 1); if (!g) continue;
+    shift[k] = (hi - lo) * (w + 1) / 2;
+    if (q.s) q.s[k] += g; else if (k === a) q.h += g; else { q.sc = (q.sc || [1, 1, 1]).slice(); q.sc[k] *= (E[k] + g) / E[k]; }
+  }
+  const off = rotP(p, shift); q.p = q.p.map((v, i) => v + off[i]); return q;
 }
 // an editable solid's faces as flat-shaded triangles (each face fanned from its first corner), around the origin;
 // grow enlarges it slightly about its centre

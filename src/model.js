@@ -131,7 +131,7 @@ export const ROUND = ['cyl', 'prism'];
 // every part type. SIZED types have sizes s = [x, y, z]; AXIAL types have an axis letter (x, y or z) they point along:
 // cone (d bottom, d2 top, h), torus (d across, t ring thickness), capsule (d, h end to end). Supersphere and
 // superellipse have a roundness e (1 round, smaller is boxier). Wedges and pyramids have corners and faces like a box.
-// Optional on any solid but an editable solid: wall (mm, hollow) and open ('top' or 'both' ends; otherwise closed).
+// Optional on any solid but an editable solid: wall (mm, hollow) and open (open sides, see openSides; otherwise closed).
 // An imported mesh (type mesh) is fixed triangles from the mesh library below: mesh = its key, ms = its size before
 // sc, name = the file it came from; sc is its scale along its own axes (negative = mirrored), and it can be turned.
 // A text part (type text) is lettering in a font (text.js): txt (lines split by \n), font (a bundled font id or an
@@ -208,6 +208,18 @@ const sclAbs = (p, w) => p.sc ? w.map((v, i) => v * Math.abs(p.sc[i])) : w;
    own frame before rot): a dome is a ball with half its bottom trimmed. p stays the middle of what is left, so its box
    is the trimmed one (geom.js trimOn; ops.setTrim keeps the rest in place, or on the plate) */
 export const TRIM_SIDES = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
+/* open sides of a hollow part (p.open): 'top' (its up end, or an axial part's axis end), 'both' (through along it),
+   or a list of sides in its own frame before rot, numbered like trim (0 x-, 1 x+, 2 y-, 3 y+, 4 z-, 5 z+).
+   openSides gives the list; openOf stores sides the short way when they mean 'top' or 'both', none when empty */
+export function openSides(p) {
+  if (Array.isArray(p.open)) return p.open.filter(k => k >= 0 && k < 6);
+  const a = AXIAL.includes(p.type) ? AX.indexOf(p.axis || 'y') : 1;
+  return p.open === 'top' ? [2 * a + 1] : p.open === 'both' ? [2 * a, 2 * a + 1] : [];
+}
+export function openOf(p, sides) {
+  const s = [...new Set(sides)].filter(k => k >= 0 && k < 6).sort(), a = AXIAL.includes(p.type) ? AX.indexOf(p.axis || 'y') : 1;
+  return !s.length ? null : s.join() === String(2 * a + 1) ? 'top' : s.join() === `${2 * a},${2 * a + 1}` ? 'both' : s;
+}
 export const trimmed = p => Array.isArray(p.trim) && p.trim.some(v => v > 0);
 export function extSquare(p) {
   const e = trimmed(p) ? extBase(p).map((v, i) => v * (1 - p.trim[2 * i] - p.trim[2 * i + 1])) : extBase(p); if (!(p.twist && p.twist.a)) return e;

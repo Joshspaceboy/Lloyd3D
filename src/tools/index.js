@@ -27,7 +27,7 @@ import smooth from './smooth.js';
 import refscale from './refscale.js';
 import layflat from './layflat.js';
 import joint from './joint.js';
-import { partById, typeName } from '../model.js';
+import { partById, typeName, openSides } from '../model.js';
 import { st, prefs } from '../state.js';
 import { cancelHold } from '../ops.js';
 import { setGhost } from '../view.js';
@@ -66,7 +66,7 @@ export function pick() {
   else if (p.type === 'cyl' && p.open === 'both' && p.wall) { id = 'tube'; st.dims.tube = { d: p.d, h: p.h, axis: p.axis, wall: p.wall }; }
   else if (p.type === 'cyl') st.cyl = { d: p.d, h: p.h, axis: p.axis };
   else { const d = st.dims[p.type]; Object.keys(d).forEach(k => { if (k !== 'turn' && p[k] !== undefined) d[k] = JSON.parse(JSON.stringify(p[k])); }); }
-  if (id !== 'tube' && p.kind === 'solid') st.hollow = p.wall ? { wall: p.wall, open: p.open || 'none' } : { ...st.hollow, wall: 0 };
+  if (id !== 'tube' && p.kind === 'solid') st.hollow = p.wall ? { wall: p.wall, open: openSides(p) } : { ...st.hollow, wall: 0 };
   setShape(id); if (st.tool !== 'shape') setTool('shape');
   st.hole = p.kind === 'hole'; emit('ui'); emit('toast', `Picked ${typeName(p).toLowerCase()} size and slot ${st.active + 1}`);
 }

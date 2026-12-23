@@ -1,6 +1,6 @@
 // ui: HUD, hotbar, palette, inspector, tooltip and toasts. Reads model and state; changes the model only through ops.
 import * as THREE from 'three';
-import { roundable, edgesOfComp, lithoDims, plateOf, MAX_PLATES } from './model.js';
+import { roundable, edgesOfComp, lithoDims, plateOf, MAX_PLATES, openSides } from './model.js';
 import { doc, kids, jointProblems, partById, bbox, groupBox, hexOk, bedWorld, typeName, compsCentre, compName, AXIAL, boxFrame, extSquare, meshes, blendPartners, POINTED, images, addImage, pics } from './model.js';
 import { readMeshFile, repairMesh, MESH_EXT } from './importer.js';
 import { readSvg } from './svg.js';
@@ -370,7 +370,7 @@ export function syncPanel() {
   ['scX', 'scY', 'scZ'].forEach((id, i) => { $(id).disabled = !sF; setVal(id, sF ? fmtLen(2 * sF.e[[0, 2, 1][i]]) : ''); });
   $('scHoles').checked = st.scaleHoles;
   $('scNote').textContent = !sF ? 'Select parts to scale them.' : sF.R[0] === 1 && sF.R[4] === 1 && sF.R[8] === 1 ? 'Typed sizes keep the box\'s minimum corner in place.' : 'This part is turned, so the sizes are along its own sides.';
-  setLen('hw', st.hollow.wall); setVal('hop', st.hollow.open); $('hop').disabled = !(st.hollow.wall > 0);
+  setLen('hw', st.hollow.wall); for (let k = 0; k < 6; k++) { $('hop' + k).checked = st.hollow.open.includes(k); $('hop' + k).disabled = !(st.hollow.wall > 0); }
   $('pivBase').classList.toggle('on', st.pivot !== 'centre'); $('pivMid').classList.toggle('on', st.pivot === 'centre');
   syncTextFields('tx', st.dims.text);
   // the mechanical shapes and rounded box
@@ -464,7 +464,7 @@ export function syncPanel() {
         + 'Print it standing up, 100% infill (or walls that fill it), in white or a pale filament; hold it to a light to see the picture.';
     }
     $('pTextF').hidden = multi || p.type !== 'text'; if (p.type === 'text') syncTextFields('ptx', p);
-    $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.type === 'text' || p.kind !== 'solid'; setLen('phw', p.wall || 0); setVal('phop', p.wall ? p.open || 'none' : 'top'); $('phop').disabled = !p.wall;
+    $('pHollowF').hidden = multi || p.type === 'poly' || p.type === 'mesh' || p.type === 'text' || p.kind !== 'solid'; setLen('phw', p.wall || 0); { const os = p.wall ? openSides(p) : [3]; for (let k = 0; k < 6; k++) { $('phop' + k).checked = os.includes(k); $('phop' + k).disabled = !p.wall; } }
     // smooth blend: one radius for every selected solid (blank when they differ); says when there is nothing to melt into
     const sols = ids.map(partById).filter(q => q && q.kind === 'solid'), bl = sols.map(q => q.blend || 0);
     $('pBlendF').hidden = !sols.length; if (sols.length) { if (bl.every(v => v === bl[0])) setLen('pbl', bl[0]); else setVal('pbl', ''); }
@@ -990,7 +990,7 @@ export function bindPanel() {
   $('pOnly').onchange = () => ops.setOnly(selIds(), $('pOnly').checked);
   ['pgN', 'pgM', 'pgPh', 'pgBk', 'pgBd', 'pgN2', 'pgBw', 'psM', 'psHead', 'psStyle', 'psH', 'psAt', 'psSl', 'prr', 'pFit'].forEach(id => $(id).onchange = mechIn);
   $('hw').onchange = () => { const w = lenField('hw', st.hollow.wall); if (w >= 0) st.hollow.wall = w; syncPanel(); };
-  $('hop').onchange = () => { st.hollow.open = $('hop').value; syncPanel(); };
+  for (let k = 0; k < 6; k++) $('hop' + k).onchange = () => { st.hollow.open = [0, 1, 2, 3, 4, 5].filter(j => $('hop' + j).checked); syncPanel(); };
   $('pivBase').onclick = () => { st.pivot = 'base'; syncPanel(); };
   $('pivMid').onclick = () => { st.pivot = 'centre'; syncPanel(); };
   // text: the Shape tool's settings, and a selected text part's (each change lays the text out again)
@@ -1111,8 +1111,8 @@ export function bindPanel() {
   $('pInch').onclick = () => { if (st.sel) ops.fixInches(st.sel); };
   $('pFileCols').onclick = () => { if (st.sel) { ops.useFileColours(st.sel); buildPalette(); syncPanel(); } };
   $('pUnstretch').onclick = () => { if (st.sel) ops.clearStretch(st.sel); };
-  const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, $('phop').value); };
-  ['phw', 'phop'].forEach(id => $(id).onchange = hollowIn);
+  const hollowIn = () => { const p = partById(st.sel); if (!p) return; const w = lenField('phw', p.wall || 0); if (!(w >= 0)) return syncPanel(); ops.setHollow([p.id], w, [0, 1, 2, 3, 4, 5].filter(j => $('phop' + j).checked)); };
+  ['phw', 'phop0', 'phop1', 'phop2', 'phop3', 'phop4', 'phop5'].forEach(id => $(id).onchange = hollowIn);
   // Line settings: the Line tool's (for the next line) and a selected line's
   for (const pre of ['ln', 'pln']) {
     $(pre + 'Curve').innerHTML = CURVES.map(c => `<option value="${c.id}" title="${c.tip}">${c.name}</option>`).join(''); $(pre + 'Prof').innerHTML = PROFILES.map(c => `<option value="${c.id}">${c.name}</option>`).join('');

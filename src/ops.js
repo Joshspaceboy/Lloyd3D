@@ -6,7 +6,7 @@ import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
 import { sweepBounds, sweepProblem, revolveBounds } from './sweep.js';
 import { st, selectOnly, toggleSelect, selIds } from './state.js';
-import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS, plateOf, plateOffset, MAX_PLATES, extSquare } from './model.js';
+import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS, plateOf, plateOffset, MAX_PLATES, extSquare, openOf } from './model.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
 import { emit } from './events.js';
@@ -45,7 +45,7 @@ const mirrorRot = (rot, f) => { const M = [f[0], 0, 0, 0, 1, 0, 0, 0, f[1]]; ret
 // shapes that a mirror turns end for end (a wedge's slope, a cone's narrow end, a hollow part's open end): the twin
 // gets the turn T = M·A·L·A⁻¹ (A = rot × axis turn, L = a flip the shape doesn't notice), and its paint is mapped by
 // Tᵀ·M·R. Other shapes keep the simpler M·R·M with paint mirrored by M.
-const oneWay = p => p.type === 'wedge' || (p.type === 'cone' && p.d !== p.d2) || p.open === 'top';
+const oneWay = p => p.type === 'wedge' || (p.type === 'cone' && p.d !== p.d2) || (p.wall > 0 && !!p.open && p.open !== 'both');
 const axisMat = axis => { const c = [0, 1, 2].map(j => axisRot(axis, [0, 1, 2].map(i => +(i === j)))); return [0, 1, 2].flatMap(i => c.map(col => col[i])); };
 function mirrorTurn(p, f) {
   const M = [f[0], 0, 0, 0, 1, 0, 0, 0, f[1]], R = p.rot ? rotMat(p.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1], Ax = AXIAL.includes(p.type) ? axisMat(p.axis) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -131,7 +131,7 @@ function rotate90(p, a, pivot, dir = 1) {
   const [u, v] = UV[a];
   if (pivot) { const du = p.p[u] - pivot[u], dv = p.p[v] - pivot[v], np = p.p.slice(); np[u] = r3(pivot[u] - dir * dv); np[v] = r3(pivot[v] + dir * du); p.p = np; }
   // shapes that look the same with their sizes swapped turn by swapping; the rest (and turned parts) turn by rot
-  const swaps = p.type === 'poly' || (p.open !== 'top' && ['box', 'sphere', 'supersphere', 'cyl', 'prism', 'torus', 'capsule'].includes(p.type));
+  const swaps = p.type === 'poly' || ((!p.wall || !p.open || p.open === 'both') && ['box', 'sphere', 'supersphere', 'cyl', 'prism', 'torus', 'capsule'].includes(p.type));
   if (!p.rot && swaps) mapPaint(p, w => { const n = w.slice(); n[u] = -dir * w[v]; n[v] = dir * w[u]; return n; });
   if (p.rot || !swaps) { const Q = [0, 0, 0, 0, 0, 0, 0, 0, 0]; Q[a * 4] = 1; Q[u * 3 + v] = -dir; Q[v * 3 + u] = dir; p.rot = rotOf(matMul(Q, rotMat(p.rot))); }
   else if (Array.isArray(p.s)) { const s = p.s.slice(); [s[u], s[v]] = [s[v], s[u]]; p.s = s; }
@@ -492,10 +492,11 @@ export function clearStretch(id) {
   const p = partById(id); if (!p || !p.sc) return; if (p.locked) return emit('toast', 'That part is locked');
   commit(() => { const c = p.sc; mapPaint(p, w => w.map((v, i) => v / c[i])); delete p.sc; });
 }
-// hollow: wall thickness in mm (0 = solid) and which ends are open ('top', 'both', or closed)
+// hollow: wall thickness in mm (0 = solid) and the open sides (a list of own-frame sides, model.openSides; or the old
+// 'top' / 'both' / 'none')
 export function setHollow(ids, wall, open) {
   const ps = ids.map(partById).filter(p => p && !['poly', 'mesh', 'text', 'line', 'model', 'extrude', 'revolve', 'litho'].includes(p.type) && !p.locked); if (!ps.length) return;
-  commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); if (open === 'top' || open === 'both') p.open = open; else delete p.open; } else { delete p.wall; delete p.open; } }));
+  commit(() => ps.forEach(p => { if (wall > 0) { p.wall = r3(wall); const o = Array.isArray(open) ? openOf(p, open) : open === 'top' || open === 'both' ? open : null; if (o) p.open = o; else delete p.open; } else { delete p.wall; delete p.open; } }));
 }
 // smooth blend radius in mm on solids (0 removes it)
 export function setBlend(ids, r) {

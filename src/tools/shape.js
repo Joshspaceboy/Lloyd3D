@@ -4,7 +4,7 @@
 // The newer shapes take their sizes from st.dims[id]; hollow (st.hollow) applies to every solid shape.
 import { makePlaceTool } from './place.js';
 import { st, prefs } from '../state.js';
-import { doc, AX, matFromTo, rotOf } from '../model.js';
+import { doc, AX, matFromTo, rotOf, openOf } from '../model.js';
 import { gearModule, gearCentres, screwWidest, bevelDims, gt2Dims, rackDims, JOINER_T } from '../mech.js';
 import { fmtLen, unitLabel } from '../units.js';
 import { invalidateGhost } from '../view.js';
@@ -71,7 +71,7 @@ const sized = id => { const q = { type: id, ...dims(id) }; delete q.turn; return
 function specOf() {
   const q = shapeById(st.shape).spec();
   if (st.hole) { delete q.wall; delete q.open; }
-  else if (st.shape !== 'tube' && !SOLID_ONLY.includes(st.shape) && st.hollow.wall > 0) { q.wall = st.hollow.wall; if (st.hollow.open !== 'none') q.open = st.hollow.open; }
+  else if (st.shape !== 'tube' && !SOLID_ONLY.includes(st.shape) && st.hollow.wall > 0) { q.wall = st.hollow.wall; const o = openOf(q, st.hollow.open); if (o) q.open = o; }
   return q;
 }
 export const shapeById = id => SHAPES.find(s => s.id === id) || SHAPES[0];
