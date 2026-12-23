@@ -626,6 +626,14 @@ export function dropLastTex(id, t) {
   const p = partById(id), i = p && p.tex ? p.tex.map(L => L.t).lastIndexOf(t) : -1; if (i < 0) return false;
   commit(() => { p.tex = p.tex.filter((_, j) => j !== i); if (!p.tex.length) delete p.tex; }); return true;
 }
+// Turn 90° (part panel): bricks' courses move to the part's next axis (Z, X, Y) and textures lying along an axis turn
+// their flow to the next one (down, +X, +Y); strokes keep the way they were dragged, and a flow out from a point stays
+const UP_NEXT = { z: 'x', x: 'y', y: 'z' }, FLOW_NEXT = { down: '+x', '+x': '+y', '+y': 'down', up: '-x', '-x': '-y', '-y': 'up' };
+export const turnable = L => L.type === 'brick' || (!['stroke', 'spray', 'erase', 'comb', 'smooth'].includes(L.t) && (L.flow || 'down') in FLOW_NEXT && ['scales', 'feathers', 'wood', 'bark', 'fur', 'knurl'].includes(L.type));
+export function turnTexture(ids) {
+  const ps = ids.map(partById).filter(p => p && p.tex && p.tex.some(turnable)); if (!ps.length) return;
+  commit(() => ps.forEach(p => p.tex.forEach(L => { if (!turnable(L)) return; if (L.type === 'brick') L.up = UP_NEXT[L.up || 'z']; else L.flow = FLOW_NEXT[L.flow || 'down']; })));
+}
 export function clearTexture(id) { const p = partById(id); if (p && p.tex) commit(() => { delete p.tex; }); }
 
 /* paint (layers in paint.js). Points are in the part's own frame (model.localOf). */

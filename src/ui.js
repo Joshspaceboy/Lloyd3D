@@ -253,13 +253,14 @@ export async function addPicture(f) {
 const TEX_OPTS = { indent: [['reg', 'Regular rows', 'check'], ['sq', 'Square dimples', 'check']], honeycomb: [['wall', 'Wall', 'len']], concrete: [['rough', 'Roughness %', 'pct'], ['pits', 'Pits %', 'pct']], skin: [['wrinkle', 'Wrinkles %', 'pct'], ['pores', 'Pores %', 'pct']], stone: [['gap', 'Gap', 'len'], ['dome', 'Dome %', 'pct'], ['rough', 'Roughness %', 'pct']],
   scales: [['shape', 'Shape', 'sel', [['round', 'Round'], ['pointed', 'Pointed'], ['diamond', 'Diamond']]], ['overlap', 'Overlap %', 'pct']],
   feathers: [['len', 'Length × width', 'num'], ['barbs', 'Barbs apart', 'len']], wood: [['wavy', 'Waviness %', 'pct'], ['knots', 'Knots %', 'pct']], bark: [['rough', 'Roughness %', 'pct']],
-  brick: [['bh', 'Brick height', 'len'], ['mortar', 'Mortar', 'len'], ['bond', 'Bond', 'sel', [['running', 'Running'], ['stack', 'Stack']]], ['rough', 'Roughness %', 'pct']],
+  brick: [['bh', 'Brick height', 'len'], ['mortar', 'Mortar', 'len'], ['bond', 'Bond', 'sel', [['running', 'Running'], ['stack', 'Stack']]], ['up', 'Courses level with', 'sel', [['z', 'Part Z (up)'], ['x', 'Part X'], ['y', 'Part Y']]], ['rough', 'Roughness %', 'pct']],
   knurl: [['kind', 'Pattern', 'sel', [['diamond', 'Diamond'], ['straight', 'Straight']]], ['angle', 'Angle °', 'num']],
   picture: [['invert', 'Invert (black high)', 'check']],
   // fur: the 5th entry lists the methods a setting is for
   fur: [['method', 'Printed as', 'sel', [['tufts', 'Tufts'], ['loops', 'Loops'], ['bridges', 'Bridges']]], ['curl', 'Curl %', 'pct', null, ['tufts']], ['len', 'Length out', 'len', null, ['loops']], ['gap', 'Spacing', 'len', null, ['loops', 'bridges']], ['wall', 'Wall distance', 'len', null, ['bridges']], ['up', 'Up to °', 'num', null, ['loops', 'bridges']], ['down', 'Down to °', 'num', null, ['loops', 'bridges']]] };
 const FUR_NOTES = { tufts: 'Tufts: clumped, grooved fur in the surface; nothing to do after printing.', loops: 'Loops: thousands of flat tabs two lines wide and just under a layer tall, sticking straight out; each prints as one loop of plastic out into the air and back, which droops into a soft hair. Sized from the Printer setting.', bridges: 'Bridges: strands run out to a thin wall built round the part. After printing, take the wall off, soften the strands with heat (a heat gun or hot water) and brush them out.' };
 const TEX_TOOLS = ['paint', 'face', 'brush', 'spray'];
+const FLOW_SAY = { down: 'down', up: 'up', '+x': 'along +X', '-x': 'along −X', '+y': 'along +Y', '-y': 'along −Y' };
 let texOptsFor = '';
 function syncTexture() {
   const on = st.texture.on && TEX_TOOLS.includes(st.tool);
@@ -471,7 +472,8 @@ export function syncPanel() {
     // its 3D textures (texture.js): what they are, how heavy the textured surface is, and a way to take them off
     const tp = !multi && p.kind === 'solid' && p.tex && p.tex.length ? p : null; $('pTexF').hidden = !tp;
     if (tp) {
-      const cg = cachedGeo(tp.id), info = (cg || {}).texInfo, names = tp.tex.map(L => L.t === 'smooth' ? 'a smoothed stroke' : L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
+      const cg = cachedGeo(tp.id), info = (cg || {}).texInfo, names = tp.tex.map(L => L.t === 'smooth' ? 'a smoothed stroke' : L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.type === 'brick' ? `, courses level with part ${(L.up || 'z').toUpperCase()}` : ops.turnable(L) ? `, lying ${FLOW_SAY[L.flow || 'down']}` : ''}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
+      $('pTexTurn').hidden = !tp.tex.some(ops.turnable);
       $('pTexT').textContent = `Texture: ${names}.` + (cg && cg.pending ? ' Building the texture in the background…' : '') + (info && !(cg && cg.pending) ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : '');
     }
     const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
@@ -1236,6 +1238,7 @@ export function bindPanel() {
   $('texLight').onchange = () => { st.texLight = $('texLight').checked; emit('redraw'); syncPanel(); };
   [['texEdges', 'edges'], ['texHoles', 'holes'], ['texDown', 'down']].forEach(([id, k]) => $(id).onchange = () => { st.texture[k] = $(id).checked; });
   $('pTexOff').onclick = () => selIds().forEach(id => ops.clearTexture(id));
+  $('pTexTurn').onclick = () => ops.turnTexture(selIds());
   $('prLine').onchange = () => { const v = numLen('prLine'); if (v >= 0.1 && v <= 2) { prefs.line = v; emit('prefs'); } syncPanel(); };
   $('prLayer').onchange = () => { const v = numLen('prLayer'); if (v >= 0.04 && v <= 1) { prefs.layer = v; emit('prefs'); } syncPanel(); };
   // Mold and Chisel's pen

@@ -21,7 +21,7 @@
    Type settings: indent { reg (regular rows), sq (square) }, honeycomb { wall (mm) }, concrete { rough, pits },
    skin { wrinkle, pores }, stone { gap (mm), dome, rough }, scales { shape round/pointed/diamond, overlap },
    feathers { len (length ÷ width), barbs (mm apart) }, wood { wavy, knots }, bark { rough }, brick { bh (brick
-   height mm), mortar (mm), bond running/stack, rough }, knurl { angle (°), kind diamond/straight }, picture { img (key
+   height mm), mortar (mm), bond running/stack, rough, up z/x/y (printer names: the part's axis the courses lie level across) }, knurl { angle (°), kind diamond/straight }, picture { img (key
    in the image library), invert }; shares are 0–1. A picture layer's size is the tile's width; geom.js hands it the
    decoded grey picture as pic { w, h, g (0–1 per pixel, rows from the top) } and leaves it out until that is ready.
 
@@ -40,7 +40,7 @@ export const TEXTURES = [
   { id: 'feathers', name: 'Feathers', dir: 'raise', size: 5, depth: 0.8, flow: true, opts: { len: 2.5, barbs: 0.8 }, note: 'Layered feathers with a quill and barbs, lying along the flow' },
   { id: 'wood', name: 'Wood grain', dir: 'sink', size: 1.6, depth: 0.35, flow: true, axis: true, opts: { wavy: 0.5, knots: 0.3 }, note: 'Grain lines along the flow, rings on the end faces' },
   { id: 'bark', name: 'Bark', dir: 'raise', size: 5, depth: 1.5, flow: true, opts: { rough: 0.6 }, note: 'Rough plates and deep furrows running along the flow' },
-  { id: 'brick', name: 'Brick', dir: 'sink', size: 12, depth: 0.8, opts: { bh: 5, mortar: 1, bond: 'running', rough: 0.3 }, note: 'Bricks in courses level with the part, sunk mortar lines' },
+  { id: 'brick', name: 'Brick', dir: 'sink', size: 12, depth: 0.8, opts: { bh: 5, mortar: 1, bond: 'running', rough: 0.3, up: 'z' }, note: 'Bricks in courses level with the part, sunk mortar lines' },
   /* fur prints three ways (method): tufts (clumped, grooved relief: nothing to do after printing); loops (Joshua's
      fluffy-penguin method: thousands of flat tabs two printed lines wide and a little under a layer tall, level, sticking
      straight out the way the surface faces, each printed as one loop of plastic out into the air and back); bridges
@@ -250,7 +250,8 @@ export function heightAt(L, p, n, tr, f = tangent(AXES.down, n, FL)) {
       const nz = fbm(qx, qy, qz, seed, 4), fur = 1 - smoothstep(0.0, 0.16, Math.abs(nz - 0.5));
       return clamp01((1 - fur) * (0.78 + 0.22 * fbm(qx * 2.2, qy * 2.2, qz * 2.2, seed + 4, 3)) - (o.rough ?? 0.6) * 0.18 * fbm(x * 4, y * 4, z * 4, seed + 8, 3));
     }
-    case 'brick': { // courses level with the part (its own up), laid on from the side each point faces; the top as paving
+    case 'brick': { // courses level across the part's own up (or its X or Y: o.up), laid on from the side each point faces; the top as paving
+      if (o.up === 'x' || o.up === 'y') { const k = o.up === 'x' ? 0 : 2; p = p.slice(); n = n.slice(); [p[1], p[k]] = [p[k], p[1]]; [n[1], n[k]] = [n[k], n[1]]; } // printer Y is world z
       const H = Math.max(0.5, o.bh ?? 5), m = Math.max(0.1, o.mortar ?? 1), bev = Math.max(tr, 0.3), run = (o.bond ?? 'running') !== 'stack';
       const bk = (u, v) => { const row = Math.floor(v / H), du = (((u + (run && row % 2 ? S / 2 : 0)) % S) + S) % S, dv = v - row * H; return smoothstep(m / 2, m / 2 + bev, Math.min(du, S - du, dv, H - dv)); };
       const w = sides(n); let h = 0;
