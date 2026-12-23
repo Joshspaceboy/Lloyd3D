@@ -420,7 +420,7 @@ export function syncPanel() {
     const ids = selIds(), multi = ids.length > 1, allLocked = ids.every(id => (partById(id) || {}).locked);
     $('partTitle').textContent = multi ? `${ids.length} parts selected` : (p.kind === 'hole' ? 'Hole' : typeName(p)) + ' ' + p.id + (p.locked ? ' (locked)' : '') + (p.sym ? ' (mirrored)' : '');
     $('pUnlink').hidden = !ids.some(id => (partById(id) || {}).sym);
-    $('pkRow').hidden = multi; $('pDup').hidden = multi; $('pRot').hidden = multi;
+    $('pkRow').hidden = multi; $('pDup').hidden = multi;
     $('pLock').textContent = allLocked ? 'Unlock' : 'Lock';
     $('pkSolid').classList.toggle('on', p.kind === 'solid'); $('pkHole').classList.toggle('on', p.kind === 'hole');
     const bb = multi ? groupBox(ids) : bbox(p), mn = [bb.min[0], -bb.max[2], bb.min[1]];
@@ -478,7 +478,8 @@ export function syncPanel() {
     $('pBlendT').hidden = !lone.length; $('pBlendT').textContent = 'Smooth blend rounds the seam where a part touches or overlaps another solid' + (multi ? '; some of these touch nothing yet.' : '; this one touches nothing yet.');
     if (p.type === 'prism') setVal('psides', p.sides);
     // rotation in printer degrees; an editable solid has its turn built in, so it shows 0 and a typed angle turns it by that much
-    $('pRotF').hidden = multi; rotToPrinter(p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
+    // several parts: the fields show 0 and a typed angle turns them together about their middle
+    rotToPrinter(multi || p.type === 'poly' ? null : p.rot).forEach((v, i) => setVal('pr' + 'xyz'[i], v));
     if (Array.isArray(p.s) || ['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type)) { const s = sizePrinter(['mesh', 'line', 'model', 'extrude', 'revolve'].includes(p.type) ? extSquare(p) : p.s); setLen('pw', s[0]); setLen('pd', s[1]); setLen('ph', s[2]); }
     else if (AXIAL.includes(p.type)) { setLen('pdia', p.d); setLen('phh', p.type === 'torus' ? p.t : p.h); setVal('pax', p.axis); $('phhL').textContent = { torus: 'Ring', capsule: 'Length' }[p.type] || 'Height'; }
     $('pax').parentElement.hidden = !!p.rot; // a turned part's direction comes from its rot, not the axis setting
@@ -599,7 +600,7 @@ export function showCoordBox(ref, scr, what) {
   $('coordWhat').textContent = what; $('coordWhat').title = what;
   const ids = st.comps.length ? [] : selIds(), F = ids.length ? boxFrame(ids) : null, one = ids.length === 1 ? partById(ids[0]) : null;
   $('coordSize').hidden = !F; if (F) [0, 2, 1].forEach((k, i) => setLen('cs' + 'xyz'[i], 2 * F.e[k]));
-  $('coordTurn').hidden = !one; if (one) rotToPrinter(one.type === 'poly' ? null : one.rot).forEach((v, i) => setVal('cr' + 'xyz'[i], v));
+  $('coordTurn').hidden = !ids.length; if (ids.length) rotToPrinter(!one || one.type === 'poly' ? null : one.rot).forEach((v, i) => setVal('cr' + 'xyz'[i], v));
   box.hidden = false;
   // below and right of the gizmo centre, where no arrow points, and clear of the side panel
   const pr = $('panel').getBoundingClientRect(), right = !$('panel').hidden && pr.width ? pr.left : window.innerWidth;
@@ -1086,7 +1087,8 @@ export function bindPanel() {
     const v = lenField(id, 2 * F.e[k]); if (!(v > 0)) return syncPanel(); ops.scaleSelTo(ids, k, v, false);
   });
   ['crx', 'cry', 'crz'].forEach(id => $(id).onchange = () => {
-    const p = partById(st.sel); if (!p) return; const a = ['crx', 'cry', 'crz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
+    const ids = selIds(), p = partById(st.sel); if (!p && !ids.length) return; const a = ['crx', 'cry', 'crz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
+    if (ids.length > 1) { ops.turnParts(ids, rotFromPrinter(a)); return syncPanel(); }
     ops.turnPart(p.id, rotFromPrinter(a));
   });
   ['cx', 'cy', 'cz'].forEach(id => $(id).onchange = () => {
@@ -1259,7 +1261,8 @@ export function bindPanel() {
   $('ptTh').onchange = () => { const d = numLen('ptTh'); if (!(d > 0)) return syncPanel(); ops.setPointThickness(st.comps, d); };
   $('pbl').onchange = () => { const r = numLen('pbl'); if (r === null || r < 0) return syncPanel(); ops.setBlend(selIds(), Math.min(r, 50)); };
   ['prx', 'pry', 'prz'].forEach(id => $(id).onchange = () => {
-    const p = partById(st.sel); if (!p) return; const a = ['prx', 'pry', 'prz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
+    const ids = selIds(), p = partById(st.sel); if (!p && !ids.length) return; const a = ['prx', 'pry', 'prz'].map(i => num(i)); if (a.some(v => v === null)) return syncPanel();
+    if (ids.length > 1) { ops.turnParts(ids, rotFromPrinter(a)); return syncPanel(); }
     ops.turnPart(p.id, rotFromPrinter(a));
   });
   $('followCk').onchange = e => { st.follow = e.target.checked; syncPanel(); };

@@ -5,7 +5,7 @@ import { textSize, readFont } from './text.js';
 import { lineBounds } from './curves.js';
 import { modelBounds, modelProblem } from './surfaces.js';
 import { sweepBounds, sweepProblem, revolveBounds } from './sweep.js';
-import { st, selectOnly, toggleSelect } from './state.js';
+import { st, selectOnly, toggleSelect, selIds } from './state.js';
 import { roundable, edgesOfComp, allEdges, sameEdge, lithoDims, LITHO_FORMS, plateOf, plateOffset, MAX_PLATES, extSquare } from './model.js';
 import { curGrid, placeCenter } from './grid.js';
 import { r3, fmtLenU } from './units.js';
@@ -141,12 +141,16 @@ function rotate90(p, a, pivot, dir = 1) {
 // R key: quarter turn about the vertical axis
 function rotatePart(p, about) { rotate90(p, 1, about, -1); }
 function rotateWithKids(p) { rotatePart(p); kids(p.id).forEach(k => rotatePart(k, p.p)); }
-export function rotateSelected() { const p = partById(st.sel); if (p) commit(() => rotateWithKids(p)); }
+// R key and the Rotate button: several selected parts turn together about their middle, like one part
+export function rotateSelected() {
+  const ids = selIds(); if (ids.length > 1) return rotateParts(ids, 1, -1);
+  const p = partById(st.sel); if (p) commit(() => rotateWithKids(p));
+}
 // rotate plates: quarter turn of the selection (and its holes) about world axis a, around the selection's centre
-export function rotateParts(ids, a) {
+export function rotateParts(ids, a, dir = 1) {
   const m = moveSet(ids); if (!m.length) return emit('toast', 'That part is locked');
   const bb = groupBox(m), c = bb.min.map((v, i) => (v + bb.max[i]) / 2);
-  commit(() => m.forEach(id => rotate90(partById(id), a, c, 1)));
+  commit(() => m.forEach(id => rotate90(partById(id), a, c, dir)));
 }
 export function rotateHeld() { const p = partById(st.held.id); rotateWithKids(p); syncFrom([p.id, ...kids(p.id).map(k => k.id)]); changed(); }
 
@@ -719,6 +723,13 @@ export function turnPart(id, rot) {
   const old = p.type !== 'poly' && p.rot ? rotMat(p.rot) : [1, 0, 0, 0, 1, 0, 0, 0, 1], T = [0, 3, 6, 1, 4, 7, 2, 5, 8].map(i => old[i]);
   const D = matMul(rotMat(rot), T), c = p.p.slice();
   commit(() => { turnBy(p, D, c); kids(p.id).forEach(k => turnBy(k, D, c)); });
+}
+// several parts (and their holes) turned together by rot (degrees, any angle) about the middle of their bounding box
+export function turnParts(ids, rot) {
+  const m = moveSet(ids); if (!m.length) return emit('toast', 'That part is locked');
+  if (rot.every(v => !v)) return;
+  const bb = groupBox(m), c = bb.min.map((v, i) => (v + bb.max[i]) / 2), D = rotMat(rot);
+  commit(() => m.forEach(id => turnBy(partById(id), D, c)));
 }
 
 // hide and lock (additive part fields: hidden, locked)

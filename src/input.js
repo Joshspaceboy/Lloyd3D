@@ -194,7 +194,7 @@ export function bindInput() {
       else if (st.tool === 'shape' && st.dims[st.shape] && st.dims[st.shape].turn !== undefined) { st.dims[st.shape].turn = (st.dims[st.shape].turn + 1) % 4; emit('ui'); } // wedge, text: a quarter turn
       else if (st.tool === 'shape' && st.dims[st.shape] && st.dims[st.shape].s) { const c = st.dims[st.shape]; c.s = [c.s[2], c.s[1], c.s[0]]; emit('ui'); }
       else if (st.tool === 'shape' && st.shape !== 'box') { const c = st[st.shape] || st.dims[st.shape]; c.axis = { y: 'x', x: 'z', z: 'y' }[c.axis]; emit('ui'); }
-      else if (st.sel) rotateSelected();
+      else if (st.sel || st.selSet.size) rotateSelected();
     }
     else if (k === 'x') { const h = cast({ holes: true }); if (h && h.pid) delPart(h.pid); }
     else if (k === 'z') undo();
