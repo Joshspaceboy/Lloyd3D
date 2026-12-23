@@ -614,12 +614,12 @@ export function makePockets(ids, fit) {
 }
 /* 3D texture painting (layers in texture.js, p.tex). Points are in the part's own frame (model.localOf). */
 // Bucket: the whole part, replacing every texture on it
-export function setTexture(id, layer) { const p = partById(id); if (!p || p.kind !== 'solid') return; commit(() => { p.tex = [JSON.parse(JSON.stringify(layer))]; }); }
+export function setTexture(id, layer) { const p = partById(id); if (!p || p.kind !== 'solid') return; commit(() => { p.tex = [JSON.parse(JSON.stringify(layer))]; }); st.texLast = id; }
 // Face (and, type 'none', smoothing a face): added over what is there
 export function addTexture(id, layer) {
   const p = partById(id); if (!p || p.kind !== 'solid') return false;
   if (layer.type === 'none' && !(p.tex && p.tex.length)) return false; // nothing to smooth
-  commit(() => { p.tex = [...(p.tex || []), JSON.parse(JSON.stringify(layer))]; }); return true;
+  commit(() => { p.tex = [...(p.tex || []), JSON.parse(JSON.stringify(layer))]; }); st.texLast = id; return true;
 }
 // the last texture layer of kind t (a Smooth stroke, say) taken off part id; false when it has none
 export function dropLastTex(id, t) {

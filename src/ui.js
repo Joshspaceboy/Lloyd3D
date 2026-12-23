@@ -260,9 +260,16 @@ const TEX_OPTS = { indent: [['reg', 'Regular rows', 'check'], ['sq', 'Square dim
   fur: [['method', 'Printed as', 'sel', [['tufts', 'Tufts'], ['loops', 'Loops'], ['bridges', 'Bridges']]], ['curl', 'Curl %', 'pct', null, ['tufts']], ['len', 'Length out', 'len', null, ['loops']], ['gap', 'Spacing', 'len', null, ['loops', 'bridges']], ['wall', 'Wall distance', 'len', null, ['bridges']], ['up', 'Up to °', 'num', null, ['loops', 'bridges']], ['down', 'Down to °', 'num', null, ['loops', 'bridges']]] };
 const FUR_NOTES = { tufts: 'Tufts: clumped, grooved fur in the surface; nothing to do after printing.', loops: 'Loops: thousands of flat tabs two lines wide and just under a layer tall, sticking straight out; each prints as one loop of plastic out into the air and back, which droops into a soft hair. Sized from the Printer setting.', bridges: 'Bridges: strands run out to a thin wall built round the part. After printing, take the wall off, soften the strands with heat (a heat gun or hot water) and brush them out.' };
 const TEX_TOOLS = ['paint', 'face', 'brush', 'spray'];
+// what textures a part has and which way they run, for the part panel and the Paint panel
+let texOn = [];
+const texSay = tp => tp.tex.map(L => L.t === 'smooth' ? 'a smoothed stroke' : L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.type === 'brick' ? `, courses level with part ${(L.up || 'z').toUpperCase()}` : ops.turnable(L) ? `, lying ${FLOW_SAY[L.flow || 'down']}` : ''}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
 const FLOW_SAY = { down: 'down', up: 'up', '+x': 'along +X', '-x': 'along −X', '+y': 'along +Y', '-y': 'along −Y' };
 let texOptsFor = '';
 function syncTexture() {
+  // the textured part the Turn 90° and Remove texture buttons act on: the selected ones, or the part last textured
+  { const sel = selIds().map(partById).filter(q => q && q.tex && q.tex.length), last = partById(st.texLast), on = sel.length ? sel : last && last.tex && last.tex.length ? [last] : [];
+    $('texOnF').hidden = !on.length; texOn = on.map(q => q.id);
+    if (on.length) { $('texOnT').textContent = on.map(q => `${typeName(q)} ${q.id}: ${texSay(q)}`).join('; ') + '.'; $('texOnTurn').hidden = !on.some(q => q.tex.some(ops.turnable)); } }
   const on = st.texture.on && TEX_TOOLS.includes(st.tool);
   $('spDot').closest('label').hidden = on;
   $('pmColour').classList.toggle('on', !st.texture.on); $('pmTex').classList.toggle('on', st.texture.on);
@@ -470,11 +477,12 @@ export function syncPanel() {
     const sols = ids.map(partById).filter(q => q && q.kind === 'solid'), bl = sols.map(q => q.blend || 0);
     $('pBlendF').hidden = !sols.length; if (sols.length) { if (bl.every(v => v === bl[0])) setLen('pbl', bl[0]); else setVal('pbl', ''); }
     // its 3D textures (texture.js): what they are, how heavy the textured surface is, and a way to take them off
-    const tp = !multi && p.kind === 'solid' && p.tex && p.tex.length ? p : null; $('pTexF').hidden = !tp;
-    if (tp) {
-      const cg = cachedGeo(tp.id), info = (cg || {}).texInfo, names = tp.tex.map(L => L.t === 'smooth' ? 'a smoothed stroke' : L.t === 'comb' ? 'a comb stroke' : L.t === 'erase' ? 'an erased stroke' : L.type === 'none' ? 'a face smoothed' : `${texName(L.type)} (${{ face: 'one face', whole: 'whole part', stroke: 'brushed', spray: 'sprayed' }[L.t] || L.t}${L.type === 'brick' ? `, courses level with part ${(L.up || 'z').toUpperCase()}` : ops.turnable(L) ? `, lying ${FLOW_SAY[L.flow || 'down']}` : ''}${L.cols ? `, ${L.cols.s.length} colours by height` : ''})`).join(', ');
-      $('pTexTurn').hidden = !tp.tex.some(ops.turnable);
-      $('pTexT').textContent = `Texture: ${names}.` + (cg && cg.pending ? ' Building the texture in the background…' : '') + (info && !(cg && cg.pending) ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : '');
+    const tps = ids.map(partById).filter(q => q && q.kind === 'solid' && q.tex && q.tex.length), tp = tps.length === 1 ? tps[0] : null; $('pTexF').hidden = !tps.length;
+    if (tps.length) {
+      $('pTexTurn').hidden = !tps.some(q => q.tex.some(ops.turnable));
+      if (!tp) $('pTexT').textContent = `${tps.length} of these parts have textures: ` + tps.map(q => `${typeName(q)} ${q.id}: ${texSay(q)}`).join('; ') + '.';
+      else { const cg = cachedGeo(tp.id), info = (cg || {}).texInfo, names = texSay(tp);
+        $('pTexT').textContent = `Texture: ${names}.` + (cg && cg.pending ? ' Building the texture in the background…' : '') + (info && !(cg && cg.pending) ? ` ${info.tris >= 1e6 ? (info.tris / 1e6).toFixed(1) + ' million' : Math.round(info.tris / 1000) + 'k'} triangles at ${fmtLenU(info.detail)} detail.` + (info.coarse ? ' The detail was raised to stay under 3 million triangles.' : '') + (!st.texLight && info.tris > 1500000 ? ' Heavy: Light preview (Paint slot, Texture) draws it faster.' : '') : ''); }
     }
     const lone = sols.filter(q => q.blend > 0 && !blendPartners(q, doc.parts.filter(h => h.kind === 'hole')).length);
     $('pBlendT').hidden = !lone.length; $('pBlendT').textContent = 'Smooth blend rounds the seam where a part touches or overlaps another solid' + (multi ? '; some of these touch nothing yet.' : '; this one touches nothing yet.');
@@ -1239,6 +1247,8 @@ export function bindPanel() {
   [['texEdges', 'edges'], ['texHoles', 'holes'], ['texDown', 'down']].forEach(([id, k]) => $(id).onchange = () => { st.texture[k] = $(id).checked; });
   $('pTexOff').onclick = () => selIds().forEach(id => ops.clearTexture(id));
   $('pTexTurn').onclick = () => ops.turnTexture(selIds());
+  $('texOnTurn').onclick = () => ops.turnTexture(texOn);
+  $('texOnOff').onclick = () => texOn.forEach(id => ops.clearTexture(id));
   $('prLine').onchange = () => { const v = numLen('prLine'); if (v >= 0.1 && v <= 2) { prefs.line = v; emit('prefs'); } syncPanel(); };
   $('prLayer').onchange = () => { const v = numLen('prLayer'); if (v >= 0.04 && v <= 1) { prefs.layer = v; emit('prefs'); } syncPanel(); };
   // Mold and Chisel's pen

@@ -444,6 +444,7 @@ label.fl{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     </div>
     <div data-for="paint face brush spray" class="seg" id="pmRow"><button id="pmColour" title="Paint filament colours">Colour</button><button id="pmTex" title="Paint 3D textures: relief pushed out of or cut into the surface">Texture</button></div>
     <div data-for="paint face brush spray" id="texF" hidden>
+      <div id="texOnF" hidden><p class="hint" id="texOnT"></p><div class="btns"><button class="btn" id="texOnTurn" title="Turn the bricks (or the way scales, feathers, grain, bark, fur and knurling lie) a quarter, to the part's next axis">Turn 90°</button><button class="btn" id="texOnOff" title="Take every texture off this part (undo brings it back)">Remove texture</button></div></div>
       <div class="f2" id="texPreF"><label class="fl" title="Ready-made textures with their settings: pick one, then click a part">Preset<select class="inp" id="texPre"></select></label><button class="btn" id="texPreSave" title="Keep the texture and its settings (and colours by height) as a preset saved with this model">Save preset</button></div>
       <div class="f2" id="texPreNameF" hidden><input class="inp" id="texPreName" placeholder="Preset name" maxlength="40" aria-label="Preset name"><button class="btn" id="texPreOk">Save</button></div>
       <div class="texPreSaved" id="texPreSaved" role="group" aria-label="Saved presets"></div>

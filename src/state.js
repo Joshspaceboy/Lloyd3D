@@ -8,7 +8,8 @@ export const st = {
   boxR: 0, // Shape tool: rounded edges for the next box (radius mm, 0 = sharp)
   scale: 1, view: 'fly', sel: null, overhang: false, thin: false, active: 0,
   showHoles: false, // always draw hole outlines (otherwise only aimed-at or selected holes show)
-  held: null, measure: [], cursorMode: false, aim: null,
+  held: null, texLast: null, // the part last given a texture (the Paint panel's Turn 90° and Remove texture act on it when nothing is selected)
+   measure: [], cursorMode: false, aim: null,
   measMode: 'dist', // Measure tool: 'dist' (two points), 'angle' (three points, the angle at the middle one) or 'size' (bounding size)
   section: { on: false, ax: 'x', at: 0, flip: false },
   pegs: { n: 2, d: 4, len: 8 },

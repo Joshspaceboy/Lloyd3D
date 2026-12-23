@@ -20,5 +20,15 @@ export default async ({ L, wait, select, check }) => {
   await L("document.getElementById('pTexTurn').click()"); await wait(100);
   check('Turn 90° turns scales from down to along +X', await L('__lloyd.doc().parts[0].tex[0].flow') === '+x' && /along \+X/.test(await L("document.getElementById('pTexT').textContent")));
   check('the Paint panel has Courses level with for Brick', await L("(__lloyd.st.texture.type = 'brick', __lloyd.setTool('paint'), __lloyd.st.paintMode = 'texture', __lloyd.redraw(), true)"));
+  // two parts selected (a pasted group): the part panel still offers them
+  await L(`(() => { const d = __lloyd.doc(); d.parts.push({ id: 2, type: 'box', s: [10, 10, 10], kind: 'solid', p: [40, 5, 0], color: 1, parent: null }); d.nextId = 3; __lloyd.redraw(); })()`);
+  await L("__lloyd.setTool('select')"); await select([1, 2]); await wait(200);
+  check('with two parts selected the texture line and Turn 90° still show', await L("!document.getElementById('pTexF').hidden && !document.getElementById('pTexTurn').hidden && !document.getElementById('pTexOff').hidden"));
+  // in the Paint slot with nothing selected: the part last textured
+  await select([]); await L(`__lloyd.ops.setTexture(2, ${JSON.stringify(brick)})`); await L("__lloyd.setTool('paint'); __lloyd.st.texture.on = true; __lloyd.redraw()"); await L("document.getElementById('pmTex').click()"); await wait(200);
+  const shown = await L("!document.getElementById('texF').hidden && !document.getElementById('texOnF').hidden ? document.getElementById('texOnT').textContent : ''");
+  check('the Paint panel shows the last textured part, which way it runs, Turn 90° and Remove texture', /Box 2: .*courses level with part Z/.test(shown), shown);
+  await L("document.getElementById('texOnTurn').click()"); await wait(100);
+  check('…and its Turn 90° turns that part', await L('__lloyd.doc().parts.find(p => p.id === 2).tex[0].up') === 'x');
   await L("__lloyd.setTool('select')");
 };
